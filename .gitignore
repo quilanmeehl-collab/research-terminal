@@ -1,0 +1,16 @@
+# personal files never leave your computer
+settings.txt
+portfolio.csv
+data/
+logs/
+.venv/
+__pycache__/
+*.pyc
+_to_delete/
+steps/
+setup_scripts/
+tests/
+.ruff_cache/
+static/draft_clean.html
+static/current_look.html
+README.txt

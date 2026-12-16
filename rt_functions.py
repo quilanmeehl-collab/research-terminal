@@ -1,0 +1,1660 @@
+"""All terminal functions. Each returns a panel dict the page renders generically:
+{title, sub, kpis:[{k,v,fmt}], notes:[], tabs:[{param,options,current}], blocks:[table|chart|text|links|grid], source}
+Free data only: yfinance, SEC EDGAR (edgartools), U.S. Treasury, NY Fed, BLS, OpenBB, QuantLib, Riskfolio-Lib.
+"""
+import io, os, json, math, time, hashlib, secrets, pathlib, datetime as dt
+import numpy as np
+import pandas as pd
+import requests
+
+import rt_config
+import rt_state as S
+
+ROOT = pathlib.Path(__file__).resolve().parent
+DATA = ROOT / "data"
+(DATA / "cache").mkdir(parents=True, exist_ok=True)
+(DATA / "notes").mkdir(parents=True, exist_ok=True)
+UA = {"User-Agent": "research-terminal/1.0 (personal research use)"}
+AMBER, WHITE, GREY, UP, DN = "#ffb000", "#e8e6e1", "#8f8a80", "#3ddc84", "#ff5f56"
+PALETTE = [AMBER, WHITE, "#3ddc84", "#ff5f56", "#c586ff", "#ff8c42", "#8f8a80", "#f5e663"]
+FUNCS = {}
+
+
+def fn(name, desc, usage, ticker=True, group="Equity", hidden=False):
+    def deco(f):
+        FUNCS[name.lower()] = {"fn": f, "desc": desc, "usage": usage, "ticker": ticker, "group": group, "hidden": hidden}
+        return f
+    return deco
+
+
+# ------------------------------------------------------------------ helpers
+def cached(key, ttl, f, disk=False):
+    now = time.time()
+    hit = S.CACHE.get(key)
+    if hit and now - hit[0] < ttl:
+        return hit[1]
+    path = DATA / "cache" / (hashlib.sha1(repr(key).encode()).hexdigest() + ".json") if disk else None
+    if path is not None and path.exists():
+        try:
+            j = json.loads(path.read_text(encoding="utf-8"))
+            if now - j["t"] < ttl:
+                S.CACHE[key] = (j["t"], j["v"])
+                return j["v"]
+        except Exception:
+            pass
+    val = f()
+    S.CACHE[key] = (now, val)
+    if path is not None:
+        try:
+            path.write_text(json.dumps({"t": now, "v": val}), encoding="utf-8")
+        except Exception:
+            pass
+    return val
+
+
+def T(t):
+    t = (t or "").upper().strip()
+    if not t:
+        raise ValueError("Type a ticker first, for example AAPL DES")
+    return t
+
+
+def args(a):
+    return [x for x in str(a or "").upper().split() if x]
+
+
+def num(x):
+    try:
+        x = float(x)
+        return None if math.isnan(x) or math.isinf(x) else x
+    except Exception:
+        return None
+
+
+def pct(x):
+    x = num(x)
+    return None if x is None else x * 100
+
+
+def kpi(k, v, fmt="num2"):
+    return {"k": k, "v": v, "fmt": fmt}
+
+
+def table(rows, cols, title="", **kw):
+    return {"type": "table", "title": title, "cols": [dict(zip(("k", "label", "fmt"), c)) for c in cols], "rows": rows, **kw}
+
+
+def chart(traces, layout=None, h=380, title=""):
+    return {"type": "chart", "title": title, "traces": traces, "layout": layout or {}, "h": h}
+
+
+def grid(*blocks):
+    return {"type": "grid", "blocks": [b for b in blocks if b]}
+
+
+def form(cmd, fields, button="Go", label=""):
+    """A small input row. cmd is a command template such as '{t} DCF {r} {gt}'."""
+    return {"type": "form", "cmd": cmd, "button": button, "label": label,
+            "fields": [dict(zip(("k", "label", "v"), f)) for f in fields]}
+
+
+def df_table(df, title="", fmts=None, rename=None, max_rows=60, index=False):
+    """Turn any DataFrame into a table block, guessing formats."""
+    if df is None or len(df) == 0:
+        return {"type": "text", "title": title, "text": "No data."}
+    df = df.copy()
+    if index:
+        df = df.reset_index()
+    df = df.head(max_rows)
+    fmts = fmts or {}
+    rename = rename or {}
+    cols, keys = [], []
+    for c in df.columns:
+        k = str(c)
+        keys.append(k)
+        s = df[c]
+        if k in fmts:
+            f = fmts[k]
+        elif pd.api.types.is_datetime64_any_dtype(s):
+            f = "date"
+        elif pd.api.types.is_numeric_dtype(s):
+            mx = s.abs().max()
+            f = "big" if (mx is not None and not pd.isna(mx) and mx >= 1e6) else "num2"
+        else:
+            f = "text"
+        cols.append((k, rename.get(k, k), f))
+    df.columns = keys
+    return table(df.to_dict("records"), cols, title)
+
+
+def yft(t):
+    import yfinance as yf
+    return yf.Ticker(t)
+
+
+def info(t):
+    def load():
+        d = yft(t).info or {}
+        return {k: v for k, v in d.items() if isinstance(v, (str, int, float, bool)) or v is None}
+    return cached(("info", t), 900, load)
+
+
+def obb_call(f, timeout=12):
+    """Run an OpenBB call with a timeout so it can never stall a panel."""
+    if not (S.OBB["ready"] and S.OBB["enabled"]):
+        raise RuntimeError("OpenBB not loaded yet")
+    from concurrent.futures import ThreadPoolExecutor, TimeoutError as FT
+    if S.OBB["pool"] is None:
+        S.OBB["pool"] = ThreadPoolExecutor(max_workers=2)
+    fut = S.OBB["pool"].submit(f)
+    try:
+        return fut.result(timeout=timeout)
+    except FT:
+        S.OBB["enabled"] = False
+        raise RuntimeError("OpenBB timed out, switched to direct sources")
+
+
+def daily(t, years=5):
+    """Daily OHLCV, OpenBB (yfinance provider) first, yfinance direct as fallback. Returns (df, source)."""
+    def load():
+        src, df = "yfinance", None
+        try:
+            from openbb import obb
+            start = (dt.date.today() - dt.timedelta(days=int(365.25 * years) + 5)).isoformat()
+            df = obb_call(lambda: obb.equity.price.historical(t, start_date=start, provider="yfinance").to_df())
+            df = df.rename(columns=str.lower)[["open", "high", "low", "close", "volume"]]
+            df.index = pd.to_datetime(df.index)
+            src = "OpenBB (yfinance provider)"
+            if df.empty:
+                df = None
+        except Exception:
+            df = None
+        if df is None:
+            df = yft(t).history(period=f"{years}y", interval="1d", auto_adjust=False).rename(columns=str.lower)
+            df = df[["open", "high", "low", "close", "volume"]]
+            df.index = pd.to_datetime(df.index).tz_localize(None)
+            src = "yfinance"
+        df = df.dropna(subset=["close"])
+        if df.empty:
+            raise ValueError(f"No price data for {t}")
+        return df, src
+    return cached(("daily", t, years), 120, load)
+
+
+def closes(tickers, period="1y"):
+    import yfinance as yf
+    tickers = list(dict.fromkeys(tickers))
+
+    def load():
+        px = yf.download(tickers, period=period, interval="1d", auto_adjust=True, progress=False, threads=True)["Close"]
+        if isinstance(px, pd.Series):
+            px = px.to_frame(tickers[0])
+        px.index = pd.to_datetime(px.index).tz_localize(None)
+        return px.dropna(how="all")
+    return cached(("closes", tuple(tickers), period), 120, load)
+
+
+def rsi(close, n=14):
+    d = close.diff()
+    up = d.clip(lower=0).ewm(alpha=1 / n, adjust=False).mean()
+    dn = (-d.clip(upper=0)).ewm(alpha=1 / n, adjust=False).mean()
+    return 100 - 100 / (1 + up / dn.replace(0, np.nan))
+
+
+def ret(s, days):
+    s = s.dropna()
+    if len(s) <= days:
+        return None
+    return (s.iloc[-1] / s.iloc[-1 - days] - 1) * 100
+
+
+def ytd(s):
+    s = s.dropna()
+    if s.empty:
+        return None
+    prev = s[s.index.year < s.index[-1].year]
+    base = prev.iloc[-1] if len(prev) else s.iloc[0]
+    return (s.iloc[-1] / base - 1) * 100
+
+
+# ------------------------------------------------------------------ GP: price chart
+DAILY_DAYS = {"1M": 22, "3M": 64, "6M": 127, "YTD": None, "1Y": 253, "2Y": 505, "5Y": 1260}
+INTRA = {"1D": ("1d", "5m"), "5D": ("5d", "30m")}
+LONG = {"10Y": ("10y", "1wk"), "MAX": ("max", "1mo")}
+GP_PERIODS = ["1D", "5D", "1M", "3M", "6M", "YTD", "1Y", "2Y", "5Y", "10Y", "MAX"]
+
+
+@fn("gp", "Price chart with volume, 50/200-day averages and RSI", "AAPL GP [1D 5D 1M 3M 6M YTD 1Y 2Y 5Y 10Y MAX]")
+def gp(t="", a="", period="", view="CANDLE", **kw):
+    t = T(t)
+    ar = args(a)
+    period = (period or (ar[0] if ar else "1Y")).upper()
+    if period not in GP_PERIODS:
+        period = "1Y"
+    view = (view or "CANDLE").upper()
+    src = "yfinance"
+    sma50 = sma200 = r = None
+    if period in DAILY_DAYS:
+        full, src = daily(t, 5)
+        sma50, sma200, r = full["close"].rolling(50).mean(), full["close"].rolling(200).mean(), rsi(full["close"])
+        if period == "YTD":
+            df = full[full.index.year == full.index[-1].year]
+        else:
+            df = full.tail(DAILY_DAYS[period])
+    else:
+        p, i = INTRA.get(period) or LONG[period]
+        df = cached(("hist", t, p, i), 60, lambda: yft(t).history(period=p, interval=i, auto_adjust=False).rename(columns=str.lower))
+        df = df.dropna(subset=["close"])
+        if df.empty:
+            raise ValueError(f"No price data for {t}")
+    intra = period in INTRA
+    x = [d.strftime("%Y-%m-%d %H:%M") if intra else d.strftime("%Y-%m-%d") for d in df.index]
+    c = df["close"]
+    last, first = float(c.iloc[-1]), float(c.iloc[0])
+    upbar = (df["close"] >= df["open"]).tolist()
+    traces = []
+    if view == "CANDLE":
+        traces.append({"type": "candlestick", "x": x, "open": df["open"].tolist(), "high": df["high"].tolist(), "low": df["low"].tolist(),
+                       "close": c.tolist(), "increasing": {"line": {"color": UP}}, "decreasing": {"line": {"color": DN}}, "name": t})
+    else:
+        traces.append({"type": "scatter", "x": x, "y": c.tolist(), "line": {"color": AMBER, "width": 2}, "name": t})
+    show_rsi = r is not None and len(df) >= 15
+    if sma50 is not None and len(df) >= 40:
+        for s, nm, col in ((sma50, "50d avg", WHITE), (sma200, "200d avg", "#c586ff")):
+            traces.append({"type": "scatter", "x": x, "y": s.reindex(df.index).tolist(), "line": {"color": col, "width": 1}, "name": nm})
+    traces.append({"type": "bar", "x": x, "y": df["volume"].tolist(), "yaxis": "y2", "name": "Volume",
+                   "marker": {"color": ["rgba(61,220,132,.45)" if u else "rgba(255,95,86,.45)" for u in upbar]}})
+    lay = {"xaxis": {"type": "category" if intra else "date", "rangeslider": {"visible": False}, "nticks": 8},
+           "yaxis": {"domain": [0.40, 1] if show_rsi else [0.24, 1], "type": "log" if view == "LOG" else "linear"},
+           "yaxis2": {"domain": [0.22, 0.36] if show_rsi else [0, 0.18]}, "showlegend": True,
+           "legend": {"orientation": "h", "y": 1.06, "x": 0}}
+    if not intra:
+        lay["xaxis"]["rangebreaks"] = [{"bounds": ["sat", "mon"]}] if not t.endswith("-USD") else []
+    if show_rsi:
+        traces.append({"type": "scatter", "x": x, "y": r.reindex(df.index).round(1).tolist(), "yaxis": "y3", "line": {"color": AMBER, "width": 1}, "name": "RSI 14"})
+        lay["yaxis3"] = {"domain": [0, 0.17], "range": [0, 100], "tickvals": [30, 70]}
+        lay["shapes"] = [{"type": "line", "xref": "paper", "x0": 0, "x1": 1, "yref": "y3", "y0": v, "y1": v, "line": {"color": "#444", "width": 1, "dash": "dot"}} for v in (30, 70)]
+    k = [kpi(f"{t} last", last), kpi(f"{period} change", (last / first - 1) * 100 if first else None, "spct2"),
+         kpi(f"{period} high", float(df["high"].max())), kpi(f"{period} low", float(df["low"].min()))]
+    if sma50 is not None:
+        s50, s200, rv = num(sma50.iloc[-1]), num(sma200.iloc[-1]), num(r.iloc[-1])
+        if s50:
+            k.append(kpi("vs 50d avg", (last / s50 - 1) * 100, "spct1"))
+        if s200:
+            k.append(kpi("vs 200d avg", (last / s200 - 1) * 100, "spct1"))
+        if rv is not None:
+            k.append(kpi("RSI 14", rv, "num1"))
+    return {"title": f"{t} GP", "sub": "", "ctx": t, "kpis": k, "kpis_after": True,
+            "tabs": [{"param": "period", "options": GP_PERIODS, "current": period},
+                     {"param": "view", "options": ["CANDLE", "LINE", "LOG"], "current": view}],
+            "blocks": [chart(traces, lay, 520)], "source": f"{src} · {len(df)} bars · last bar {x[-1]}"}
+
+
+# ------------------------------------------------------------------ COMP: relative performance
+@fn("comp", "Compare tickers, rebased to 100", "AAPL MSFT NVDA COMP [3M 6M 1Y 2Y 5Y]")
+def comp(t="", a="", period="", tickers="", **kw):
+    ar = args(a)
+    per_opts = ["3M", "6M", "YTD", "1Y", "2Y", "5Y"]
+    period = (period or next((x for x in ar if x in per_opts), "1Y")).upper()
+    names = [x for x in (str(tickers).upper().replace(",", " ").split() + [x for x in ar if x not in per_opts]) if x]
+    if t and t.upper() not in names:
+        names.insert(0, t.upper())
+    names = list(dict.fromkeys(names))[:8]
+    if len(names) < 2:
+        names += [x for x in ("SPY", "QQQ") if x not in names]
+    px = closes(names, "5y").ffill()
+    n = {"3M": 64, "6M": 127, "1Y": 253, "2Y": 505, "5Y": 1260}.get(period)
+    win = px[px.index.year == px.index[-1].year] if period == "YTD" else px.tail(n)
+    traces, rows = [], []
+    for i, nm in enumerate(names):
+        if nm not in win:
+            continue
+        s = win[nm].dropna()
+        if s.empty:
+            continue
+        traces.append({"type": "scatter", "x": [d.strftime("%Y-%m-%d") for d in s.index], "y": (s / s.iloc[0] * 100).round(2).tolist(),
+                       "name": nm, "line": {"color": PALETTE[i % len(PALETTE)], "width": 2}})
+        full = px[nm].dropna()
+        dr = full.pct_change().dropna().tail(252)
+        rows.append({"t": nm, "last": float(full.iloc[-1]), "p": (s.iloc[-1] / s.iloc[0] - 1) * 100, "m1": ret(full, 21), "m3": ret(full, 63),
+                     "ytd": ytd(full), "y1": ret(full, 252), "vol": float(dr.std() * math.sqrt(252) * 100) if len(dr) > 20 else None,
+                     "dd": float((full.tail(252) / full.tail(252).cummax() - 1).min() * 100), "_cmd": f"{nm} DES"})
+    rows.sort(key=lambda r: -(r["p"] or -1e9))
+    corr = px[names].pct_change().tail(252).corr().round(2) if len(names) <= 8 else None
+    blocks = [form("{tickers} COMP", [("tickers", "Tickers to compare (separated by spaces)", " ".join(names))], "Compare"),
+              chart(traces, {"showlegend": True, "legend": {"orientation": "h", "y": 1.08}, "yaxis": {"title": "start = 100"}}, 420),
+              table(rows, [("t", "Ticker", "cmd"), ("last", "Last", "num2"), ("p", period, "spct1"), ("m1", "1M", "spct1"), ("m3", "3M", "spct1"),
+                           ("ytd", "YTD", "spct1"), ("y1", "1Y", "spct1"), ("vol", "Vol 1Y %", "num1"), ("dd", "Max DD 1Y", "spct1")], "Performance")]
+    if corr is not None:
+        crow = [{"t": i, **{c: corr.loc[i, c] for c in corr.columns}} for i in corr.index]
+        blocks.append(table(crow, [("t", "", "text")] + [(c, c, "num2") for c in corr.columns], "Correlation of daily returns, 1Y"))
+    return {"title": " ".join(names[:4]) + " COMP", "sub": "relative performance", "ctx": names[0],
+            "tabs": [{"param": "period", "options": per_opts, "current": period}], "params": {"tickers": " ".join(names)},
+            "blocks": blocks, "source": "yfinance, dividend-adjusted closes"}
+
+
+# ------------------------------------------------------------------ WL / MKT: watchlist and market overview
+WL_FILE = DATA / "watchlist.json"
+WL_DEFAULT = ["^GSPC", "NQ=F", "ES=F", "^VIX", "^TNX", "DX-Y.NYB", "CL=F", "GC=F", "BTC-USD"]
+NICE = {"^GSPC": "S&P 500", "^NDX": "Nasdaq 100", "^DJI": "Dow", "^RUT": "Russell 2000", "^VIX": "VIX", "ES=F": "S&P fut", "NQ=F": "Nasdaq fut",
+        "YM=F": "Dow fut", "RTY=F": "Russell fut", "^IRX": "13W bill", "^FVX": "5Y yield", "^TNX": "10Y yield", "^TYX": "30Y yield",
+        "DX-Y.NYB": "Dollar index", "EURUSD=X": "EUR/USD", "USDJPY=X": "USD/JPY", "GBPUSD=X": "GBP/USD", "CL=F": "WTI crude", "GC=F": "Gold",
+        "SI=F": "Silver", "HG=F": "Copper", "NG=F": "Nat gas", "BTC-USD": "Bitcoin", "ETH-USD": "Ether", "^FTSE": "FTSE 100", "^GDAXI": "DAX",
+        "^N225": "Nikkei 225", "^HSI": "Hang Seng", "^STOXX50E": "Euro Stoxx 50", "XLK": "Technology", "XLF": "Financials", "XLE": "Energy",
+        "XLV": "Health care", "XLY": "Cons. discretionary", "XLP": "Cons. staples", "XLI": "Industrials", "XLU": "Utilities", "XLB": "Materials",
+        "XLRE": "Real estate", "XLC": "Communication"}
+MKT_GROUPS = {"US indices": ["^GSPC", "^NDX", "^DJI", "^RUT", "^VIX"], "Futures": ["ES=F", "NQ=F", "YM=F", "RTY=F"],
+              "Rates": ["^IRX", "^FVX", "^TNX", "^TYX"], "FX": ["DX-Y.NYB", "EURUSD=X", "USDJPY=X", "GBPUSD=X"],
+              "Commodities": ["CL=F", "GC=F", "SI=F", "HG=F", "NG=F"], "Crypto": ["BTC-USD", "ETH-USD"],
+              "Global": ["^FTSE", "^GDAXI", "^N225", "^HSI", "^STOXX50E"],
+              "Sectors": ["XLK", "XLF", "XLE", "XLV", "XLY", "XLP", "XLI", "XLU", "XLB", "XLRE", "XLC"]}
+
+
+def wl_load():
+    try:
+        w = json.loads(WL_FILE.read_text(encoding="utf-8"))
+        return w if isinstance(w, list) and w else list(WL_DEFAULT)
+    except Exception:
+        return list(WL_DEFAULT)
+
+
+def perf_rows(tickers, px):
+    rows = []
+    for nm in tickers:
+        if nm not in px:
+            continue
+        s = px[nm].dropna()
+        if len(s) < 2:
+            continue
+        rows.append({"t": nm, "name": NICE.get(nm, ""), "last": float(s.iloc[-1]), "d1": ret(s, 1), "w1": ret(s, 5), "m1": ret(s, 21),
+                     "ytd": ytd(s), "y1": ret(s, 252) if len(s) > 252 else (s.iloc[-1] / s.iloc[0] - 1) * 100, "_cmd": f"{nm} GP"})
+    return rows
+
+
+@fn("wl", "Watchlist strip. Add or remove tickers", "WL · WL ADD TSLA · WL DEL TSLA · WL RESET", ticker=False, group="Markets")
+def wl(t="", a="", **kw):
+    ar = args(a)
+    w = wl_load()
+    if ar and ar[0] in ("ADD", "DEL", "RESET"):
+        if ar[0] == "RESET":
+            w = list(WL_DEFAULT)
+        for x in ar[1:]:
+            if ar[0] == "ADD" and x not in w:
+                w.append(x)
+            if ar[0] == "DEL" and x in w:
+                w.remove(x)
+        WL_FILE.write_text(json.dumps(w), encoding="utf-8")
+    px = closes(w, "1y")
+    rows = perf_rows(w, px)
+    for r in rows:
+        r["del"] = f"remove|WL DEL {r['t']}"
+    cols = [("t", "Ticker", "cmd"), ("name", "Name", "text"), ("last", "Last", "num2"), ("d1", "1D", "spct2"), ("w1", "1W", "spct1"),
+            ("m1", "1M", "spct1"), ("ytd", "YTD", "spct1"), ("y1", "1Y", "spct1"), ("del", "", "cmdbtn")]
+    return {"title": "WL", "sub": "watchlist", "quotes": [{"t": r["t"], "name": r["name"], "last": r["last"], "chg": r["d1"]} for r in rows],
+            "next": ["WL RESET"],
+            "blocks": [form("WL ADD {ticker}", [("ticker", "Add a ticker to the strip at the top", "")], "Add"), table(rows, cols)],
+            "source": "yfinance (some quotes delayed)"}
+
+
+@fn("mkt", "Market overview: indices, futures, rates, FX, commodities, sectors", "MKT", ticker=False, group="Markets")
+def mkt(t="", a="", **kw):
+    allt = [x for g in MKT_GROUPS.values() for x in g]
+    px = closes(allt, "2y")
+    cols = [("t", "Ticker", "cmd"), ("name", "Name", "text"), ("last", "Last", "num2"), ("d1", "1D", "spct2"), ("w1", "1W", "spct1"),
+            ("m1", "1M", "spct1"), ("ytd", "YTD", "spct1"), ("y1", "1Y", "spct1")]
+    blocks = []
+    sec = perf_rows(MKT_GROUPS["Sectors"], px)
+    if sec:
+        s1 = sorted(sec, key=lambda r: r["d1"] or 0)
+        s2 = sorted(sec, key=lambda r: r["m1"] or 0)
+        bar = lambda rows, key, ttl: chart([{"type": "bar", "orientation": "h", "y": [r["name"] for r in rows], "x": [r[key] for r in rows],
+                                              "marker": {"color": [UP if (r[key] or 0) >= 0 else DN for r in rows]}}],
+                                            {"margin": {"l": 150, "r": 20, "t": 10, "b": 30}, "xaxis": {"ticksuffix": "%"}}, 300, ttl)
+        blocks.append(grid(bar(s1, "d1", "Sectors, 1 day"), bar(s2, "m1", "Sectors, 1 month")))
+    pairs = list(MKT_GROUPS.items())
+    for i in range(0, len(pairs), 2):
+        blocks.append(grid(*[table(perf_rows(g, px), cols, name) for name, g in pairs[i:i + 2]]))
+    k = []
+    for nm in ("^GSPC", "NQ=F", "^VIX", "^TNX", "DX-Y.NYB", "CL=F"):
+        if nm in px:
+            s = px[nm].dropna()
+            k.append(kpi(f"{NICE.get(nm, nm)}  {ret(s, 1):+.2f}%" if ret(s, 1) is not None else NICE.get(nm, nm), float(s.iloc[-1])))
+    return {"title": "MKT", "sub": "market overview", "kpis": k, "blocks": blocks, "source": "yfinance. Yields shown as index level (10Y 4.84 = 4.84%). Some quotes delayed."}
+
+
+# ------------------------------------------------------------------ search and quote (used by the page itself)
+def search(q, n=7):
+    def load():
+        import yfinance as yf
+        out = []
+        for x in (yf.Search(q, max_results=n, news_count=0).quotes or [])[:n]:
+            if x.get("symbol"):
+                out.append({"t": x["symbol"], "name": x.get("shortname") or x.get("longname") or "", "type": (x.get("quoteType") or "").title(),
+                            "exch": x.get("exchDisp") or x.get("exchange") or ""})
+        return out
+    return cached(("search", q.lower()), 3600, load)
+
+
+def resolve(q):
+    """Accept a ticker or a company name and return a ticker."""
+    q = (q or "").strip()
+    if not q:
+        raise ValueError("Type a company name or ticker first")
+    t = q.upper()
+    if " " not in t and len(t) <= 12:
+        try:
+            i = info(t)
+            if num(i.get("currentPrice")) or num(i.get("regularMarketPrice")) or num(i.get("previousClose")):
+                return t
+        except Exception:
+            pass
+    try:
+        hits = search(q)
+    except Exception:
+        hits = []
+    if hits:
+        return hits[0]["t"]
+    raise ValueError(f'Nothing found for "{q}". Try the ticker symbol.')
+
+
+@fn("find", "Search companies by name", "", ticker=False, hidden=True)
+def find(q="", **kw):
+    q = (q or "").strip()
+    return {"hits": search(q) if len(q) >= 2 else []}
+
+
+@fn("quote", "Quick quote for the header", "", hidden=True)
+def quote(t="", **kw):
+    t = T(t)
+
+    def load():
+        i = info(t)
+        last = prev = None
+        try:
+            fi = yft(t).fast_info
+            last, prev = num(fi["last_price"]), num(fi["previous_close"])
+        except Exception:
+            pass
+        last = last or num(i.get("currentPrice")) or num(i.get("regularMarketPrice"))
+        prev = prev or num(i.get("previousClose"))
+        return {"t": t, "name": i.get("longName") or i.get("shortName") or NICE.get(t, t), "last": last,
+                "chg": (last / prev - 1) * 100 if last and prev else None, "abs": last - prev if last and prev else None,
+                "type": i.get("quoteType") or "", "cur": i.get("currency") or "", "exch": i.get("fullExchangeName") or i.get("exchange") or ""}
+    return cached(("quote", t), 20, load)
+
+
+# ------------------------------------------------------------------ DES: company snapshot
+def metrics(t):
+    i = info(t)
+    px = num(i.get("currentPrice")) or num(i.get("regularMarketPrice")) or num(i.get("previousClose"))
+    return {"t": t, "name": i.get("shortName") or i.get("longName") or t, "price": px, "mcap": num(i.get("marketCap")), "ev": num(i.get("enterpriseValue")),
+            "pe": num(i.get("trailingPE")), "fpe": num(i.get("forwardPE")), "peg": num(i.get("trailingPegRatio") or i.get("pegRatio")),
+            "ps": num(i.get("priceToSalesTrailing12Months")), "pb": num(i.get("priceToBook")), "evebitda": num(i.get("enterpriseToEbitda")),
+            "evrev": num(i.get("enterpriseToRevenue")), "gm": pct(i.get("grossMargins")), "om": pct(i.get("operatingMargins")),
+            "nm": pct(i.get("profitMargins")), "roe": pct(i.get("returnOnEquity")), "roa": pct(i.get("returnOnAssets")),
+            "revg": pct(i.get("revenueGrowth")), "epsg": pct(i.get("earningsGrowth")), "rev": num(i.get("totalRevenue")), "ebitda": num(i.get("ebitda")),
+            "fcf": num(i.get("freeCashflow")), "ocf": num(i.get("operatingCashflow")), "cash": num(i.get("totalCash")), "debt": num(i.get("totalDebt")),
+            "de": num(i.get("debtToEquity")), "beta": num(i.get("beta")), "dy": pct(i.get("trailingAnnualDividendYield")),
+            "shares": num(i.get("sharesOutstanding")), "hi": num(i.get("fiftyTwoWeekHigh")), "lo": num(i.get("fiftyTwoWeekLow")),
+            "tgt": num(i.get("targetMeanPrice")), "rec": i.get("recommendationKey"), "nan": num(i.get("numberOfAnalystOpinions")),
+            "si": pct(i.get("shortPercentOfFloat")), "eps": num(i.get("trailingEps")), "feps": num(i.get("forwardEps")),
+            "sector": i.get("sector"), "industry": i.get("industry"), "ikey": i.get("industryKey"), "qtype": i.get("quoteType")}
+
+
+@fn("des", "Company snapshot: valuation, margins, growth, balance sheet", "AAPL DES")
+def des(t="", a="", **kw):
+    t = resolve(" ".join(x for x in (t, a) if x) if a and not t else t)
+    i, m = info(t), metrics(t)
+    if (m.get("qtype") or "EQUITY") != "EQUITY" or not m["mcap"]:
+        return {"redirect": "GP", "ctx": t}
+    fcfy = m["fcf"] / m["mcap"] * 100 if m["fcf"] and m["mcap"] else None
+    netdebt = (m["debt"] or 0) - (m["cash"] or 0) if (m["debt"] is not None or m["cash"] is not None) else None
+    up = (m["tgt"] / m["price"] - 1) * 100 if m["tgt"] and m["price"] else None
+    rng = (m["price"] - m["lo"]) / (m["hi"] - m["lo"]) * 100 if m["price"] and m["hi"] and m["lo"] and m["hi"] > m["lo"] else None
+    ed = i.get("earningsTimestampStart") or i.get("earningsTimestamp")
+    try:
+        ed = dt.datetime.fromtimestamp(int(ed)).strftime("%Y-%m-%d") if ed else None
+    except Exception:
+        ed = None
+    def sec(title, items):
+        return table([{"k": a_, "v": b_, "_fmt": c_} for a_, b_, c_ in items], [("k", title, "text"), ("v", "", "auto")])
+    val = sec("Valuation", [("Market cap", m["mcap"], "big"), ("Enterprise value", m["ev"], "big"), ("P/E trailing", m["pe"], "num1"),
+                            ("P/E forward", m["fpe"], "num1"), ("PEG", m["peg"], "num2"), ("EV/EBITDA", m["evebitda"], "num1"),
+                            ("EV/Revenue", m["evrev"], "num1"), ("Price/Sales", m["ps"], "num1"), ("Price/Book", m["pb"], "num1"), ("FCF yield", fcfy, "pct1")])
+    prof = sec("Profitability and growth", [("Revenue (TTM)", m["rev"], "big"), ("EBITDA", m["ebitda"], "big"), ("Free cash flow", m["fcf"], "big"),
+                                            ("Gross margin", m["gm"], "pct1"), ("Operating margin", m["om"], "pct1"), ("Net margin", m["nm"], "pct1"),
+                                            ("ROE", m["roe"], "pct1"), ("ROA", m["roa"], "pct1"), ("Revenue growth YoY", m["revg"], "spct1"),
+                                            ("Earnings growth YoY", m["epsg"], "spct1")])
+    bal = sec("Balance sheet and stock", [("Cash", m["cash"], "big"), ("Total debt", m["debt"], "big"), ("Net debt", netdebt, "big"),
+                                          ("Debt/Equity %", m["de"], "num1"), ("Shares out", m["shares"], "big"), ("Beta", m["beta"], "num2"),
+                                          ("Dividend yield", m["dy"], "pct2"), ("Short % of float", m["si"], "pct1"),
+                                          ("52w position", rng, "pct1"), ("Next earnings", ed, "text")])
+    street = sec("Street view", [("Analysts", m["nan"], "num0"), ("Rating", (m["rec"] or "").replace("_", " "), "text"), ("Mean target", m["tgt"], "num2"),
+                                 ("Target high", num(i.get("targetHighPrice")), "num2"), ("Target low", num(i.get("targetLowPrice")), "num2"),
+                                 ("Upside to mean", up, "spct1"), ("EPS trailing", m["eps"], "num2"), ("EPS forward", m["feps"], "num2")])
+    k = [kpi(f"{t} price", m["price"]), kpi("Market cap", m["mcap"], "big"), kpi("P/E fwd", m["fpe"], "num1"), kpi("EV/EBITDA", m["evebitda"], "num1"),
+         kpi("Rev growth", m["revg"], "spct1"), kpi("Net margin", m["nm"], "pct1"), kpi("FCF yield", fcfy, "pct1")]
+    blocks = [grid(val, prof), grid(bal, street)]
+    if i.get("longBusinessSummary"):
+        blocks.append({"type": "text", "title": "Business", "text": i["longBusinessSummary"]})
+    return {"title": f"{t} DES", "sub": f"{m['name']} · {m['sector'] or ''} · {m['industry'] or ''}", "ctx": t, "kpis": k, "blocks": blocks,
+            "next": [f"{t} GP", f"{t} FA", f"{t} RV", f"{t} DCF", f"{t} EE", f"{t} N", f"{t} INS", f"{t} HDS", f"{t} OMON"],
+            "source": "Yahoo Finance via yfinance. Analyst figures are Yahoo's consensus and can be thin."}
+
+
+# ------------------------------------------------------------------ N: news
+@fn("n", "News headlines for a ticker", "AAPL N")
+def news(t="", a="", **kw):
+    t = T(t)
+    raw = cached(("news", t), 300, lambda: yft(t).news or [])
+    items = []
+    for x in raw[:40]:
+        c = x.get("content") if isinstance(x.get("content"), dict) else x
+        title = c.get("title")
+        url = ((c.get("canonicalUrl") or {}).get("url") if isinstance(c.get("canonicalUrl"), dict) else None) or \
+              ((c.get("clickThroughUrl") or {}).get("url") if isinstance(c.get("clickThroughUrl"), dict) else None) or c.get("link")
+        pub = (c.get("provider") or {}).get("displayName") if isinstance(c.get("provider"), dict) else c.get("publisher")
+        when = c.get("pubDate") or c.get("displayTime")
+        if not when and c.get("providerPublishTime"):
+            when = dt.datetime.fromtimestamp(c["providerPublishTime"]).isoformat()
+        if title and url:
+            items.append({"title": title, "url": url, "meta": f"{str(when or '')[:16].replace('T', ' ')} · {pub or ''}", "text": (c.get("summary") or "")[:260]})
+    if not items:
+        return {"title": f"{t} N", "sub": "news", "ctx": t, "blocks": [{"type": "text", "text": "No headlines returned."}], "source": "Yahoo Finance via yfinance"}
+    return {"title": f"{t} N", "sub": "news", "ctx": t, "blocks": [{"type": "links", "items": items}], "source": "Yahoo Finance via yfinance"}
+
+
+# ------------------------------------------------------------------ RV: peer comparison
+def auto_peers(t, n=6):
+    """Industry and sector leaders from Yahoo, ranked by how close they are in size to the target."""
+    import yfinance as yf
+    m = metrics(t)
+    cand = {}
+    for cls, key in ((yf.Industry, m.get("ikey")), (yf.Sector, info(t).get("sectorKey"))):
+        try:
+            if key:
+                tc = cls(key).top_companies
+                if tc is not None and len(tc):
+                    for sym, row in tc.iterrows():
+                        if sym != t:
+                            cand.setdefault(sym, cls is yf.Industry)
+        except Exception:
+            pass
+    if not cand:
+        return []
+    names = list(cand)[:40]
+    from concurrent.futures import ThreadPoolExecutor
+
+    def cap(x):
+        try:
+            return x, num(info(x).get("marketCap"))
+        except Exception:
+            return x, None
+    with ThreadPoolExecutor(8) as ex:
+        caps = dict(ex.map(cap, names))
+    mc = m.get("mcap") or 0
+    scored = []
+    for x in names:
+        c = caps.get(x)
+        if not c or not mc:
+            continue
+        dist = abs(math.log10(c / mc)) - (0.35 if cand[x] else 0)   # same-industry names get a head start
+        scored.append((dist, x))
+    scored.sort()
+    return [x for _, x in scored[:n]]
+
+
+@fn("rv", "Peer comparison on valuation, margins and growth", "AAPL RV [MSFT GOOGL ...]")
+def rv(t="", a="", peers="", **kw):
+    t = T(t)
+    names = [x for x in (str(peers).upper().split() + args(a)) if x != t]
+    auto = not names
+    if auto:
+        names = cached(("peers2", t), 86400, lambda: auto_peers(t), disk=True)
+    names = [t] + list(dict.fromkeys(names))[:9]
+    from concurrent.futures import ThreadPoolExecutor
+    def safe(x):
+        try:
+            return metrics(x)
+        except Exception:
+            return None
+    with ThreadPoolExecutor(6) as ex:
+        ms = [m for m in ex.map(safe, names) if m and (m["price"] or m["mcap"])]
+    px = closes([m["t"] for m in ms], "1y").ffill()
+    rows = []
+    for m in ms:
+        s = px[m["t"]].dropna() if m["t"] in px else pd.Series(dtype=float)
+        rows.append({**m, "y1": ret(s, len(s) - 1) if len(s) > 2 else None, "fcfy": m["fcf"] / m["mcap"] * 100 if m["fcf"] and m["mcap"] else None,
+                     "_cmd": f"{m['t']} DES", "_cls": "total" if m["t"] == t else ""})
+    keys = ["pe", "fpe", "evebitda", "ps", "gm", "om", "nm", "roe", "revg", "fcfy", "y1"]
+    med = {"t": "Median", "name": "", "_cls": "abs"}
+    for k_ in keys + ["mcap"]:
+        v = [r[k_] for r in rows if r.get(k_) is not None]
+        med[k_] = float(np.median(v)) if v else None
+    cols = [("t", "Ticker", "cmd"), ("name", "Name", "text"), ("mcap", "Mkt cap", "big"), ("pe", "P/E", "num1"), ("fpe", "Fwd P/E", "num1"),
+            ("evebitda", "EV/EBITDA", "num1"), ("ps", "P/S", "num1"), ("gm", "Gross %", "num1"), ("om", "Oper %", "num1"), ("nm", "Net %", "num1"),
+            ("roe", "ROE %", "num1"), ("revg", "Rev g %", "spct1"), ("fcfy", "FCF yld %", "num1"), ("y1", "1Y %", "spct1")]
+    sc = [r for r in rows if r.get("fpe") and 0 < r["fpe"] < 150 and r.get("revg") is not None and -60 < r["revg"] < 300]
+    blocks = [form("{t} RV {peers}", [("peers", "Compare against (tickers separated by spaces)", " ".join(n_ for n_ in names if n_ != t))], "Compare"),
+              table(rows + [med], cols)]
+    if len(sc) >= 3:
+        blocks.append(chart([{"type": "scatter", "mode": "markers+text", "x": [r["revg"] for r in sc], "y": [r["fpe"] for r in sc],
+                              "text": [r["t"] for r in sc], "textposition": "top center",
+                              "marker": {"size": 12, "color": [AMBER if r["t"] == t else GREY for r in sc]}}],
+                            {"xaxis": {"title": "Revenue growth YoY %"}, "yaxis": {"title": "Forward P/E"}}, 340, "Growth vs forward P/E"))
+    notes = ["Peers were picked automatically: same industry or sector, closest in size. Change them in the box."] if auto else []
+    return {"title": f"{t} RV", "sub": "relative value", "ctx": t, "notes": notes, "params": {"peers": " ".join(n_ for n_ in names if n_ != t)},
+            "blocks": blocks, "source": "Yahoo Finance via yfinance"}
+
+
+# ------------------------------------------------------------------ DCF: reverse discounted cash flow
+def dcf_value(fcf, g, r, gt, years=10, fade_from=5):
+    """Growth g for the first fade_from years, then fading in a straight line to gt by the final year."""
+    v, cf = 0.0, fcf
+    for y in range(1, years + 1):
+        gy = g if y <= fade_from else g + (gt - g) * (y - fade_from) / (years - fade_from)
+        cf *= 1 + gy
+        v += cf / (1 + r) ** y
+    return v + cf * (1 + gt) / (r - gt) / (1 + r) ** years
+
+
+def implied_growth(fcf, target, r, gt):
+    lo, hi = -0.5, 1.5
+    if dcf_value(fcf, hi, r, gt) < target or dcf_value(fcf, lo, r, gt) > target:
+        return None
+    for _ in range(80):
+        mid = (lo + hi) / 2
+        if dcf_value(fcf, mid, r, gt) < target:
+            lo = mid
+        else:
+            hi = mid
+    return (lo + hi) / 2 * 100
+
+
+@fn("dcf", "Reverse DCF: the growth the current price implies", "AAPL DCF [discount% terminal%]   e.g. AAPL DCF 9 2.5")
+def dcf(t="", a="", r="", gt="", **kw):
+    t = T(t)
+    ar = [num(x) for x in args(a)]
+    r = (num(r) or (ar[0] if len(ar) > 0 and ar[0] else 9.0)) / 100
+    gt = (num(gt) if num(gt) is not None else (ar[1] if len(ar) > 1 and ar[1] is not None else 2.5)) / 100
+    m = metrics(t)
+    fcf, price, shares = m["fcf"], m["price"], m["shares"]
+    if not (fcf and price and shares):
+        raise ValueError(f"Need free cash flow, price and share count for {t}. Yahoo returned FCF={fcf}, price={price}, shares={shares}.")
+    if fcf <= 0:
+        raise ValueError(f"{t} has negative free cash flow ({fcf / 1e6:,.0f}M). A cash-flow DCF does not apply; use RV or EE instead.")
+    if r <= gt:
+        raise ValueError("Discount rate must be above terminal growth.")
+    netdebt = (m["debt"] or 0) - (m["cash"] or 0)
+    target = price * shares + netdebt
+    g = implied_growth(fcf, target, r, gt)
+    sens = [{"r": rr * 100, "g": implied_growth(fcf, target, rr, gt), "_cls": "total" if abs(rr - r) < 1e-9 else ""} for rr in (0.07, 0.08, 0.09, 0.10, 0.11, 0.12)]
+    if not any(abs(x["r"] / 100 - r) < 1e-9 for x in sens):
+        sens.append({"r": r * 100, "g": g, "_cls": "total"})
+        sens.sort(key=lambda x: x["r"])
+    scen = []
+    for gg in (0, 0.05, 0.10, 0.15, 0.20, 0.25, 0.30):
+        ev = dcf_value(fcf, gg, r, gt)
+        ps = (ev - netdebt) / shares
+        scen.append({"g": gg * 100, "ev": ev, "ps": ps, "up": (ps / price - 1) * 100})
+    xs = [x / 100 for x in range(-5, 41)]
+    curve = chart([{"type": "scatter", "x": [x * 100 for x in xs], "y": [(dcf_value(fcf, x, r, gt) - netdebt) / shares for x in xs], "line": {"color": AMBER, "width": 2}, "name": "DCF value"},
+                   {"type": "scatter", "x": [-5, 40], "y": [price, price], "line": {"color": WHITE, "dash": "dot", "width": 1}, "name": "Price"}],
+                  {"xaxis": {"title": "FCF growth, years 1 to 5 (%)"}, "yaxis": {"title": "Value per share"}, "showlegend": True,
+                   "legend": {"orientation": "h", "y": 1.1}}, 320, "Value per share by growth rate")
+    k = [kpi("Implied 5y FCF growth", g, "spct1"), kpi("Price", price), kpi("FCF (TTM)", fcf, "big"), kpi("FCF yield", fcf / (price * shares) * 100, "pct1"),
+         kpi("Actual rev growth", m["revg"], "spct1"), kpi("Discount rate", r * 100, "pct1"), kpi("Terminal growth", gt * 100, "pct1")]
+    notes = ["This is an estimate, not a forecast. Model: free cash flow grows at one rate for 5 years, fades to the terminal rate by year 10, then continues forever."]
+    if g is None:
+        notes.append("No growth rate between -50% and +150% matches the price at this discount rate.")
+    notes.insert(0, f"In plain words: at today's price, the market is paying for free cash flow to grow about {g:.0f}% a year for five years."
+                    f" Revenue grew {m['revg']:.0f}% last year." if g is not None and m["revg"] is not None else "The table shows what growth today's price assumes.")
+    return {"title": f"{t} DCF", "sub": "reverse DCF", "ctx": t, "kpis": k, "notes": notes,
+            "blocks": [form("{t} DCF {r} {gt}", [("r", "Discount rate %", f"{r * 100:g}"), ("gt", "Terminal growth %", f"{gt * 100:g}")], "Recalculate"),
+                       grid(table(sens, [("r", "Discount rate %", "num1"), ("g", "Implied 5y growth %", "spct1")], "What the price implies"),
+                            table(scen, [("g", "If FCF grows %", "num0"), ("ps", "Value/share", "num2"), ("up", "vs price", "spct1")], "What growth is worth")), curve],
+            "source": "Inputs from Yahoo Finance via yfinance (TTM free cash flow, debt, cash, shares). Math is local."}
+
+
+# ------------------------------------------------------------------ EE: estimates and earnings
+@fn("ee", "Analyst estimates, earnings surprises, price targets, rating changes", "AAPL EE")
+def ee(t="", a="", **kw):
+    t = T(t)
+    tk = yft(t)
+
+    def grab(name):
+        try:
+            v = getattr(tk, name)
+            return v if v is not None and len(v) else None
+        except Exception:
+            return None
+    d = cached(("ee", t), 1800, lambda: {n_: grab(n_) for n_ in ("earnings_estimate", "revenue_estimate", "earnings_history", "eps_trend",
+                                                                  "recommendations", "upgrades_downgrades", "analyst_price_targets")})
+    blocks, k = [], []
+    pt = d.get("analyst_price_targets")
+    if isinstance(pt, dict):
+        cur = num(pt.get("current"))
+        for nm, key in (("Price", "current"), ("Target mean", "mean"), ("Target median", "median"), ("Target high", "high"), ("Target low", "low")):
+            k.append(kpi(nm, num(pt.get(key))))
+        if cur and num(pt.get("mean")):
+            k.append(kpi("Upside to mean", (num(pt["mean"]) / cur - 1) * 100, "spct1"))
+    PER = {"0q": "This quarter", "+1q": "Next quarter", "0y": "This year", "+1y": "Next year", "0m": "This month", "-1m": "1 month ago",
+           "-2m": "2 months ago", "-3m": "3 months ago"}
+    REN = {"period": "Period", "avg": "Average", "low": "Low", "high": "High", "yearAgoEps": "Year-ago EPS", "yearAgoRevenue": "Year-ago revenue",
+           "numberOfAnalysts": "Analysts", "growth": "Growth", "quarter": "Quarter", "epsActual": "Actual EPS", "epsEstimate": "Expected EPS",
+           "epsDifference": "Difference", "surprisePercent": "Surprise", "strongBuy": "Strong buy", "buy": "Buy", "hold": "Hold", "sell": "Sell",
+           "strongSell": "Strong sell", "GradeDate": "Date", "ToGrade": "New rating", "FromGrade": "Old rating", "priceTargetAction": "Target change",
+           "currentPriceTarget": "New target", "priorPriceTarget": "Old target"}
+    FM = {"growth": "spct1x", "surprisePercent": "spct1x", "numberOfAnalysts": "num0", "strongBuy": "num0", "buy": "num0", "hold": "num0", "sell": "num0", "strongSell": "num0"}
+    ACT = {"up": "Upgrade", "down": "Downgrade", "main": "Maintains", "init": "Initiates", "reit": "Reiterates"}
+
+    def tidy(df, title, n=40):
+        if df is None:
+            return None
+        df = df.reset_index() if df.index.name or not isinstance(df.index, pd.RangeIndex) else df.copy()
+        df.columns = [str(c) for c in df.columns]
+        df = df.drop(columns=[c for c in ("methodology", "index") if c in df.columns])
+        if "period" in df.columns:
+            df["period"] = df["period"].map(lambda v: PER.get(str(v), v))
+        if "Action" in df.columns:
+            df["Action"] = df["Action"].map(lambda v: ACT.get(str(v), v))
+        return df_table(df.head(n), title, fmts=FM, rename=REN, max_rows=n)
+    blocks.append(grid(tidy(d.get("earnings_estimate"), "Profit per share (EPS) expected"), tidy(d.get("revenue_estimate"), "Revenue expected")))
+    b_ = tidy(d.get("earnings_history"), "Did they beat expectations? Last four reports")
+    if b_:
+        blocks.append(b_)
+    blocks.append(grid(tidy(d.get("recommendations"), "How many analysts say buy, hold or sell"), tidy(d.get("upgrades_downgrades"), "Recent rating changes", 25)))
+    blocks = [b for b in blocks if b and (b.get("type") != "grid" or b["blocks"])]
+    if not blocks:
+        blocks = [{"type": "text", "text": "No analyst data returned for this ticker."}]
+    return {"title": f"{t} EE", "sub": "estimates and earnings", "ctx": t, "kpis": k, "blocks": blocks,
+            "source": "Yahoo Finance via yfinance. Free consensus data, coverage is thin for small caps."}
+
+
+# ------------------------------------------------------------------ INS / HDS: ownership
+@fn("ins", "Insider buying and selling", "AAPL INS")
+def ins(t="", a="", **kw):
+    t = T(t)
+    tk = yft(t)
+
+    def g(name):
+        try:
+            v = getattr(tk, name)
+            return v if v is not None and len(v) else None
+        except Exception:
+            return None
+    d = cached(("ins", t), 3600, lambda: {n_: g(n_) for n_ in ("insider_transactions", "insider_purchases", "insider_roster_holders")})
+    blocks = []
+    tx = d["insider_transactions"]
+    if tx is not None:
+        tx = tx.drop(columns=[c for c in ("URL", "Ownership") if c in tx.columns])
+        order = [c for c in ("Start Date", "Insider", "Position", "Transaction", "Text", "Shares", "Value") if c in tx.columns]
+        blocks.append(df_table(tx[order + [c for c in tx.columns if c not in order]], "Recent transactions", max_rows=50, rename={"Start Date": "Date", "Text": "Detail"}))
+    if d["insider_purchases"] is not None:
+        blocks.append(df_table(d["insider_purchases"], "Last 6 months, net activity"))
+    if d["insider_roster_holders"] is not None:
+        r = d["insider_roster_holders"]
+        blocks.append(df_table(r.drop(columns=[c for c in ("URL",) if c in r.columns]), "Insider roster"))
+    if not blocks:
+        blocks = [{"type": "text", "text": "No insider data returned."}]
+    return {"title": f"{t} INS", "sub": "insider transactions", "ctx": t, "blocks": blocks,
+            "source": "Yahoo Finance via yfinance (compiled from SEC Forms 3, 4, 5). Original filings: " + t + " CF 4"}
+
+
+@fn("hds", "Top holders and short interest", "AAPL HDS")
+def hds(t="", a="", **kw):
+    t = T(t)
+    tk = yft(t)
+
+    def g(name):
+        try:
+            v = getattr(tk, name)
+            return v if v is not None and len(v) else None
+        except Exception:
+            return None
+    d = cached(("hds", t), 3600, lambda: {n_: g(n_) for n_ in ("institutional_holders", "mutualfund_holders", "major_holders")})
+    i = info(t)
+    ss, sp = num(i.get("sharesShort")), num(i.get("sharesShortPriorMonth"))
+    k = [kpi("Held by insiders", pct(i.get("heldPercentInsiders")), "pct1"), kpi("Held by institutions", pct(i.get("heldPercentInstitutions")), "pct1"),
+         kpi("Short % of float", pct(i.get("shortPercentOfFloat")), "pct1"), kpi("Shares short", ss, "big"),
+         kpi("vs prior month", (ss / sp - 1) * 100 if ss and sp else None, "spct1"), kpi("Days to cover", num(i.get("shortRatio")), "num1"),
+         kpi("Float", num(i.get("floatShares")), "big")]
+    f = {"pctHeld": "pctx", "pctChange": "spct1x"}
+    blocks = [df_table(d[n_], ttl, fmts=f) for n_, ttl in (("institutional_holders", "Top institutions"), ("mutualfund_holders", "Top funds")) if d[n_] is not None]
+    if not blocks:
+        blocks = [{"type": "text", "text": "No holder data returned."}]
+    return {"title": f"{t} HDS", "sub": "holders and short interest", "ctx": t, "kpis": k, "blocks": blocks,
+            "source": "Yahoo Finance via yfinance (13F filings and exchange short-interest reports, both lag by weeks)."}
+
+
+# ------------------------------------------------------------------ OMON: options
+@fn("omon", "Options chain, implied vol smile, put/call ratios", "AAPL OMON")
+def omon(t="", a="", exp="", **kw):
+    t = T(t)
+    tk = yft(t)
+    exps = cached(("exps", t), 3600, lambda: list(tk.options or []))
+    if not exps:
+        raise ValueError(f"No listed options for {t}")
+    ar = args(a)
+    exp = exp or next((e for e in exps if ar and e == ar[0]), None)
+    if exp not in exps:
+        today = dt.date.today()
+        exp = next((e for e in exps if (dt.date.fromisoformat(e) - today).days >= 20), exps[0])
+
+    def load():
+        ch = tk.option_chain(exp)
+        return ch.calls, ch.puts
+    calls, puts = cached(("chain", t, exp), 300, load)
+    spot = metrics(t)["price"] or float(daily(t)[0]["close"].iloc[-1])
+    keep = ["strike", "bid", "ask", "lastPrice", "volume", "openInterest", "impliedVolatility"]
+    c = calls[keep].rename(columns={k_: "c_" + k_ for k_ in keep if k_ != "strike"})
+    p = puts[keep].rename(columns={k_: "p_" + k_ for k_ in keep if k_ != "strike"})
+    m = pd.merge(c, p, on="strike", how="outer").sort_values("strike")
+    for col in ("c_impliedVolatility", "p_impliedVolatility"):
+        m[col] = m[col] * 100
+    near = m[(m["strike"] >= spot * 0.8) & (m["strike"] <= spot * 1.2)]
+    if len(near) > 44:
+        near = near.iloc[(near["strike"] - spot).abs().argsort()[:44]].sort_values("strike")
+    rows = near.to_dict("records")
+    atm = float(near.iloc[(near["strike"] - spot).abs().argsort()[:1]]["strike"].iloc[0]) if len(near) else None
+    for r_ in rows:
+        if r_["strike"] == atm:
+            r_["_cls"] = "total"
+    coi, poi = calls["openInterest"].sum(), puts["openInterest"].sum()
+    cv, pv = calls["volume"].sum(), puts["volume"].sum()
+    arow = near[near["strike"] == atm]
+    aiv = np.nanmean([arow["c_impliedVolatility"].iloc[0], arow["p_impliedVolatility"].iloc[0]]) if len(arow) else None
+    days = (dt.date.fromisoformat(exp) - dt.date.today()).days
+    move = spot * (aiv / 100) * math.sqrt(max(days, 1) / 365) if aiv else None
+    k = [kpi("Spot", spot), kpi("Expiry", exp, "text"), kpi("Days", days, "num0"), kpi("ATM IV", aiv, "pct1"),
+         kpi("Implied move ±", move), kpi("Put/Call OI", poi / coi if coi else None), kpi("Put/Call volume", pv / cv if cv else None)]
+    x = near["strike"].tolist()
+    smile = chart([{"type": "scatter", "x": x, "y": near["c_impliedVolatility"].tolist(), "name": "Calls IV", "line": {"color": UP}},
+                   {"type": "scatter", "x": x, "y": near["p_impliedVolatility"].tolist(), "name": "Puts IV", "line": {"color": DN}}],
+                  {"showlegend": True, "legend": {"orientation": "h", "y": 1.12}, "yaxis": {"ticksuffix": "%"},
+                   "shapes": [{"type": "line", "x0": spot, "x1": spot, "yref": "paper", "y0": 0, "y1": 1, "line": {"color": AMBER, "dash": "dot"}}]}, 300, "Implied volatility by strike")
+    oi = chart([{"type": "bar", "x": x, "y": near["c_openInterest"].tolist(), "name": "Call OI", "marker": {"color": UP}},
+                {"type": "bar", "x": x, "y": (-near["p_openInterest"]).tolist(), "name": "Put OI", "marker": {"color": DN}}],
+               {"barmode": "relative", "showlegend": True, "legend": {"orientation": "h", "y": 1.12}}, 300, "Open interest by strike")
+    cols = [("c_bid", "C bid", "num2"), ("c_ask", "C ask", "num2"), ("c_volume", "C vol", "num0"), ("c_openInterest", "C OI", "num0"),
+            ("c_impliedVolatility", "C IV%", "num1"), ("strike", "STRIKE", "num2"), ("p_impliedVolatility", "P IV%", "num1"),
+            ("p_openInterest", "P OI", "num0"), ("p_volume", "P vol", "num0"), ("p_bid", "P bid", "num2"), ("p_ask", "P ask", "num2")]
+    return {"title": f"{t} OMON", "sub": "options monitor", "ctx": t, "kpis": k, "tabs": [{"param": "exp", "options": exps[:12], "current": exp}],
+            "blocks": [grid(smile, oi), table(rows, cols, "Chain, strikes within 20% of spot")],
+            "source": "Yahoo Finance via yfinance, delayed. Implied move = spot x ATM IV x sqrt(days/365)."}
+
+
+# ------------------------------------------------------------------ SCR: screens
+SCREENS = {"GAINERS": "day_gainers", "LOSERS": "day_losers", "ACTIVE": "most_actives", "VALUE": "undervalued_large_caps",
+           "GARP": "undervalued_growth_stocks", "TECHGROWTH": "growth_technology_stocks", "SMALLCAP": "aggressive_small_caps",
+           "SHORTED": "most_shorted_stocks", "SMALLGAIN": "small_cap_gainers"}
+
+
+@fn("scr", "Idea screens: gainers, losers, value, growth, most shorted", "SCR [GAINERS LOSERS ACTIVE VALUE GARP TECHGROWTH SMALLCAP SHORTED]", ticker=False, group="Markets")
+def scr(t="", a="", screen="", **kw):
+    ar = args(a)
+    screen = (screen or (ar[0] if ar else "GARP")).upper()
+    if screen not in SCREENS:
+        screen = "GARP"
+
+    def load():
+        import yfinance as yf
+        res = yf.screen(SCREENS[screen], count=50)
+        return res.get("quotes", []) if isinstance(res, dict) else []
+    q = cached(("scr", screen), 300, load)
+    rows = []
+    for x in q:
+        rows.append({"t": x.get("symbol"), "name": x.get("shortName") or x.get("longName"), "last": num(x.get("regularMarketPrice")),
+                     "chg": num(x.get("regularMarketChangePercent")), "vol": num(x.get("regularMarketVolume")), "mcap": num(x.get("marketCap")),
+                     "pe": num(x.get("trailingPE")), "fpe": num(x.get("forwardPE")), "y52": num(x.get("fiftyTwoWeekChangePercent")),
+                     "rec": x.get("averageAnalystRating"), "_cmd": f"{x.get('symbol')} DES"})
+    cols = [("t", "Ticker", "cmd"), ("name", "Name", "text"), ("last", "Last", "num2"), ("chg", "1D %", "spct2"), ("vol", "Volume", "big"),
+            ("mcap", "Mkt cap", "big"), ("pe", "P/E", "num1"), ("fpe", "Fwd P/E", "num1"), ("y52", "52w %", "spct1"), ("rec", "Analyst rating", "text")]
+    return {"title": f"SCR {screen}", "sub": "screen", "tabs": [{"param": "screen", "options": list(SCREENS), "current": screen}],
+            "notes": ["Screens are Yahoo's predefined lists, a starting point for ideas, not a recommendation. Click a row for the company snapshot."],
+            "blocks": [table(rows, cols)] if rows else [{"type": "text", "text": "Screen returned nothing."}], "source": "Yahoo Finance screener via yfinance"}
+
+
+# ------------------------------------------------------------------ NOTE: research notes
+@fn("note", "Your research notes per ticker, saved on this PC", "AAPL NOTE [text to add]")
+def note(t="", a="", text="", **kw):
+    t = T(t)
+    p = DATA / "notes" / (("".join(ch for ch in t if ch.isalnum() or ch in "-_.^=")) + ".md")
+    add = (text or kw.get("raw") or "").strip()
+    if add:
+        with p.open("a", encoding="utf-8") as f:
+            f.write(f"- {dt.datetime.now():%Y-%m-%d %H:%M}  {add}\n")
+    body = p.read_text(encoding="utf-8") if p.exists() else ""
+    return {"title": f"{t} NOTE", "sub": "research notes", "ctx": t,
+            "blocks": [form("{t} NOTE {text}", [("text", f"Write a note about {t}", "")], "Save note"),
+                       {"type": "text", "text": body or "No notes yet.", "mono": True}], "source": f"Saved only on this PC, in data\\notes\\{p.name}"}
+
+
+# ------------------------------------------------------------------ FA / CF / TXT: SEC filings
+def has_identity():
+    try:
+        rt_config.edgar_identity()
+        return True
+    except Exception:
+        return False
+
+
+def company(t):
+    from edgar import Company, set_identity
+    set_identity(rt_config.edgar_identity())
+    return Company(t)
+
+
+def need_identity(title, sub, t):
+    return {"title": title, "sub": sub, "ctx": t, "blocks": [{"type": "text", "title": "One-time setup needed", "text":
+            "The SEC asks every program that reads its filings to say who is asking.\n\n"
+            "1. Open the research-terminal folder and open settings.txt in Notepad.\n"
+            "2. Change the line  EDGAR_IDENTITY=Your Name you@example.com  to your own name and email.\n"
+            "3. Save, then click the refresh arrow on this panel. No restart needed."}], "source": "SEC EDGAR"}
+
+
+STMT = {"IS": "Income statement", "BS": "Balance sheet", "CF": "Cash flow statement"}
+
+
+def fa_sec(t, stmt, freq):
+    c = company(t)
+    f = {"IS": c.income_statement, "BS": c.balance_sheet, "CF": c.cash_flow_statement}[stmt]
+    if freq == "QUARTERLY":
+        try:
+            s = f(periods=8, annual=False)
+        except TypeError:
+            s = f(periods=8, period="quarterly")
+    else:
+        s = f(periods=5)
+    if s is None:
+        raise ValueError("no statement")
+    df = s.to_dataframe()
+    meta = {"label", "depth", "is_abstract", "is_total", "section", "confidence"}
+    pcols = [c_ for c_ in df.columns if c_ not in meta]
+    rows = []
+    for concept, r in df.iterrows():
+        vals = {p_: num(r[p_]) for p_ in pcols}
+        ab = bool(r.get("is_abstract", False))
+        if not ab and all(v is None for v in vals.values()):
+            continue
+        rows.append({"label": str(r.get("label", concept)), "_indent": int(r.get("depth", 0) or 0),
+                     "_cls": "abs" if ab else ("total" if bool(r.get("is_total", False)) else ""), "_concept": str(concept), **vals})
+    return rows, pcols, getattr(c, "name", t), "SEC EDGAR XBRL via edgartools"
+
+
+YF_ORDER = {
+    "IS": ["Total Revenue", "Operating Revenue", "Cost Of Revenue", "Gross Profit", "Research And Development", "Selling General And Administration", "Operating Expense",
+           "Operating Income", "Interest Expense", "Other Income Expense", "Pretax Income", "Tax Provision", "Net Income", "EBITDA", "Basic EPS", "Diluted EPS",
+           "Diluted Average Shares"],
+    "BS": ["Cash And Cash Equivalents", "Cash Cash Equivalents And Short Term Investments", "Accounts Receivable", "Inventory", "Current Assets", "Net PPE",
+           "Goodwill And Other Intangible Assets", "Total Assets", "Accounts Payable", "Current Debt", "Current Liabilities", "Long Term Debt", "Total Debt",
+           "Total Liabilities Net Minority Interest", "Retained Earnings", "Stockholders Equity", "Net Debt", "Working Capital", "Ordinary Shares Number"],
+    "CF": ["Net Income From Continuing Operations", "Depreciation And Amortization", "Stock Based Compensation", "Change In Working Capital", "Operating Cash Flow",
+           "Capital Expenditure", "Free Cash Flow", "Investing Cash Flow", "Repurchase Of Capital Stock", "Cash Dividends Paid", "Issuance Of Debt", "Repayment Of Debt",
+           "Financing Cash Flow", "End Cash Position"]}
+
+
+def fa_yahoo(t, stmt, freq):
+    tk = yft(t)
+    attr = {"IS": "income_stmt", "BS": "balance_sheet", "CF": "cashflow"}[stmt]
+    df = getattr(tk, ("quarterly_" if freq == "QUARTERLY" else "") + attr)
+    if df is None or df.empty:
+        raise ValueError(f"No {STMT[stmt].lower()} for {t}")
+    df = df.iloc[:, :8 if freq == "QUARTERLY" else 5]
+    df = df.loc[:, df.notna().mean() > 0.5]
+    pcols = [pd.Timestamp(c_).strftime("%Y-%m-%d") for c_ in df.columns]
+    df.columns = pcols
+    order = YF_ORDER[stmt]
+    if stmt == "IS" and "Total Revenue" in df.index and "Operating Revenue" in df.index:
+        df = df.drop(index="Operating Revenue")
+    totals = {"Total Revenue", "Operating Revenue", "Gross Profit", "Operating Income", "Net Income", "EBITDA", "Total Assets", "Total Liabilities Net Minority Interest",
+              "Stockholders Equity", "Operating Cash Flow", "Free Cash Flow", "Pretax Income", "Investing Cash Flow", "Financing Cash Flow"}
+    idx = [x for x in order if x in df.index] + [x for x in df.index if x not in order]
+    rows = []
+    for ix in idx:
+        r = df.loc[ix]
+        vals = {p_: num(r[p_]) for p_ in pcols}
+        if all(v is None for v in vals.values()):
+            continue
+        rows.append({"label": str(ix), "_indent": 0 if str(ix) in order else 1, "_cls": "total" if str(ix) in totals else "", "_concept": str(ix).replace(" ", ""), **vals})
+    return rows, pcols, info(t).get("shortName") or t, "Yahoo Finance via yfinance"
+
+
+@fn("fa", "Financial statements: income, balance sheet, cash flow", "AAPL FA [IS BS CF]")
+def fa(t="", a="", stmt="", freq="ANNUAL", src="", **kw):
+    t = T(t)
+    ar = args(a)
+    stmt = (stmt or next((x for x in ar if x in STMT), "IS")).upper()
+    freq = (freq or "ANNUAL").upper()
+    src = (src or ("SEC" if has_identity() else "YAHOO")).upper()
+    notes = []
+    if src == "SEC" and not has_identity():
+        src = "YAHOO"
+        notes.append("SEC source needs your name and email in settings.txt (EDGAR_IDENTITY). Showing Yahoo's version of the statements meanwhile.")
+
+    def load():
+        if src == "SEC":
+            try:
+                return fa_sec(t, stmt, freq)
+            except Exception as e:
+                r_ = fa_yahoo(t, stmt, freq)
+                return r_[0], r_[1], r_[2], r_[3] + f" (SEC path failed: {type(e).__name__} {str(e)[:80]})"
+        return fa_yahoo(t, stmt, freq)
+    rows, pcols, name, source = cached(("fa3", t, stmt, freq, src), 3600, load)
+    blocks = []
+    if stmt == "IS":
+        def find(keys):
+            for r in rows:
+                if r["_concept"] in keys or r["label"] in keys:
+                    return r
+        rev = find({"RevenueFromContractWithCustomerExcludingAssessedTax", "Revenues", "TotalRevenue", "Total Revenue", "OperatingRevenue"})
+        ni = find({"NetIncomeLoss", "NetIncome", "Net Income (Loss) Attributable to Parent", "Net Income"})
+        if rev and ni:
+            xs = list(reversed(pcols))
+            blocks.append(chart([{"type": "bar", "x": xs, "y": [rev.get(p_) for p_ in xs], "name": "Revenue", "marker": {"color": AMBER}},
+                                 {"type": "bar", "x": xs, "y": [ni.get(p_) for p_ in xs], "name": "Net income", "marker": {"color": WHITE}}],
+                                {"barmode": "group", "showlegend": True, "legend": {"orientation": "h", "y": 1.15}, "xaxis": {"type": "category"}}, 240))
+    blocks.append(table(rows, [("label", f"{name} · {STMT[stmt]}", "text")] + [(p_, p_, "fin") for p_ in pcols]))
+    return {"title": f"{t} FA", "sub": STMT[stmt].lower(), "ctx": t, "notes": notes,
+            "tabs": [{"param": "stmt", "options": list(STMT), "current": stmt}, {"param": "freq", "options": ["ANNUAL", "QUARTERLY"], "current": freq},
+                     {"param": "src", "options": ["SEC", "YAHOO"], "current": src}],
+            "blocks": blocks, "source": f"USD millions, except per-share figures. {source}"}
+
+
+@fn("cf", "Company filings with links to the documents", "AAPL CF [10-K 10-Q 8-K 4]")
+def cf(t="", a="", form="", **kw):
+    t = T(t)
+    if not has_identity():
+        return need_identity(f"{t} CF", "filings", t)
+    form = (form or " ".join(args(a))).upper().strip()
+    if form == "ALL":
+        form = ""
+
+    def load():
+        c = company(t)
+        f = c.get_filings(form=form) if form else c.get_filings()
+        df = f.head(50).to_pandas()
+        cik = int(c.cik)
+        rows = []
+        for _, r in df.iterrows():
+            acc = str(r["accession_number"])
+            doc = r.get("primaryDocument") or ""
+            base = f"https://www.sec.gov/Archives/edgar/data/{cik}/{acc.replace('-', '')}/"
+            rows.append({"date": str(r["filing_date"])[:10], "form": r["form"], "desc": r.get("primaryDocDescription") or "",
+                         "report": str(r.get("reportDate") or "")[:10], "url": base + doc if doc else base})
+        return rows, getattr(c, "name", t)
+    rows, name = cached(("cf", t, form), 600, load)
+    return {"title": f"{t} CF", "sub": f"filings · {name}", "ctx": t, "tabs": [{"param": "form", "options": ["ALL", "10-K", "10-Q", "8-K", "4", "DEF 14A", "13F-HR"], "current": form or "ALL"}],
+            "blocks": [table(rows, [("date", "Filed", "text"), ("form", "Form", "text"), ("desc", "Description", "text"), ("report", "Period", "text"), ("url", "Document", "link")])],
+            "source": "SEC EDGAR via edgartools"}
+
+
+TXT_SECTIONS = {"BUS": ("business", "Item 1. Business"), "RISK": ("risk_factors", "Item 1A. Risk factors"), "MDA": ("management_discussion", "Item 7. MD&A")}
+
+
+@fn("txt", "Read or search the latest 10-K: business, risk factors, MD&A", "AAPL TXT [BUS RISK MDA] [keyword]")
+def txt(t="", a="", section="", q="", **kw):
+    t = T(t)
+    if not has_identity():
+        return need_identity(f"{t} TXT", "10-K text", t)
+    ar = args(a)
+    section = (section or next((x for x in ar if x in TXT_SECTIONS), "RISK")).upper()
+    q = (q or " ".join(x for x in ar if x not in TXT_SECTIONS)).strip().lower()
+
+    def load():
+        f = company(t).latest("10-K")
+        obj = f.obj()
+        out = {}
+        for k_, (attr, _) in TXT_SECTIONS.items():
+            try:
+                out[k_] = str(getattr(obj, attr) or "")
+            except Exception:
+                out[k_] = ""
+        return out, str(getattr(f, "filing_date", ""))[:10]
+    secs, filed = cached(("txt", t), 86400, load)
+    body = secs.get(section) or ""
+    notes = []
+    if q:
+        paras = [p_.strip() for p_ in body.split("\n") if q in p_.lower() and len(p_.strip()) > 40]
+        notes.append(f"{len(paras)} paragraphs mention \"{q}\" in {TXT_SECTIONS[section][1]}.")
+        body = "\n\n".join(paras[:40]) or "No matches."
+    elif len(body) > 60000:
+        body = body[:60000] + "\n\n[truncated, open the filing with " + t + " CF 10-K for the rest]"
+    return {"title": f"{t} TXT", "sub": f"10-K filed {filed} · {TXT_SECTIONS[section][1]}", "ctx": t, "notes": notes,
+            "tabs": [{"param": "section", "options": list(TXT_SECTIONS), "current": section}], "params": {"q": q},
+            "blocks": [form("{t} TXT " + section + " {q}", [("q", "Find a word or phrase in this section", q)], "Search"),
+                       {"type": "text", "text": body or "Section not found in this filing."}], "source": "SEC EDGAR via edgartools"}
+
+
+# ------------------------------------------------------------------ YCRV: Treasury curve
+TENORS = ["1 Mo", "1.5 Month", "2 Mo", "3 Mo", "4 Mo", "6 Mo", "1 Yr", "2 Yr", "3 Yr", "5 Yr", "7 Yr", "10 Yr", "20 Yr", "30 Yr"]
+
+
+def tsy():
+    def year(y):
+        url = f"https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/{y}/all"
+        r = requests.get(url, params={"type": "daily_treasury_yield_curve", "field_tdr_date_value": str(y), "page": "", "_format": "csv"}, timeout=30, headers=UA)
+        r.raise_for_status()
+        return r.text
+
+    def load():
+        y = dt.date.today().year
+        out = []
+        for yr in (y, y - 1, y - 2):
+            try:
+                out.append(year(yr))
+            except Exception:
+                pass
+        if not out:
+            raise RuntimeError("Treasury yield data unavailable")
+        return out
+    frames = [pd.read_csv(io.StringIO(x)) for x in cached(("tsy",), 1800, load, disk=True)]
+    df = pd.concat(frames)
+    df["Date"] = pd.to_datetime(df["Date"])
+    return df.sort_values("Date").drop_duplicates("Date").reset_index(drop=True)
+
+
+@fn("ycrv", "US Treasury yield curve, spreads and history", "US YCRV", ticker=False, group="Macro")
+def ycrv(t="", a="", **kw):
+    df = tsy()
+    ten = [c for c in TENORS if c in df.columns]
+    last = df.iloc[-1]
+
+    def pick(days):
+        sub = df[df["Date"] <= last["Date"] - pd.Timedelta(days=days)]
+        return sub.iloc[-1] if len(sub) else None
+    curves = [(n_, r) for n_, r in (("Latest", last), ("1 week ago", pick(7)), ("1 month ago", pick(30)), ("1 year ago", pick(365))) if r is not None]
+    cols = [AMBER, WHITE, GREY, "#5a554c"]
+    c1 = chart([{"type": "scatter", "mode": "lines+markers", "x": ten, "y": [num(r[c]) for c in ten], "name": f"{n_} ({r['Date'].date()})",
+                 "line": {"color": cols[i], "width": 3 if i == 0 else 1.5}} for i, (n_, r) in enumerate(curves)],
+               {"showlegend": True, "legend": {"orientation": "h", "y": -0.2}, "yaxis": {"ticksuffix": "%"}, "xaxis": {"type": "category"}, "margin": {"b": 80}}, 380, "Par yield curve")
+    h = df.tail(504)
+    hx = [d.strftime("%Y-%m-%d") for d in h["Date"]]
+    c2 = chart([{"type": "scatter", "x": hx, "y": h["2 Yr"].tolist(), "name": "2Y", "line": {"color": WHITE}},
+                {"type": "scatter", "x": hx, "y": h["10 Yr"].tolist(), "name": "10Y", "line": {"color": AMBER}},
+                {"type": "scatter", "x": hx, "y": ((h["10 Yr"] - h["2 Yr"]) * 100).round(1).tolist(), "name": "2s10s (bp, right)", "yaxis": "y2", "line": {"color": GREY, "dash": "dot"}}],
+               {"showlegend": True, "legend": {"orientation": "h", "y": -0.2}, "yaxis": {"ticksuffix": "%"},
+                "yaxis2": {"overlaying": "y", "side": "right", "showgrid": False}, "margin": {"b": 80, "r": 50}}, 380, "2Y and 10Y, two years")
+    sp = lambda a_, b_: (float(last[a_]) - float(last[b_])) * 100
+    wk = pick(7)
+    k = [kpi("2Y", float(last["2 Yr"]), "pct2"), kpi("10Y", float(last["10 Yr"]), "pct2"), kpi("30Y", float(last["30 Yr"]), "pct2"),
+         kpi("2s10s bp", sp("10 Yr", "2 Yr"), "snum0"), kpi("3m10y bp", sp("10 Yr", "3 Mo"), "snum0"), kpi("5s30s bp", sp("30 Yr", "5 Yr"), "snum0")]
+    if wk is not None:
+        k.append(kpi("10Y 1w chg bp", (float(last["10 Yr"]) - float(wk["10 Yr"])) * 100, "snum0"))
+    rows = [{"name": f"{n_}  {r['Date'].date()}", **{c: num(r[c]) for c in ten}} for n_, r in curves]
+    if len(curves) > 1:
+        rows.append({"name": "Change vs 1 week (bp)", "_cls": "abs", **{c: (num(last[c]) - num(curves[1][1][c])) * 100 if num(last[c]) is not None and num(curves[1][1][c]) is not None else None for c in ten}})
+    return {"title": "US YCRV", "sub": f"Treasury yield curve · {last['Date'].date()}", "kpis": k,
+            "blocks": [grid(c1, c2), table(rows, [("name", "Curve", "text")] + [(c, c, "num2") for c in ten])], "source": "U.S. Treasury daily par yield curve"}
+
+
+# ------------------------------------------------------------------ ECO: rates, inflation, jobs
+def bls(series_ids):
+    def load():
+        y = dt.date.today().year
+        r = requests.post("https://api.bls.gov/publicAPI/v1/timeseries/data/", json={"seriesid": series_ids, "startyear": str(y - 9), "endyear": str(y)}, timeout=40, headers=UA)
+        r.raise_for_status()
+        j = r.json()
+        if j.get("status") != "REQUEST_SUCCEEDED":
+            raise RuntimeError("BLS: " + "; ".join(j.get("message", []))[:300])
+        out = {}
+        for s in j["Results"]["series"]:
+            pts = sorted((f"{d['year']}-{d['period'][1:]}-01", float(d["value"])) for d in s["data"]
+                         if d["period"].startswith("M") and d["period"] != "M13" and d["value"] not in ("-", ""))
+            out[s["seriesID"]] = pts
+        return out
+    return cached(("bls", tuple(series_ids)), 12 * 3600, load, disk=True)
+
+
+def fred(series):
+    def load():
+        r = requests.get("https://api.stlouisfed.org/fred/series/observations", params={"series_id": series, "api_key": os.environ.get("FRED_API_KEY", "").strip(),
+                                                                                         "file_type": "json", "observation_start": "2012-01-01"}, timeout=30, headers=UA)
+        r.raise_for_status()
+        return [(o["date"], float(o["value"])) for o in r.json()["observations"] if o["value"] not in (".", "")]
+    return cached(("fred", series), 6 * 3600, load, disk=True)
+
+
+def effr():
+    def load():
+        end = dt.date.today()
+        try:
+            r = requests.get("https://markets.newyorkfed.org/api/rates/unsecured/effr/search.json",
+                             params={"startDate": (end - dt.timedelta(days=3660)).isoformat(), "endDate": end.isoformat()}, timeout=30, headers=UA)
+            r.raise_for_status()
+        except Exception:
+            r = requests.get("https://markets.newyorkfed.org/api/rates/unsecured/effr/last/500.json", timeout=30, headers=UA)
+            r.raise_for_status()
+        return sorted((x["effectiveDate"], float(x["percentRate"])) for x in r.json()["refRates"])
+    return cached(("effr2",), 6 * 3600, load, disk=True)
+
+
+@fn("eco", "Rates, inflation and jobs", "US ECO [3Y 5Y 10Y]", ticker=False, group="Macro")
+def eco(t="", a="", win="", **kw):
+    ar = args(a)
+    win = (win or next((x for x in ar if x in ("1Y", "3Y", "5Y", "10Y")), "3Y")).upper()
+    rt_config.load_env()
+    key = bool(os.environ.get("FRED_API_KEY", "").strip())
+    notes, panels = [], []
+
+    def S_(pts):
+        return pd.Series([v for _, v in pts], index=pd.to_datetime([d for d, _ in pts]))
+    yoy = lambda s: (s.pct_change(12) * 100).dropna()
+
+    def add(title, unit, f, src, kind="line"):
+        try:
+            s = f()
+            if s is not None and len(s):
+                panels.append((title, unit, s, src, kind))
+        except Exception as e:
+            notes.append(f"{title}: {type(e).__name__} {str(e)[:120]}")
+    if key:
+        add("Fed funds effective rate", "%", lambda: S_(fred("DFF")), "FRED DFF")
+        add("10Y Treasury yield", "%", lambda: S_(fred("DGS10")), "FRED DGS10")
+        add("CPI inflation, YoY", "%", lambda: yoy(S_(fred("CPIAUCSL"))), "FRED CPIAUCSL")
+        add("Core CPI, YoY", "%", lambda: yoy(S_(fred("CPILFESL"))), "FRED CPILFESL")
+        add("Core PCE, YoY", "%", lambda: yoy(S_(fred("PCEPILFE"))), "FRED PCEPILFE")
+        add("Unemployment rate", "%", lambda: S_(fred("UNRATE")), "FRED UNRATE")
+        add("Nonfarm payrolls, monthly change", "k", lambda: S_(fred("PAYEMS")).diff().dropna(), "FRED PAYEMS", "bar")
+        add("Initial jobless claims", "", lambda: S_(fred("ICSA")), "FRED ICSA")
+        add("Real GDP growth, QoQ annualized", "%", lambda: S_(fred("A191RL1Q225SBEA")), "FRED A191RL1Q225SBEA", "bar")
+    else:
+        notes.append("No FRED key in settings.txt, so this reads the primary sources FRED republishes (NY Fed, Treasury, BLS). A free FRED key adds core PCE, jobless claims and GDP.")
+        add("Fed funds effective rate", "%", lambda: S_(effr()), "New York Fed EFFR")
+        add("10Y Treasury yield", "%", lambda: tsy().set_index("Date")["10 Yr"], "U.S. Treasury")
+        try:
+            b = bls(["CUSR0000SA0", "CUSR0000SA0L1E", "LNS14000000", "CES0000000001", "CES0500000003"])
+            add("CPI inflation, YoY", "%", lambda: yoy(S_(b["CUSR0000SA0"])), "BLS CUSR0000SA0")
+            add("Core CPI, YoY", "%", lambda: yoy(S_(b["CUSR0000SA0L1E"])), "BLS CUSR0000SA0L1E")
+            add("Unemployment rate", "%", lambda: S_(b["LNS14000000"]), "BLS LNS14000000")
+            add("Nonfarm payrolls, monthly change", "k", lambda: S_(b["CES0000000001"]).diff().dropna(), "BLS CES0000000001", "bar")
+            add("Average hourly earnings, YoY", "%", lambda: yoy(S_(b["CES0500000003"])), "BLS CES0500000003")
+        except Exception as e:
+            notes.append(f"BLS: {type(e).__name__} {str(e)[:160]}")
+    years = int(win[:-1])
+    k, charts = [], []
+    for title, unit, s, src, kind in panels:
+        s = s.dropna()
+        w = s[s.index >= s.index[-1] - pd.DateOffset(years=years)]
+        lastv = float(s.iloc[-1])
+        k.append(kpi(title.split(",")[0], lastv, "pct2" if unit == "%" else "snum0" if unit == "k" else "big"))
+        tr = {"type": "bar" if kind == "bar" else "scatter", "x": [d.strftime("%Y-%m-%d") for d in w.index], "y": w.round(3).tolist()}
+        if kind == "bar":
+            tr["marker"] = {"color": [UP if v >= 0 else DN for v in w]}
+        else:
+            tr["line"] = {"color": AMBER, "width": 2}
+        charts.append(chart([tr], {"yaxis": {"ticksuffix": "%" if unit == "%" else ""}}, 230, f"{title} · {lastv:,.2f}{unit if unit in ('%', 'k') else ''} · {s.index[-1].date()} · {src}"))
+    blocks = [grid(*charts[i:i + 2]) for i in range(0, len(charts), 2)]
+    return {"title": "US ECO", "sub": "rates, inflation, jobs", "kpis": k[:7], "notes": notes, "tabs": [{"param": "win", "options": ["1Y", "3Y", "5Y", "10Y"], "current": win}],
+            "blocks": blocks, "source": "Official releases. Monthly data lags by a few weeks."}
+
+
+# ------------------------------------------------------------------ PORT: portfolio
+PORT_FILE = ROOT / "portfolio.csv"
+
+
+@fn("port", "Your portfolio: value, P&L, risk, model weights", "PORT", ticker=False, group="Portfolio")
+def port(t="", a="", **kw):
+    if not PORT_FILE.exists():
+        raise ValueError("portfolio.csv not found in the research-terminal folder")
+    raw = PORT_FILE.read_text(encoding="utf-8-sig")
+    sample = bool(raw.strip()) and "SAMPLE" in raw.splitlines()[0].upper()
+    pf = pd.read_csv(io.StringIO(raw), comment="#")
+    pf.columns = [c.strip().lower() for c in pf.columns]
+    pf["ticker"] = pf["ticker"].astype(str).str.upper().str.strip()
+    pf = pf[pf["shares"] > 0]
+    names = pf["ticker"].tolist()
+    px = closes(names, "2y").ffill()
+    last, prev = px.iloc[-1], px.iloc[-2]
+    pf["price"] = pf["ticker"].map(last)
+    pf["d1"] = pf["ticker"].map((last / prev - 1) * 100)
+    pf["value"] = pf["shares"] * pf["price"]
+    total = float(pf["value"].sum())
+    pf["weight"] = pf["value"] / total * 100
+    if "cost" in pf.columns:
+        pf["pnl"] = (pf["price"] - pf["cost"]) * pf["shares"]
+        pf["pnl_pct"] = (pf["price"] / pf["cost"] - 1) * 100
+    rets = px[names].pct_change().dropna()
+    w = (pf.set_index("ticker")["weight"] / 100).reindex(names).values
+    pr = pd.Series(rets.values @ w, index=rets.index)
+    curve = (1 + pr).cumprod()
+
+    def optimize():
+        try:
+            import riskfolio as rp
+            p = rp.Portfolio(returns=rets)
+            p.assets_stats(method_mu="hist", method_cov="ledoit")
+            mv = p.optimization(model="Classic", rm="MV", obj="MinRisk", rf=0, l=0, hist=True)
+            ms = p.optimization(model="Classic", rm="MV", obj="Sharpe", rf=0, l=0, hist=True)
+            rpw = p.rp_optimization(model="Classic", rm="MV", rf=0, b=None, hist=True)
+            return {"mv": (mv["weights"] * 100).to_dict(), "ms": (ms["weights"] * 100).to_dict(), "rp": (rpw["weights"] * 100).to_dict()}, ""
+        except Exception as e:
+            return {}, f"Riskfolio: {type(e).__name__} {str(e)[:160]}"
+    opt, onote = cached(("portopt", PORT_FILE.stat().st_mtime, str(px.index[-1].date()), tuple(names)), 6 * 3600, optimize) if len(names) >= 2 else ({}, "")
+    rows = pf.to_dict("records")
+    for r in rows:
+        for k_ in ("mv", "ms", "rp"):
+            r[k_] = opt.get(k_, {}).get(r["ticker"])
+        r["_cmd"] = f"{r['ticker']} DES"
+    spy = closes(["SPY"], "2y")["SPY"].pct_change().reindex(pr.index).dropna()
+    beta = float(np.cov(pr.reindex(spy.index), spy)[0, 1] / spy.var()) if len(spy) > 30 else None
+    day = float((pf["value"] * pf["d1"] / 100).sum())
+    k = [kpi("Total value", total, "money"), kpi("Today", day, "smoney"), kpi("Total P&L", float(pf["pnl"].sum()) if "pnl" in pf else None, "smoney"),
+         kpi("Ann. return 2y", float((curve.iloc[-1] ** (252 / len(pr)) - 1) * 100), "spct1"), kpi("Ann. volatility", float(pr.std() * math.sqrt(252) * 100), "pct1"),
+         kpi("Max drawdown", float((curve / curve.cummax() - 1).min() * 100), "spct1"), kpi("Beta vs SPY", beta)]
+    cols = [("ticker", "Ticker", "cmd"), ("shares", "Shares", "num0"), ("price", "Price", "num2"), ("d1", "1D", "spct2"), ("value", "Value", "num2"), ("weight", "Weight %", "num1"),
+            ("pnl", "P&L", "snum2"), ("pnl_pct", "P&L %", "spct1"), ("mv", "Min-var %", "num1"), ("ms", "Max-Sharpe %", "num1"), ("rp", "Risk-parity %", "num1")]
+    bench = (1 + spy).cumprod()
+    x = [d.strftime("%Y-%m-%d") for d in curve.index]
+    c1 = chart([{"type": "scatter", "x": x, "y": curve.round(4).tolist(), "name": "Portfolio", "line": {"color": AMBER, "width": 2}},
+                {"type": "scatter", "x": [d.strftime("%Y-%m-%d") for d in bench.index], "y": bench.round(4).tolist(), "name": "SPY", "line": {"color": GREY, "width": 1}}],
+               {"showlegend": True, "legend": {"orientation": "h", "y": 1.15}}, 280, "Growth of 1 at today's weights vs SPY")
+    c2 = chart([{"type": "pie", "labels": names, "values": pf["value"].round(0).tolist(), "hole": 0.55, "marker": {"colors": PALETTE}, "textinfo": "label+percent"}], {}, 280, "Allocation")
+    notes = ["This is the SAMPLE portfolio. Put your own tickers, shares and cost in portfolio.csv (research-terminal folder) and delete the word SAMPLE."] if sample else []
+    if onote:
+        notes.append(onote)
+    return {"title": "PORT", "sub": "my portfolio", "kpis": k, "notes": notes, "blocks": [table(rows, cols), grid(c1, c2)],
+            "source": "Prices: yfinance. Min-variance, max-Sharpe and risk-parity columns are Riskfolio-Lib model outputs from 2 years of past returns, not recommendations."}
+
+
+# ------------------------------------------------------------------ TAPE: moving ticker and headline crawl
+MACRO_WORDS = ("fed", "inflation", "cpi", "jobs", "payroll", "rate", "treasury", "yield", "tariff", "recession", "gdp", "oil", "opec", "dollar",
+               "economy", "economic", "stocks", "wall street", "nasdaq", "s&p", "dow", "bond", "central bank", "powell", "unemployment", "debt", "shutdown")
+
+
+def parse_news(raw, tag, n):
+    out = []
+    for x in (raw or [])[:n * 3]:
+        c = x.get("content") if isinstance(x.get("content"), dict) else x
+        title = c.get("title")
+        url = ((c.get("canonicalUrl") or {}).get("url") if isinstance(c.get("canonicalUrl"), dict) else None) or \
+              ((c.get("clickThroughUrl") or {}).get("url") if isinstance(c.get("clickThroughUrl"), dict) else None) or c.get("link")
+        when = c.get("pubDate") or c.get("displayTime")
+        if not when and c.get("providerPublishTime"):
+            when = dt.datetime.utcfromtimestamp(c["providerPublishTime"]).isoformat()
+        pub = (c.get("provider") or {}).get("displayName") if isinstance(c.get("provider"), dict) else c.get("publisher")
+        if title and url:
+            out.append({"title": title, "url": url, "when": str(when or "")[:19], "pub": pub or "", "tag": tag})
+        if len(out) >= n:
+            break
+    return out
+
+
+def port_tickers():
+    try:
+        raw = PORT_FILE.read_text(encoding="utf-8-sig")
+        pf = pd.read_csv(io.StringIO(raw), comment="#")
+        pf.columns = [c.strip().lower() for c in pf.columns]
+        return [str(x).upper().strip() for x in pf[pf["shares"] > 0]["ticker"].tolist()][:12]
+    except Exception:
+        return []
+
+
+def tape_news(pt):
+    from concurrent.futures import ThreadPoolExecutor
+
+    def grab(job):
+        sym, tag, n = job
+        try:
+            return parse_news(yft(sym).news, tag, n)
+        except Exception:
+            return []
+    jobs = [(s_, "MACRO", 8) for s_ in ("^GSPC", "^TNX", "CL=F", "DX-Y.NYB")] + [(s_, s_, 3) for s_ in pt[:8]]
+    with ThreadPoolExecutor(8) as ex:
+        res = [x for lst in ex.map(grab, jobs) for x in lst]
+    macro = [x for x in res if x["tag"] == "MACRO"]
+    hot = [x for x in macro if any(w in x["title"].lower() for w in MACRO_WORDS)] or macro
+    mine = [x for x in res if x["tag"] != "MACRO"]
+    seen, out = set(), []
+    for x in sorted(hot, key=lambda r: r["when"], reverse=True)[:10] + sorted(mine, key=lambda r: r["when"], reverse=True)[:14]:
+        key = x["title"].lower()[:60]
+        if key not in seen:
+            seen.add(key)
+            out.append(x)
+    return sorted(out, key=lambda r: r["when"], reverse=True)
+
+
+@fn("tape", "Moving ticker and headlines", "", ticker=False, hidden=True)
+def tape(**kw):
+    w, pt = wl_load(), port_tickers()
+    names = list(dict.fromkeys(w + pt))
+    rows = perf_rows(names, closes(names, "1y"))
+    quotes = [{"t": r["t"], "name": r["name"] or r["t"], "last": r["last"], "chg": r["d1"], "mine": r["t"] in pt} for r in rows]
+    try:
+        news = cached(("tapenews", tuple(pt)), 300, lambda: tape_news(pt))
+    except Exception:
+        news = []
+    return {"quotes": quotes, "news": news}
+
+
+# ------------------------------------------------------------------ SUPPORT: feedback to whoever runs this community build
+COMMUNITY_FILE = ROOT / "community.json"
+
+
+def community():
+    try:
+        return json.loads(COMMUNITY_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def app_version():
+    try:
+        return (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+    except Exception:
+        return "dev"
+
+
+@fn("support", "Send a bug report, tip or feature idea", "SUPPORT your message", ticker=False, group="Help")
+def support(t="", a="", text="", **kw):
+    from urllib.parse import quote as q_
+    msg = (text or kw.get("raw") or "").strip()
+    c = community()
+    url, repo = (c.get("support_form") or "").strip(), (c.get("repo") or "").strip()
+    out = {"title": "SUPPORT", "sub": f"feedback · version {app_version()}", "notes": [], "source": ""}
+    blocks = [form("SUPPORT {text}", [("text", "What broke, what is confusing, or what would you add?", "")], "Continue")]
+    if msg:
+        (DATA / "support").mkdir(exist_ok=True)
+        with (DATA / "support" / "sent.md").open("a", encoding="utf-8") as fh:
+            fh.write(f"- {dt.datetime.now():%Y-%m-%d %H:%M}  {msg}\n")
+        if url:
+            full = f"{url}?prefill_Message={q_(msg)}&prefill_App+version={q_(app_version())}"
+            out["open_url"] = full
+            out["notes"].append("A short form just opened in your browser with your text filled in. Press Send feedback there to finish.")
+            blocks.append({"type": "links", "items": [{"title": "Form did not open? Click here", "url": full, "meta": "Opens the feedback form"}]})
+        else:
+            out["notes"].append("Saved on this PC (data\\support\\sent.md). No feedback form is connected to this copy.")
+    blocks.append({"type": "text", "text": "Only what you type in the form is sent. Nothing about your portfolio, notes or settings leaves this computer."})
+    if repo:
+        blocks.append({"type": "links", "items": [{"title": "Prefer GitHub? Open an issue", "url": f"https://github.com/{repo}/issues/new", "meta": repo}]})
+    out["blocks"] = blocks
+    return out
+
+
+@fn("version", "Version and update check", "", ticker=False, hidden=True)
+def version(**kw):
+    repo = (community().get("repo") or "").strip()
+    local = app_version()
+
+    def latest():
+        r = requests.get(f"https://raw.githubusercontent.com/{repo}/main/VERSION", timeout=10, headers=UA)
+        r.raise_for_status()
+        return r.text.strip()[:20]
+    remote = None
+    if repo:
+        try:
+            remote = cached(("latest", repo), 6 * 3600, latest)
+        except Exception:
+            remote = None
+    key = lambda v: tuple(int(x) for x in v.split(".") if x.isdigit())
+    newer = bool(remote and key(remote) > key(local))
+    return {"local": local, "latest": remote, "update": newer, "repo": repo}
+
+# ------------------------------------------------------------------ BOND / OPT: QuantLib
+@fn("bond", "Bond price, duration, convexity", "BOND coupon% years yield%   e.g. BOND 4 10 4.5", ticker=False, group="Calculators")
+def bond(t="", a="", **kw):
+    v = [num(x) for x in args(a)]
+    if len(v) < 3 or None in v[:3]:
+        v = [4.0, 10.0, 4.5]
+    coupon, years, ytm = v[:3]
+    import QuantLib as ql
+    today = ql.Date.todaysDate()
+    ql.Settings.instance().evaluationDate = today
+    dc = ql.ActualActual(ql.ActualActual.Bond)
+    sched = ql.Schedule(today, today + ql.Period(int(round(years * 12)), ql.Months), ql.Period(ql.Semiannual), ql.UnitedStates(ql.UnitedStates.GovernmentBond),
+                        ql.Unadjusted, ql.Unadjusted, ql.DateGeneration.Backward, False)
+    b = ql.FixedRateBond(0, 100.0, sched, [coupon / 100], dc)
+    rate = ql.InterestRate(ytm / 100, dc, ql.Compounded, ql.Semiannual)
+    price = b.cleanPrice(ytm / 100, dc, ql.Compounded, ql.Semiannual)
+    md = ql.BondFunctions.duration(b, rate, ql.Duration.Modified)
+    ys = [ytm + d / 4 for d in range(-12, 13)]
+    c = chart([{"type": "scatter", "x": ys, "y": [b.cleanPrice(y / 100, dc, ql.Compounded, ql.Semiannual) for y in ys], "line": {"color": AMBER, "width": 2}}],
+              {"xaxis": {"title": "Yield %"}, "yaxis": {"title": "Clean price"}}, 280, "Price vs yield")
+    k = [kpi("Clean price", price, "num4"), kpi("Modified duration", md), kpi("Macaulay duration", ql.BondFunctions.duration(b, rate, ql.Duration.Macaulay)),
+         kpi("Convexity", ql.BondFunctions.convexity(b, rate)), kpi("Price move per +100bp", -md * price / 100, "snum2")]
+    f_ = form("BOND {c} {y} {ytm}", [("c", "Coupon %", f"{coupon:g}"), ("y", "Years to maturity", f"{years:g}"), ("ytm", "Yield %", f"{ytm:g}")], "Calculate")
+    return {"title": f"BOND {coupon:g} {years:g} {ytm:g}", "sub": "fixed-rate bond", "kpis": k, "blocks": [f_, c], "source": "QuantLib, semiannual coupons, Act/Act, face 100"}
+
+
+@fn("opt", "Option price and greeks (Black-Scholes)", "OPT C|P spot strike vol% years [rate%] [div%]   e.g. OPT C 100 100 20 1 5", ticker=False, group="Calculators")
+def opt(t="", a="", **kw):
+    ar = args(a)
+    if len(ar) < 5 or any(num(x) is None for x in ar[1:5]):
+        ar = ["C", "100", "100", "20", "1", "4.5"]
+    v = [num(x) for x in ar[1:]]
+    spot, strike, vol, years = v[:4]
+    rate = v[4] if len(v) > 4 and v[4] is not None else 4.5
+    div = v[5] if len(v) > 5 and v[5] is not None else 0.0
+    import QuantLib as ql
+    today = ql.Date.todaysDate()
+    ql.Settings.instance().evaluationDate = today
+    dc = ql.Actual365Fixed()
+    typ = ql.Option.Call if ar[0].startswith("C") else ql.Option.Put
+
+    def price(s_):
+        S_ = ql.QuoteHandle(ql.SimpleQuote(s_))
+        r = ql.YieldTermStructureHandle(ql.FlatForward(today, rate / 100, dc))
+        q = ql.YieldTermStructureHandle(ql.FlatForward(today, div / 100, dc))
+        vv = ql.BlackVolTermStructureHandle(ql.BlackConstantVol(today, ql.NullCalendar(), vol / 100, dc))
+        o = ql.VanillaOption(ql.PlainVanillaPayoff(typ, strike), ql.EuropeanExercise(today + int(round(years * 365))))
+        o.setPricingEngine(ql.AnalyticEuropeanEngine(ql.BlackScholesMertonProcess(S_, q, r, vv)))
+        return o
+    o = price(spot)
+    xs = [spot * (0.6 + i * 0.02) for i in range(41)]
+    payoff = [max(x - strike, 0) if typ == ql.Option.Call else max(strike - x, 0) for x in xs]
+    c = chart([{"type": "scatter", "x": xs, "y": [price(x).NPV() for x in xs], "name": "Value today", "line": {"color": AMBER, "width": 2}},
+               {"type": "scatter", "x": xs, "y": payoff, "name": "Payoff at expiry", "line": {"color": WHITE, "dash": "dot", "width": 1}}],
+              {"showlegend": True, "legend": {"orientation": "h", "y": 1.15}, "xaxis": {"title": "Spot"}}, 280)
+    k = [kpi("Call" if typ == ql.Option.Call else "Put", o.NPV(), "num4"), kpi("Delta", o.delta(), "num4"), kpi("Gamma", o.gamma(), "num4"),
+         kpi("Vega per 1 vol pt", o.vega() / 100, "num4"), kpi("Theta per day", o.theta() / 365, "num4"), kpi("Rho per 1%", o.rho() / 100, "num4")]
+    f_ = form("OPT {kind} {spot} {strike} {vol} {years} {rate}", [("kind", "C = call, P = put", ar[0][0]), ("spot", "Stock price", f"{spot:g}"), ("strike", "Strike", f"{strike:g}"),
+                                                                  ("vol", "Volatility %", f"{vol:g}"), ("years", "Years to expiry", f"{years:g}"), ("rate", "Interest rate %", f"{rate:g}")], "Calculate")
+    return {"title": "OPT " + " ".join(ar), "sub": "European option", "kpis": k, "blocks": [f_, c], "source": f"QuantLib Black-Scholes-Merton, rate {rate:g}%, dividend yield {div:g}%"}
+
+
+# ------------------------------------------------------------------ ALRT: price alerts through ntfy
+ALERTS_FILE = DATA / "alerts.json"
+TOPIC_FILE = DATA / "ntfy_topic.txt"
+
+
+def ntfy_topic():
+    rt_config.load_env()
+    v = os.environ.get("NTFY_TOPIC", "").strip()
+    if v:
+        return v
+    if not TOPIC_FILE.exists():
+        TOPIC_FILE.write_text("rt-" + secrets.token_hex(10), encoding="utf-8")
+    return TOPIC_FILE.read_text(encoding="utf-8").strip()
+
+
+def load_alerts():
+    try:
+        return json.loads(ALERTS_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return []
+
+
+def save_alerts(a):
+    ALERTS_FILE.write_text(json.dumps(a, indent=1), encoding="utf-8")
+
+
+def notify(title, msg, tags="chart_with_upwards_trend"):
+    r = requests.post(f"https://ntfy.sh/{ntfy_topic()}", data=msg.encode("utf-8"), headers={"Title": title, "Tags": tags, "Priority": "high"}, timeout=20)
+    r.raise_for_status()
+
+
+def last_price(t):
+    try:
+        p = yft(t).fast_info["last_price"]
+        if p and not math.isnan(p):
+            return float(p)
+    except Exception:
+        pass
+    return float(yft(t).history(period="1d", interval="1m")["Close"].iloc[-1])
+
+
+def check_alerts_once():
+    with S.LOCK:
+        alerts = load_alerts()
+        changed = False
+        for al in alerts:
+            if not al.get("active"):
+                continue
+            try:
+                p = last_price(al["ticker"])
+            except Exception:
+                continue
+            al["last"], al["checked"], changed = p, dt.datetime.now().isoformat(timespec="seconds"), True
+            if (p >= al["level"]) if al["op"] == "above" else (p <= al["level"]):
+                try:
+                    notify(f"{al['ticker']} {al['op']} {al['level']:g}", f"{al['ticker']} is at {p:.2f}, {al['op']} your level {al['level']:g}.")
+                    al["active"], al["triggered"] = False, al["checked"]
+                except Exception as e:
+                    al["error"] = str(e)[:120]
+        if changed:
+            save_alerts(alerts)
+
+
+@fn("alrt", "Price alerts to your phone through ntfy", "AAPL ALRT 300 · ALRT · ALRT TEST · ALRT DEL 1 · ALRT CLEAR", ticker=False, group="Portfolio")
+def alrt(t="", a="", **kw):
+    ar = args(a)
+    msg = []
+    t = (t or "").upper().strip()
+    if ar and ar[0] == "TEST":
+        notify("Research terminal", "Test alert. Price levels will arrive like this.", "white_check_mark")
+        msg.append("Test notification sent.")
+    elif ar and ar[0] == "DEL" and len(ar) > 1:
+        with S.LOCK:
+            al = load_alerts()
+            i = int(num(ar[1]) or 0)
+            if 1 <= i <= len(al):
+                al.pop(i - 1)
+                save_alerts(al)
+    elif ar and ar[0] == "CLEAR":
+        with S.LOCK:
+            save_alerts([x for x in load_alerts() if x.get("active")])
+    elif t and ar:
+        lv, op = ar[0], ""
+        if lv[0] in "<>":
+            op, lv = ("above" if lv[0] == ">" else "below"), lv[1:]
+        elif len(ar) > 1 and ar[1] in ("ABOVE", "BELOW"):
+            op = ar[1].lower()
+        level = num(lv)
+        if level is None:
+            raise ValueError("Usage: AAPL ALRT 300   or   AAPL ALRT <280")
+        p = last_price(t)
+        op = op or ("above" if level >= p else "below")
+        with S.LOCK:
+            al = load_alerts()
+            al.append({"ticker": t, "op": op, "level": level, "active": True, "last": p, "created": dt.datetime.now().isoformat(timespec="seconds")})
+            save_alerts(al)
+        msg.append(f"Watching {t} for a move {op} {level:g} (now {p:.2f}).")
+    rows = [{"i": i + 1, "ticker": x["ticker"], "op": x["op"], "level": x["level"], "last": x.get("last"),
+             "dist": (x["level"] / x["last"] - 1) * 100 if x.get("last") else None,
+             "status": "watching" if x.get("active") else "triggered " + str(x.get("triggered", ""))[:16].replace("T", " "), "del": f"remove|ALRT DEL {i + 1}"} for i, x in enumerate(load_alerts())]
+    topic = ntfy_topic()
+    return {"title": "ALRT", "sub": "price alerts", "notes": msg + [f"Phone setup, once: install the free ntfy app, tap +, subscribe to topic {topic}. No account. Keep the topic private, anyone who knows it can read your alerts."],
+            "next": ["ALRT TEST", "ALRT CLEAR"],
+            "blocks": [form("{ticker} ALRT {level}", [("ticker", "Ticker", t), ("level", "Alert me when the price crosses", "")], "Add alert"), table(rows, [("i", "#", "num0"), ("ticker", "Ticker", "cmd"), ("op", "Trigger", "text"), ("level", "Level", "num2"), ("last", "Last", "num2"),
+                                    ("dist", "Distance", "spct1"), ("status", "Status", "text"), ("del", "", "cmdbtn")]) if rows else {"type": "text", "text": "No alerts yet."}],
+            "source": "Checked every 60 seconds while the terminal is running."}

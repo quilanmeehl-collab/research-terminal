@@ -1,0 +1,7 @@
+# SAMPLE portfolio. Replace these rows with your own holdings, then delete the word SAMPLE from this line.
+ticker,shares,cost
+AAPL,10,250
+MSFT,5,420
+JPM,8,230
+XOM,12,110
+TLT,20,90

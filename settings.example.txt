@@ -1,0 +1,7 @@
+# Settings for the research terminal. Edit the values, save, done. Do not share this file.
+# SEC EDGAR asks for a name and email on every request:
+EDGAR_IDENTITY=Your Name you@example.com
+# Optional, free key from fredaccount.stlouisfed.org (adds more economy charts):
+FRED_API_KEY=
+# Optional: your own ntfy topic for price alerts. Leave empty and the terminal makes one for you.
+NTFY_TOPIC=

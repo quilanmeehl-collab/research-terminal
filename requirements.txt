@@ -1,0 +1,14 @@
+openbb
+openbb-yfinance
+openbb-equity
+openbb-fixedincome
+openbb-economy
+yfinance
+edgartools
+QuantLib
+riskfolio-lib
+fastapi
+uvicorn
+requests
+pandas
+numpy
