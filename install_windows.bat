@@ -25,6 +25,7 @@ echo  Installing packages (the long part)...
 if not exist settings.txt copy /y settings.example.txt settings.txt >nul
 if not exist portfolio.csv copy /y portfolio.example.csv portfolio.csv >nul
 echo.
+if defined RT_NO_START (echo  Setup finished. & exit /b 0)
 echo  Done. Starting the terminal. Next time, just double-click start_terminal.bat
 echo.
 call start_terminal.bat
