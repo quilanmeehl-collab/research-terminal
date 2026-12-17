@@ -14,7 +14,8 @@ RT_MODE=
 # The public https address people open, no slash at the end, for example https://terminal.example.com
 PUBLIC_URL=
 # Sign-in, pick one:
-#   RT_LOGIN=supabase  email + password accounts (recommended). Needs a free Supabase project, fill in the two SUPABASE lines.
+#   RT_LOGIN=local     username + password accounts stored on this server (recommended, nothing else to set up).
+#   RT_LOGIN=supabase  email + password accounts through a free Supabase project, fill in the two SUPABASE lines.
 #   RT_LOGIN=          no sign-in, each browser gets a private account (lost if they clear cookies).
 #   RT_LOGIN=discord   Sign in with Discord, fill in the two DISCORD lines (redirect URL = PUBLIC_URL + /auth/callback).
 RT_LOGIN=

@@ -23,8 +23,8 @@ app = FastAPI(title="Research Terminal")
 HOSTED = os.environ.get("RT_MODE", "").strip().lower() == "hosted"
 PUBLIC_URL = os.environ.get("PUBLIC_URL", "").strip().rstrip("/")
 DEV_LOGIN = os.environ.get("RT_DEV_LOGIN", "").strip() == "1"
-LOGIN_MODE = os.environ.get("RT_LOGIN", "").strip().lower() or "open"  # open (no sign-in) | supabase (email + password) | discord
-OPEN_LOGIN = LOGIN_MODE not in ("discord", "supabase")
+LOGIN_MODE = os.environ.get("RT_LOGIN", "").strip().lower() or "open"  # open (no sign-in) | local (username + password, stored here) | supabase | discord
+OPEN_LOGIN = LOGIN_MODE not in ("discord", "supabase", "local")
 SUPA_URL = os.environ.get("SUPABASE_URL", "").strip().rstrip("/")
 SUPA_KEY = os.environ.get("SUPABASE_KEY", "").strip()  # the publishable (anon) key, safe to show in a browser
 ADMINS = {x.strip() for x in os.environ.get("RT_ADMIN", "").split(",") if x.strip()}
@@ -60,13 +60,13 @@ def read_session(request):
         return None
 
 
-def allow(uid, limit=None):
+def allow(uid, limit=None, window=60):
     q, now = HITS[uid], time.time()
     if len(HITS) > 20000:
-        for k_ in [k for k, v in HITS.items() if not v or now - v[-1] > 60]:
+        for k_ in [k for k, v in HITS.items() if not v or now - v[-1] > 3600]:
             HITS.pop(k_, None)
         q = HITS[uid]
-    while q and now - q[0] > 60:
+    while q and now - q[0] > window:
         q.popleft()
     if len(q) >= (limit or RATE):
         return False
@@ -164,7 +164,9 @@ def login(request: Request, e: str = ""):
     body = ""
     if e:
         body += '<p style="color:#ff7b72">Sign-in did not finish. Please try again.</p>'
-    if LOGIN_MODE == "supabase":
+    if LOGIN_MODE == "local":
+        body += LOCAL_FORM
+    elif LOGIN_MODE == "supabase":
         if SUPA_URL and SUPA_KEY:
             body += SUPA_FORM.replace("__URL__", json.dumps(SUPA_URL)).replace("__KEY__", json.dumps(SUPA_KEY))
         else:
@@ -176,6 +178,133 @@ def login(request: Request, e: str = ""):
     if DEV_LOGIN:
         body += '<form action="/auth/dev"><input name="u" placeholder="test user name" required><button>Test sign-in (dev only)</button></form>'
     return HTMLResponse(LOGIN_PAGE.replace("__BODY__", body), headers={"Cache-Control": "no-store"})
+
+
+# ---- local accounts: username + password kept on this server (salted scrypt hashes, never the password itself)
+ACCOUNTS_FILE = ROOT / "data" / "accounts.json"
+ACC_LOCK = threading.Lock()
+CODE_CHARS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+
+
+def _hash(secret, salt):
+    try:
+        return "scrypt$" + hashlib.scrypt(secret.encode(), salt=bytes.fromhex(salt), n=2 ** 14, r=8, p=1, dklen=32).hex()
+    except Exception:
+        return "pbkdf2$" + hashlib.pbkdf2_hmac("sha256", secret.encode(), bytes.fromhex(salt), 400000).hex()
+
+
+def _check(secret, salt, stored):
+    if stored.startswith("pbkdf2$"):
+        calc = "pbkdf2$" + hashlib.pbkdf2_hmac("sha256", secret.encode(), bytes.fromhex(salt), 400000).hex()
+    else:
+        calc = _hash(secret, salt)
+    return hmac.compare_digest(calc, stored)
+
+
+def _accounts():
+    try:
+        return json.loads(ACCOUNTS_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def _save_accounts(a):
+    ACCOUNTS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = ACCOUNTS_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(a), encoding="utf-8")
+    os.replace(tmp, ACCOUNTS_FILE)
+
+
+def _new_code():
+    return "-".join("".join(secrets.choice(CODE_CHARS) for _ in range(4)) for _ in range(4))
+
+
+def _norm_code(c):
+    return re.sub(r"[^A-Z0-9]", "", str(c).upper())
+
+
+def _client_ip(request):
+    return (request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (request.client.host if request.client else "?"))[:60]
+
+
+@app.post("/auth/local/{action}")
+async def auth_local(action: str, request: Request):
+    if not (HOSTED and LOGIN_MODE == "local"):
+        return JSONResponse({"error": "Not available."}, status_code=400)
+    try:
+        d = await request.json()
+    except Exception:
+        d = {}
+    name = str(d.get("username", "")).strip().lower()
+    pw = str(d.get("password", ""))
+    ip = _client_ip(request)
+    if not allow("auth:" + ip, 30) or not allow("authu:" + name[:20], 12):
+        return JSONResponse({"error": "Too many tries. Wait a minute and try again."}, status_code=429)
+    if not re.fullmatch(r"[a-z0-9_]{3,20}", name):
+        return JSONResponse({"error": "Username: 3 to 20 letters, numbers or underscores."}, status_code=400)
+    if action in ("signup", "reset") and not (8 <= len(pw) <= 200):
+        return JSONResponse({"error": "Password needs at least 8 characters."}, status_code=400)
+
+    def work():
+        with ACC_LOCK:
+            acc = _accounts()
+            u = acc.get(name)
+            if action == "signup":
+                if u:
+                    return {"error": "That username is taken."}, 409
+                if not allow("signup:" + ip, 6, 3600):
+                    return {"error": "Too many new accounts from this connection. Try again later."}, 429
+                code, salt = _new_code(), secrets.token_hex(16)
+                u = {"uid": "u" + secrets.token_hex(10), "salt": salt, "pw": _hash(pw, salt), "rc": _hash(_norm_code(code), salt), "created": dt.datetime.now().isoformat(timespec="seconds")}
+                acc[name] = u
+                _save_accounts(acc)
+                return {"ok": True, "uid": u["uid"], "code": code}, 200
+            if action == "signin":
+                if not u or not _check(pw, u["salt"], u["pw"]):
+                    return {"error": "Wrong username or password."}, 401
+                return {"ok": True, "uid": u["uid"]}, 200
+            if action == "reset":
+                if not u or not _check(_norm_code(d.get("code", "")), u["salt"], u["rc"]):
+                    return {"error": "That username and recovery code do not match."}, 401
+                code, salt = _new_code(), secrets.token_hex(16)
+                u.update({"salt": salt, "pw": _hash(pw, salt), "rc": _hash(_norm_code(code), salt)})
+                _save_accounts(acc)
+                return {"ok": True, "uid": u["uid"], "code": code}, 200
+            return {"error": "Unknown action."}, 400
+    out, status = await run_in_threadpool(work)
+    if not out.get("ok"):
+        return JSONResponse(out, status_code=status)
+    r = signed_in(out["uid"], name)
+    r.status_code = 200
+    r.body = json.dumps({"ok": True, "code": out.get("code")}).encode()
+    r.headers["content-type"] = "application/json"
+    r.headers["content-length"] = str(len(r.body))
+    if "location" in r.headers:
+        del r.headers["location"]
+    return r
+
+
+LOCAL_FORM = """<div id="msg" style="min-height:22px;color:#ffb000;margin:10px 0"></div>
+<div id="forms"><form onsubmit="return go(event,'signin')"><input id="un" placeholder="Username" autocomplete="username" autocapitalize="none" required>
+<input id="pw" type="password" placeholder="Password (8+ characters)" autocomplete="current-password" required style="margin-top:8px">
+<input id="rc" placeholder="Recovery code" autocapitalize="characters" style="margin-top:8px;display:none">
+<button id="b1">Sign in</button></form>
+<button id="b2" style="background:#14171c;border:1px solid #333;margin-top:0" onclick="go(event,'signup')">Create account</button>
+<a href="#" id="fg" onclick="return forgot(event)" style="color:#8a8f98;font-size:13px">Forgot password?</a></div>
+<div id="done" style="display:none"><p>Account ready. Save this recovery code somewhere safe. It is the only way to reset your password, and it is shown once.</p>
+<input id="code" readonly onclick="this.select()" style="text-align:center;font:600 17px ui-monospace,monospace;letter-spacing:1px"><a class="b" href="/">I saved it, open the terminal</a></div>
+<script>
+const $=i=>document.getElementById(i);let resetMode=false;function say(t){$('msg').textContent=t;}
+function forgot(e){e.preventDefault();resetMode=true;$('rc').style.display='block';$('pw').placeholder='New password (8+ characters)';$('b1').textContent='Reset password';$('b2').style.display='none';$('fg').style.display='none';say('Enter your username, your recovery code and a new password.');return false;}
+async function go(e,mode){e.preventDefault();if(resetMode)mode='reset';const body={username:$('un').value.trim(),password:$('pw').value,code:$('rc').value};
+ if(!body.username||body.password.length<8){say('Enter a username and a password of 8+ characters.');return false;}
+ say('Working...');
+ try{const r=await fetch('/auth/local/'+mode,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json().catch(()=>({}));
+  if(!r.ok||!d.ok){say(d.error||'That did not work. Try again.');return false;}
+  if(d.code){say('');$('forms').style.display='none';$('code').value=d.code;$('done').style.display='block';}else{location.href='/';}
+ }catch(x){say('Could not reach the server. Try again.');}
+ return false;}
+</script>"""
 
 
 SUPA_FORM = """<div id="msg" style="min-height:22px;color:#ffb000;margin:10px 0"></div>
