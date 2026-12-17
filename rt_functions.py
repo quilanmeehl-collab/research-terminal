@@ -1960,6 +1960,330 @@ def version(**kw):
     newer = bool(remote and key(remote) > key(local)) and not hosted()
     return {"local": local, "latest": remote, "update": newer, "repo": repo}
 
+# ------------------------------------------------------------------ SEC data layer (data.sec.gov, public, needs the identity line)
+import threading as _th
+_SEC_LOCK, _SEC_LAST = _th.Lock(), [0.0]
+
+
+def sec_get(url, params=None, timeout=45, ok404=False):
+    ua = {"User-Agent": rt_config.edgar_identity(), "Accept-Encoding": "gzip, deflate"}
+    with _SEC_LOCK:  # stay well under the SEC's 10 requests a second
+        wait = 0.13 - (time.time() - _SEC_LAST[0])
+        if wait > 0:
+            time.sleep(wait)
+        _SEC_LAST[0] = time.time()
+    r = requests.get(url, params=params, headers=ua, timeout=timeout)
+    if ok404 and r.status_code == 404:
+        return None
+    r.raise_for_status()
+    return r.json()
+
+
+def sec_tickers():
+    def load():
+        j = sec_get("https://www.sec.gov/files/company_tickers.json")
+        return [[int(v["cik_str"]), str(v["ticker"]).upper(), v.get("title", "")] for v in j.values()]
+    rows = cached(("sectickers",), 86400, load, disk=True)
+    t2c, c2t = {}, {}
+    for cik, tk, title in rows:
+        t2c.setdefault(tk, (cik, title))
+        c2t.setdefault(cik, tk)
+    return t2c, c2t
+
+
+def cik_of(t):
+    t2c, _ = sec_tickers()
+    hit = t2c.get(t.upper()) or t2c.get(t.upper().replace(".", "-"))
+    return hit[0] if hit else None
+
+
+def sec_recent(cik):
+    def load():
+        j = sec_get(f"https://data.sec.gov/submissions/CIK{int(cik):010d}.json")
+        r = j.get("filings", {}).get("recent", {})
+        n = min(len(r.get("form", [])), 120)
+        g = lambda k_: (r.get(k_) or [""] * n)[:n]
+        return [{"acc": a_, "date": d_, "form": f_, "doc": p_, "desc": ds_, "items": it_} for a_, d_, f_, p_, ds_, it_ in
+                zip(g("accessionNumber"), g("filingDate"), g("form"), g("primaryDocument"), g("primaryDocDescription"), g("items"))]
+    return cached(("secrecent", int(cik)), 600, load)
+
+
+def filing_url(cik, acc, doc):
+    base = f"https://www.sec.gov/Archives/edgar/data/{int(cik)}/{str(acc).replace('-', '')}/"
+    return base + doc if doc else base
+
+
+KEY_FORMS = {"8-K", "10-K", "10-Q", "4", "SC 13D", "SC 13G", "SCHEDULE 13D", "SCHEDULE 13G", "S-1", "6-K", "20-F", "DEF 14A", "424B5", "S-3"}
+ITEM_8K = {"1.01": "New material agreement", "1.02": "Agreement ended", "1.03": "Bankruptcy", "1.05": "Cybersecurity incident", "2.01": "Acquisition or sale completed",
+           "2.02": "Earnings results", "2.03": "New debt", "2.05": "Restructuring", "2.06": "Impairment", "3.01": "Listing notice", "3.02": "Stock sold privately",
+           "4.01": "Auditor change", "4.02": "Past financials unreliable", "5.01": "Change of control", "5.02": "Executive or director change", "5.03": "Bylaw change",
+           "5.07": "Shareholder vote results", "7.01": "Investor disclosure", "8.01": "Other event"}
+FORM_PLAIN = {"10-K": "Annual report", "10-Q": "Quarterly report", "4": "Insider trade", "SC 13D": "Activist stake", "SCHEDULE 13D": "Activist stake", "SC 13G": "Large holder",
+              "SCHEDULE 13G": "Large holder", "S-1": "IPO or new stock registration", "S-3": "Shelf registration", "424B5": "Stock or debt offering", "DEF 14A": "Proxy statement",
+              "6-K": "Foreign company update", "20-F": "Foreign annual report", "13F-HR": "Fund holdings", "144": "Insider plans to sell"}
+
+
+def filing_what(f):
+    if f["form"].startswith("8-K"):
+        its = [ITEM_8K[i_.strip()] for i_ in str(f.get("items") or "").split(",") if i_.strip() in ITEM_8K]
+        return ", ".join(dict.fromkeys(its)) or "Company announcement"
+    return FORM_PLAIN.get(f["form"].replace("/A", ""), f.get("desc") or f["form"])
+
+
+def sec_setup(title, sub):
+    if uid():
+        return {"title": title, "sub": sub, "blocks": [{"type": "text", "text": "SEC data is not switched on for this site yet. The site owner needs to finish setup."}], "source": "SEC EDGAR"}
+    return need_identity(title, sub, "")
+
+
+# ------------------------------------------------------------------ SCREEN: screener over every SEC filer (XBRL frames)
+SCR_FLOW = {"rev": ["RevenueFromContractWithCustomerExcludingAssessedTax", "Revenues", "SalesRevenueNet", "RevenueFromContractWithCustomerIncludingAssessedTax"],
+            "ni": ["NetIncomeLoss"], "op": ["OperatingIncomeLoss"], "ocf": ["NetCashProvidedByUsedInOperatingActivities"], "capex": ["PaymentsToAcquirePropertyPlantAndEquipment"]}
+SCR_INST = {"cash": ["CashAndCashEquivalentsAtCarryingValue"], "eq": ["StockholdersEquity"], "debt": ["LongTermDebt", "LongTermDebtNoncurrent"]}
+
+
+def screen_base():
+    y = dt.date.today().year
+
+    def build():
+        from concurrent.futures import ThreadPoolExecutor
+        jobs = [("f", k_, tag, f"CY{yy}", yy) for k_, tags in SCR_FLOW.items() for tag in tags for yy in (y, y - 1, y - 2)]
+        jobs += [("i", k_, tag, per, 0) for k_, tags in SCR_INST.items() for tag in tags for per in (f"CY{y}Q4I", f"CY{y}Q3I", f"CY{y}Q2I", f"CY{y}Q1I", f"CY{y - 1}Q4I")]
+
+        def grab(job):
+            kind, k_, tag, per, yy = job
+            try:
+                j = sec_get(f"https://data.sec.gov/api/xbrl/frames/us-gaap/{tag}/USD/{per}.json", ok404=True)
+                return job, (j or {}).get("data", [])
+            except Exception:
+                return job, []
+        with ThreadPoolExecutor(4) as ex:
+            res = list(ex.map(grab, jobs))
+        if not any(d for _, d in res):
+            raise ValueError("The SEC data did not load. Try again in a minute.")
+        flow, inst, names = {}, {}, {}
+        for (kind, k_, tag, per, yy), data in res:
+            for d in data:
+                cik = d["cik"]
+                names[cik] = d.get("entityName", "")
+                if kind == "f":
+                    slot = flow.setdefault(cik, {}).setdefault(yy, {})
+                    if k_ not in slot:  # tags are listed in order of preference
+                        slot[k_] = d["val"]
+                        if k_ == "rev":
+                            slot["end"] = d.get("end", "")
+                else:
+                    cur = inst.setdefault(cik, {}).get(k_)
+                    if cur is None or d.get("end", "") > cur[0]:
+                        inst[cik][k_] = (d.get("end", ""), d["val"])
+        _, c2t = sec_tickers()
+        out = []
+        for cik, yrs in flow.items():
+            tk = c2t.get(cik)
+            ly = max((yy for yy in yrs if yrs[yy].get("rev")), default=None)
+            if not tk or ly is None:
+                continue
+            a_, b_ = yrs[ly], yrs.get(ly - 1, {})
+            rev, prev = a_["rev"], b_.get("rev")
+            if not rev or rev <= 0:
+                continue
+            ni, opi, ocf, capex = a_.get("ni"), a_.get("op"), a_.get("ocf"), a_.get("capex")
+            fcf = ocf - (capex or 0) if ocf is not None else None
+            i_ = inst.get(cik, {})
+            cash, eq, debt = (i_.get(k_, (None, None))[1] for k_ in ("cash", "eq", "debt"))
+            out.append([tk, names.get(cik, ""), rev, (rev / prev - 1) * 100 if prev and prev > 1e7 else None, ni / rev * 100 if ni is not None else None,
+                        opi / rev * 100 if opi is not None else None, fcf / rev * 100 if fcf is not None else None,
+                        ni / eq * 100 if ni is not None and eq and eq > 0 else None, cash - (debt or 0) if cash is not None else None,
+                        a_.get("end", ""), 1 if (ni is not None and ni > 0 and b_.get("ni") is not None and b_["ni"] < 0) else 0])
+        return out
+    return cached(("screenbase2", y, dt.date.today().isoformat()), 86400, build, disk=True)
+
+
+SCR_VIEWS = {"Fast growers": ("Sales up 25% or more, at least $100M in sales", lambda r: r["rev"] >= 1e8 and (r["g"] or -1) >= 25, "g"),
+             "Profitable growth": ("Sales up 15%+, keeps 15%+ of sales as profit, $250M+ sales", lambda r: r["rev"] >= 2.5e8 and (r["g"] or -1) >= 15 and (r["nm"] or -1) >= 15, "g"),
+             "Cash machines": ("Turns 20%+ of sales into free cash, $500M+ sales", lambda r: r["rev"] >= 5e8 and (r["fm"] or -1) >= 20, "fm"),
+             "High margin": ("Operating margin 30%+, $500M+ sales", lambda r: r["rev"] >= 5e8 and (r["om"] or -1) >= 30, "om"),
+             "Net cash": ("Profitable, more cash than debt, cash pile over half a year of sales", lambda r: r["rev"] >= 1e8 and (r["nm"] or -1) > 0 and (r["nc"] or -1) >= 0.5 * r["rev"], "nc"),
+             "Turnarounds": ("Lost money last year, profitable this year, $100M+ sales", lambda r: r["rev"] >= 1e8 and r["turn"], "nm")}
+
+
+@fn("screen", "Stock screener: filter every US-listed company on growth, margins and cash", "SCREEN · SCREEN CUSTOM minSales$M minGrowth% minMargin% minFCF%", ticker=False, group="Markets")
+def screen(t="", a="", view="", **kw):
+    if not has_identity():
+        return sec_setup("SCREEN", "stock screener")
+    ar = args(a)
+    view = next((v for v in list(SCR_VIEWS) + ["Custom"] if v.upper() == (view or "").upper()), "") or ("Custom" if ar and ar[0] == "CUSTOM" else "Fast growers")
+    keys = ("t", "name", "rev", "g", "nm", "om", "fm", "roe", "nc", "fy", "turn")
+    rows = [dict(zip(keys, r)) for r in screen_base()]
+    v = [num(x) for x in ar[1:5]] if ar and ar[0] == "CUSTOM" else []
+    v += [None] * (4 - len(v))
+    mins = {"rev": (v[0] if v[0] is not None else 100) * 1e6, "g": v[1], "nm": v[2], "fm": v[3]}
+    if view == "Custom":
+        desc = "Your own filter"
+        test = lambda r: r["rev"] >= mins["rev"] and all(mins[k_] is None or (r[k_] is not None and r[k_] >= mins[k_]) for k_ in ("g", "nm", "fm"))
+        sort = "g" if mins["g"] is not None else "fm" if mins["fm"] is not None else "nm" if mins["nm"] is not None else "rev"
+    else:
+        desc, test, sort = SCR_VIEWS[view]
+    hits = sorted([r for r in rows if test(r) and (r["g"] is None or r["g"] < 2000)], key=lambda r: (r[sort] is None, -(r[sort] or 0)))
+    show = hits[:75]
+    for r in show:
+        r["_cmd"] = f"{r['t']} DES"
+    cols = [("t", "Ticker", "cmd"), ("name", "Company", "text"), ("rev", "Sales", "big"), ("g", "Sales growth", "spct1"), ("nm", "Net margin", "spct1"), ("om", "Operating margin", "spct1"),
+            ("fm", "Free cash margin", "spct1"), ("roe", "Return on equity", "spct1"), ("nc", "Cash minus debt", "big"), ("fy", "Year ended", "date")]
+    f_ = form("SCREEN CUSTOM {rev} {g} {nm} {fm}", [("rev", "Minimum sales, $ millions", f"{v[0]:g}" if v[0] is not None else "100"), ("g", "Minimum sales growth %", f"{v[1]:g}" if v[1] is not None else ""),
+                                                   ("nm", "Minimum net margin %", f"{v[2]:g}" if v[2] is not None else ""), ("fm", "Minimum free cash margin %", f"{v[3]:g}" if v[3] is not None else "")], "Run my filter")
+    return {"title": "SCREEN", "sub": view.lower(), "tabs": [{"param": "view", "options": list(SCR_VIEWS) + ["Custom"], "current": view}],
+            "notes": [f"{desc}. {len(hits):,} of {len(rows):,} companies match" + (", showing the top 75." if len(hits) > 75 else ".") + " Click a row to open the company."],
+            "blocks": ([f_] if view == "Custom" else []) + [table(show, cols) if show else {"type": "text", "text": "Nothing matches. Loosen the filter."}],
+            "source": "Built from each company's latest annual report filed with the SEC (XBRL). Fundamentals only, no prices, so check valuation on the company page. A starting list, not a recommendation."}
+
+
+# ------------------------------------------------------------------ SRCH: search inside SEC filings
+SRCH_FORMS = {"All": "", "Annual and quarterly": "10-K,10-Q", "Announcements (8-K)": "8-K", "Offerings": "S-1,S-3,424B5", "Proxies": "DEF 14A"}
+SRCH_RANGE = {"3M": 92, "1Y": 366, "5Y": 1830}
+
+
+@fn("srch", "Search the text of SEC filings for any word or phrase", "SRCH going concern · AAPL SRCH tariff", ticker=False, group="Markets")
+def srch(t="", a="", text="", forms="", range="", **kw):
+    q = (text or kw.get("raw") or a or "").strip().strip('"')
+    t = (t or "").upper().strip()
+    forms = forms if forms in SRCH_FORMS else "All"
+    rng = range if range in SRCH_RANGE else "1Y"
+    f_ = form("{ticker} SRCH {text}", [("text", "Word or phrase to find", q), ("ticker", "Only this company (optional ticker)", t)], "Search filings")
+    tabs = [{"param": "forms", "options": list(SRCH_FORMS), "current": forms}, {"param": "range", "options": list(SRCH_RANGE), "current": rng}]
+    base = {"title": (t + " " if t else "") + "SRCH", "sub": "search inside filings", "tabs": tabs, "params": {"text": q}, "source": "SEC EDGAR full-text search. Covers filings from 2001 on."}
+    if not has_identity():
+        return sec_setup("SRCH", "search inside filings")
+    if not q:
+        return {**base, "notes": ["Type a word or phrase, for example: going concern, tariff, share repurchase, material weakness."], "blocks": [f_]}
+    end = dt.date.today()
+    p = {"q": f'"{q}"' if " " in q else q, "dateRange": "custom", "startdt": (end - dt.timedelta(days=SRCH_RANGE[rng])).isoformat(), "enddt": end.isoformat()}
+    if SRCH_FORMS[forms]:
+        p["forms"] = SRCH_FORMS[forms]
+    if t:
+        cik = cik_of(t)
+        if not cik:
+            raise ValueError(f"{t} was not found among SEC-registered tickers.")
+        p["ciks"] = f"{cik:010d}"
+    j = cached(("srch", tuple(sorted(p.items()))), 900, lambda: sec_get("https://efts.sec.gov/LATEST/search-index", params=p))
+    hits = (j.get("hits") or {}).get("hits") or []
+    total = ((j.get("hits") or {}).get("total") or {}).get("value", len(hits))
+    items = []
+    for h in hits[:50]:
+        src = h.get("_source", {})
+        adsh, _, fname = str(h.get("_id", "")).partition(":")
+        cik = (src.get("ciks") or ["0"])[0]
+        who = str((src.get("display_names") or [""])[0]).split("  (CIK")[0].split(" (CIK")[0]
+        items.append({"title": f"{who}  ·  {src.get('form', '')}  ·  {src.get('file_date', '')}", "url": filing_url(cik, adsh, fname),
+                      "meta": (FORM_PLAIN.get(str(src.get("form", "")).replace("/A", ""), src.get("file_description") or "") + (f", period ending {src['period_ending']}" if src.get("period_ending") else "")).strip(", ")})
+    note = f'{total:,} filings mention "{q}"' + (f" from {t}" if t else "") + f" in the last {rng}." + (" Showing the first 50, newest matches are not always first. Narrow it with the tabs or a company." if total > 50 else "")
+    return {**base, "notes": [note], "blocks": [f_, {"type": "links", "items": items} if items else {"type": "text", "text": "No filings matched. Try a different word, a longer period, or remove the company."}]}
+
+
+# ------------------------------------------------------------------ FEED: latest SEC filings for my watchlist and portfolio
+def my_filers(limit=25):
+    names = list(dict.fromkeys(port_tickers() + wl_load()))
+    out = []
+    for n_ in names:
+        if any(ch in n_ for ch in "^=") or n_.endswith("-USD"):
+            continue
+        cik = cik_of(n_)
+        if cik:
+            out.append((n_, cik))
+        if len(out) >= limit:
+            break
+    return out
+
+
+@fn("feed", "Latest SEC filings from the companies you follow", "FEED", ticker=False, group="Portfolio")
+def feed(t="", a="", show="", **kw):
+    if not has_identity():
+        return sec_setup("FEED", "latest filings")
+    opts = ["Key filings", "Announcements", "Insider trades", "Everything"]
+    show = show if show in opts else "Key filings"
+    mine = my_filers()
+    if not mine:
+        return {"title": "FEED", "sub": "latest filings", "blocks": [{"type": "text", "text": "Add stocks to your watchlist or portfolio and their new SEC filings show up here."}], "next": ["WL", "PORT"], "source": "SEC EDGAR"}
+    since = (dt.date.today() - dt.timedelta(days=45)).isoformat()
+    from concurrent.futures import ThreadPoolExecutor
+
+    def one(x):
+        try:
+            return x, sec_recent(x[1])
+        except Exception:
+            return x, []
+    with ThreadPoolExecutor(4) as ex:
+        res = list(ex.map(one, mine))
+    rows = []
+    for (tk, cik), fl in res:
+        for f in fl:
+            if f["date"] < since:
+                continue
+            base_form = f["form"].replace("/A", "")
+            if show == "Key filings" and (base_form not in KEY_FORMS or base_form == "4"):
+                continue
+            if show == "Announcements" and not base_form.startswith("8-K"):
+                continue
+            if show == "Insider trades" and base_form not in ("4", "144"):
+                continue
+            rows.append({"date": f["date"], "t": tk, "form": f["form"], "what": filing_what(f), "open": filing_url(cik, f["acc"], f["doc"])})
+    rows = sorted(rows, key=lambda r: r["date"], reverse=True)[:80]
+    cols = [("date", "Filed", "date"), ("t", "Ticker", "cmd"), ("form", "Form", "text"), ("what", "What it is", "text"), ("open", "", "link")]
+    return {"title": "FEED", "sub": "latest filings", "tabs": [{"param": "show", "options": opts, "current": show}],
+            "notes": [f"Last 45 days, from {len(mine)} companies in your watchlist and portfolio. Want a phone alert the moment one files? Use Alerts."], "next": ["ALRT", "WL", "PORT"],
+            "blocks": [table(rows, cols) if rows else {"type": "text", "text": "Nothing filed in this category in the last 45 days."}], "source": "SEC EDGAR, refreshed every 10 minutes."}
+
+
+# ------------------------------------------------------------------ filing alerts (new SEC filing -> phone), shown inside ALRT
+def falerts_file():
+    return udir() / "filing_alerts.json"
+
+
+def falerts_load():
+    try:
+        d = json.loads(falerts_file().read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def falerts_save(d):
+    falerts_file().write_text(json.dumps(d), encoding="utf-8")
+
+
+def check_filing_alerts_user():
+    d = falerts_load()
+    if not d:
+        return
+    changed = False
+    for tk, st in list(d.items()):
+        try:
+            fl = sec_recent(st["cik"])
+        except Exception:
+            continue
+        new = []
+        for f in fl:
+            if f["acc"] == st.get("last"):
+                break
+            new.append(f)
+        if not fl or not new:
+            continue
+        if st.get("last"):
+            for f in [x for x in new if x["form"].replace("/A", "") in KEY_FORMS][:3][::-1]:
+                try:
+                    notify(f"{tk} filed {f['form']}", f"{filing_what(f)}. Filed {f['date']}.\n{filing_url(st['cik'], f['acc'], f['doc'])}", "page_facing_up")
+                except Exception:
+                    pass
+        st["last"], changed = fl[0]["acc"], True
+    if changed:
+        with S.LOCK:
+            cur = falerts_load()
+            for tk, st in d.items():
+                if tk in cur:
+                    cur[tk]["last"] = st.get("last")
+            falerts_save(cur)
+
+
 # ------------------------------------------------------------------ BOND / OPT: QuantLib
 @fn("bond", "Bond price, duration, convexity", "BOND coupon% years yield%   e.g. BOND 4 10 4.5", ticker=False, group="Calculators")
 def bond(t="", a="", **kw):
@@ -2065,13 +2389,19 @@ def check_alerts_once():
     users = [None]
     ud = DATA / "users"
     if ud.exists():
-        users += [p_.name for p_ in ud.iterdir() if p_.is_dir() and (p_ / "alerts.json").exists()]
+        users += [p_.name for p_ in ud.iterdir() if p_.is_dir() and ((p_ / "alerts.json").exists() or (p_ / "filing_alerts.json").exists())]
     if not hasattr(S, "USER"):  # server not restarted since the update
         return _check_alerts_user()
+    do_filings = has_identity() and time.time() - S.CACHE.get(("falert_tick",), (0, 0))[0] > 600
+    if do_filings:
+        S.CACHE[("falert_tick",)] = (time.time(), 0)
     for u in users:
         tok = S.USER.set(u)
         try:
-            _check_alerts_user()
+            if u is None or (ud / u / "alerts.json").exists():
+                _check_alerts_user()
+            if do_filings:
+                check_filing_alerts_user()
         except Exception:
             pass
         finally:
@@ -2143,3 +2473,48 @@ def alrt(t="", a="", **kw):
             "blocks": [form("{ticker} ALRT {level}", [("ticker", "Ticker", t), ("level", "Alert me when the price crosses", "")], "Add alert"), table(rows, [("i", "#", "num0"), ("ticker", "Ticker", "cmd"), ("op", "Trigger", "text"), ("level", "Level", "num2"), ("last", "Last", "num2"),
                                     ("dist", "Distance", "spct1"), ("status", "Status", "text"), ("del", "", "cmdbtn")]) if rows else {"type": "text", "text": "No alerts yet."}],
             "source": "Checked every 60 seconds while the terminal is running."}
+
+
+_alrt_price = alrt
+
+
+@fn("alrt", "Alerts to your phone: price levels and new SEC filings", "AAPL ALRT 300 · AAPL ALRT FILINGS · ALRT · ALRT TEST · ALRT DEL 1 · ALRT FDEL AAPL", ticker=False, group="Portfolio")
+def alrt_all(t="", a="", **kw):
+    ar = args(a)
+    tk = (t or "").upper().strip()
+    extra = []
+    if ar and ar[0] == "FILINGS":
+        tk = tk or (ar[1] if len(ar) > 1 else "")
+        if not tk:
+            raise ValueError("Usage: AAPL ALRT FILINGS")
+        if not has_identity():
+            raise ValueError("Filing alerts need SEC data, which is not switched on yet.")
+        cik = cik_of(tk)
+        if not cik:
+            raise ValueError(f"{tk} was not found among SEC-registered tickers.")
+        fl = sec_recent(cik)
+        with S.LOCK:
+            d = falerts_load()
+            if tk not in d and len(d) >= 20:
+                raise ValueError("You can watch up to 20 companies for filings.")
+            d[tk] = {"cik": cik, "last": fl[0]["acc"] if fl else "", "added": dt.date.today().isoformat()}
+            falerts_save(d)
+        extra.append(f"You will get a phone alert when {tk} files with the SEC.")
+        t, a = "", ""
+    elif ar and ar[0] == "FDEL" and len(ar) > 1:
+        with S.LOCK:
+            d = falerts_load()
+            d.pop(ar[1], None)
+            falerts_save(d)
+        t, a = "", ""
+    out = _alrt_price(t, a, **kw)
+    d = falerts_load()
+    rows = [{"t": k_, "since": v.get("added", ""), "del": f"remove|ALRT FDEL {k_}"} for k_, v in sorted(d.items())]
+    out["title"], out["sub"] = "ALRT", "alerts"
+    out["notes"] = extra + out.get("notes", [])
+    out["blocks"] = [{"type": "text", "title": "Price alerts", "text": "Get a push when a price crosses your level."}] + out.get("blocks", []) + [
+        {"type": "text", "title": "Filing alerts", "text": "Get a push when a company files something new with the SEC: earnings, announcements, insider trades, offerings."},
+        form("{ticker} ALRT FILINGS", [("ticker", "Ticker", tk if ar and ar[0] == "FILINGS" else "")], "Watch filings"),
+        table(rows, [("t", "Ticker", "cmd"), ("since", "Watching since", "date"), ("del", "", "cmdbtn")]) if rows else {"type": "text", "text": "No filing alerts yet."}]
+    out["source"] = "Prices checked every minute, filings every 10 minutes, while the terminal is running."
+    return out

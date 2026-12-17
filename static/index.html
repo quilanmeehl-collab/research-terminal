@@ -57,6 +57,9 @@ header{position:sticky;top:0;z-index:20;background:var(--bg);border-bottom:1px s
 .q .s{color:var(--dim);margin-right:6px}.q .v{font-weight:600}
 .wrap{display:flex;min-height:calc(100vh - 96px)}
 nav{width:212px;flex:none;border-right:1px solid var(--line);padding:14px 10px;position:sticky;top:124px;height:calc(100vh - 124px);overflow:auto}
+nav .gh{color:var(--dim);font-size:11px;text-transform:uppercase;letter-spacing:.7px;margin:14px 10px 6px}nav .grp:first-child .gh{margin-top:2px}nav .gh .car{display:none}
+body.topnav nav .grp{position:relative}body.topnav nav .gh{color:var(--body);font-size:inherit;text-transform:none;letter-spacing:0;margin:0;padding:7px 12px;border-radius:8px;cursor:pointer;user-select:none;white-space:nowrap}body.topnav nav .gh .car{display:inline;color:var(--dim)}body.topnav nav .gh:hover,body.topnav nav .grp.open .gh{background:var(--panel)}body.topnav nav .grp.has .gh{color:var(--amber)}
+body.topnav nav .gm{display:none;position:fixed;min-width:230px;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:6px;z-index:40;box-shadow:0 14px 34px rgba(0,0,0,.45)}body.topnav nav .grp.open .gm{display:block}body.topnav nav .gm .i{padding:9px 12px;white-space:nowrap}
 nav .h{color:var(--dim);font-size:11px;text-transform:uppercase;letter-spacing:.7px;margin:14px 10px 6px}nav .h:first-child{margin-top:2px}
 nav .i{padding:8px 10px;border-radius:8px;cursor:pointer;color:var(--body);display:flex;justify-content:space-between;align-items:center}
 nav .i:hover{background:var(--panel)}nav .i.on{background:var(--soft);color:var(--amber)}
@@ -163,7 +166,7 @@ const $=id=>document.getElementById(id),views=$('views'),cmd=$('cmd'),sug=$('sug
 let FN={},ctx='',ctxType='',hist=[],hi=-1,V=[],split=false,pid=0,sel=-1,sugItems=[],findTimer=null;
 const EQ=[['DES','Overview'],['GP','Chart'],['FA','Financials'],['RV','Peers'],['DCF','Valuation'],['EE','Estimates'],['N','News'],['INS','Insiders'],['HDS','Holders'],['OMON','Options'],['CF','Filings'],['TXT','Annual report'],['NOTE','Notes']];
 const NONEQ=[['GP','Chart'],['N','News'],['OMON','Options'],['NOTE','Notes']];
-const NAV=[['Markets'],['MKT','Market overview'],['SCR','Find ideas'],['ECO','Economy'],['YCRV','Interest rates'],['FED','Fed rate path'],['ODDS','Prediction odds'],['COT','Futures positioning'],['AUC','Treasury auctions'],['Mine'],['PORT','My portfolio'],['ALRT','Price alerts'],['WL','Watchlist'],['Tools'],['COMP','Compare stocks'],['BOND','Bond calculator'],['OPT','Option calculator'],['SUPPORT','Send feedback'],['HELP','Help']];
+const NAV=[['Markets'],['MKT','Market overview'],['SCR','Find ideas'],['SCREEN','Stock screener'],['SRCH','Search filings'],['Macro'],['ECO','Economy'],['YCRV','Interest rates'],['FED','Fed rate path'],['ODDS','Prediction odds'],['COT','Futures positioning'],['AUC','Treasury auctions'],['My stuff'],['PORT','My portfolio'],['WL','Watchlist'],['ALRT','Alerts'],['FEED','Latest filings'],['Tools'],['COMP','Compare stocks'],['BOND','Bond calculator'],['OPT','Option calculator'],['Help'],['HELP','How to use this'],['SUPPORT','Send feedback']];
 const NAME={};EQ.concat(NAV.filter(x=>x[1])).forEach(([c,n])=>NAME[c]=n);
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const nf=(v,d)=>Number(v).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
@@ -230,7 +233,7 @@ async function header(){if(!ctx){$('sec').style.display='none';return;}
   tabsBar();}
 function tabsBar(){const cur=V.length?V[V.length-1].fn:'';const list=(ctxType&&ctxType!=='EQUITY')?NONEQ:EQ;
   $('stabs').innerHTML=list.map(([c,n])=>`<span class="stab${c===cur?' on':''}" data-f="${c}">${n}</span>`).join('')+`<span class="stab r" data-split="1" title="Show two views side by side">${split?'◧ Single view':'◧ Split view'}</span>`;
-  document.querySelectorAll('nav .i').forEach(i=>i.classList.toggle('on',i.dataset.f===cur));}
+  document.querySelectorAll('nav .i').forEach(i=>i.classList.toggle('on',i.dataset.f===cur));document.querySelectorAll('nav .grp').forEach(g=>g.classList.toggle('has',!!g.querySelector('.i.on')));}
 function setCtx(t){if(t&&t!==ctx){ctx=t;ctxType='';$('s_nm').textContent=t;$('s_tk').textContent='';$('s_px').textContent='';$('s_ch').textContent='';header();}}
 function mk(p){const el=document.createElement('div');el.className='panel';p.el=el;
   el.innerHTML=`<div class="ptitle"><div><span class="t"></span><span class="sub"></span></div><div class="btns"><span data-a="r">Refresh</span>${''}<span data-a="x">Close</span></div></div><div class="pbody"><span class="dim">Loading...</span></div>`;
@@ -385,6 +388,9 @@ document.addEventListener('click',e=>{
   if(tab&&p&&tab.dataset.p){p.params[tab.dataset.p]=tab.dataset.v;load(p);return;}
   const tr=e.target.closest('tr.click');if(tr&&!e.target.closest('a,.mini'))run(tr.dataset.cmd);
   if(!e.target.closest('.search'))sug.style.display='none';});
+function closeMenus(){document.querySelectorAll('nav .grp.open').forEach(g=>g.classList.remove('open'));}
+document.addEventListener('click',e=>{const gh=e.target.closest('nav .gh');if(gh&&document.body.classList.contains('topnav')){const g=gh.parentNode,was=g.classList.contains('open');closeMenus();if(!was){const r=gh.getBoundingClientRect(),m=g.querySelector('.gm');m.style.top=(r.bottom+4)+'px';m.style.left=Math.max(8,Math.min(r.left,innerWidth-248))+'px';g.classList.add('open');}return;}closeMenus();},true);
+window.addEventListener('scroll',closeMenus,{passive:true});
 document.addEventListener('submit',e=>{const f=e.target.closest('form.form');if(!f)return;e.preventDefault();
   const pe=f.closest('.panel');const p=V.find(q=>q.el===pe);let c=f.dataset.cmd.replace('{t}',(p&&p.t)||ctx||'');
   new FormData(f).forEach((v,k)=>{c=c.replace('{'+k+'}',String(v).trim());});
@@ -418,7 +424,7 @@ $('look').innerHTML=Object.entries(LOOKS).map(([k,v])=>`<option value="${k}"${k=
 $('look').onchange=e=>{LOOK=e.target.value;try{localStorage.setItem('rt_look',LOOK);}catch(_){}applyLook();if(split)views.classList.add('split');V.forEach(p=>{if(p.fn!=='HELP')load(p);});tabsBar();resize();};
 (async()=>{
   try{const d=await (await fetch('/api/fn/_help')).json();d.funcs.forEach(f=>FN[f.name]=f);}catch(e){views.innerHTML='<div class="err">Cannot reach the terminal. Start it with start_terminal.bat, then reload this page.</div>';return;}
-  $('nav').innerHTML=NAV.map(x=>x.length===1?`<div class="h">${x[0]}</div>`:`<div class="i" data-f="${x[0]}">${x[1]}<small>${x[0]}</small></div>`).join('');
+  {let g='';NAV.forEach(x=>{if(x.length===1){g+=(g?'</div></div>':'')+`<div class="grp"><div class="gh">${x[0]}<span class="car"> \u25BE</span></div><div class="gm">`;}else g+=`<div class="i" data-f="${x[0]}">${x[1]}<small>${x[0]}</small></div>`;});$('nav').innerHTML=g+'</div></div>';}
   const q=new URLSearchParams(location.search).get('q');
   let ws=null;try{ws=JSON.parse(localStorage.getItem('rt_ws3')||'null');}catch(e){}
   if(q){const parts=q.split(';');if(parts.length>1){split=true;views.classList.add('split');}parts.forEach(run);}
