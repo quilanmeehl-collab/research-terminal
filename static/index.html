@@ -199,6 +199,7 @@ function layout(u,h){const AX={gridcolor:css('--grid'),linecolor:css('--line'),z
   const L={paper_bgcolor:css('--panel'),plot_bgcolor:css('--panel'),font:{color:css('--text'),family:'Segoe UI,Arial,sans-serif',size:12},margin:{l:56,r:18,t:10,b:34},
     xaxis:{...AX},yaxis:{...AX},showlegend:false,height:h,hoverlabel:{bgcolor:css('--panel2'),bordercolor:css('--amber'),font:{color:css('--text')}}};
   for(const k in (u||{})){if(/^[xy]axis/.test(k))L[k]={...AX,...(L[k]||{}),...u[k]};else if(k==='margin'||k==='legend')L[k]={...(L[k]||{}),...u[k]};else L[k]=u[k];}
+  if(window.innerWidth<700){L.showlegend=false;L.margin={...L.margin,l:42,r:8};}
   return L;}
 function renderBlock(b,charts){
   if(!b)return '';

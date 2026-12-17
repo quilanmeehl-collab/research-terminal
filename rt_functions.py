@@ -136,10 +136,48 @@ def yft(t):
 
 
 def info(t):
-    def load():
+    """Yahoo's company summary. Yahoo sometimes returns a thinned-out answer, so keep the last full one on disk and fill gaps from it."""
+    key = ("info2", t)
+    now = time.time()
+    hit = S.CACHE.get(key)
+    if hit and now - hit[0] < hit[2]:
+        return hit[1]
+    path = DATA / "cache" / ("info_" + hashlib.sha1(t.encode()).hexdigest()[:16] + ".json")
+
+    def fetch():
         d = yft(t).info or {}
         return {k: v for k, v in d.items() if isinstance(v, (str, int, float, bool)) or v is None}
-    return cached(("info", t), 900, load)
+
+    def full(d):
+        return bool(d.get("marketCap")) and sum(1 for k in ("profitMargins", "totalRevenue", "trailingPE", "enterpriseValue", "sector") if d.get(k) is not None) >= 3
+    try:
+        d = fetch()
+    except Exception:
+        d = {}
+    is_equity = (d.get("quoteType") or "EQUITY") == "EQUITY"
+    if is_equity and not full(d):
+        time.sleep(0.6)
+        try:
+            d2 = fetch()
+            if full(d2) or len(d2) > len(d):
+                d = d2
+        except Exception:
+            pass
+    ttl = 900
+    if is_equity and not full(d):
+        ttl = 45
+        try:
+            old = json.loads(path.read_text(encoding="utf-8"))
+            d = {**old, **{k: v for k, v in d.items() if v is not None}}
+        except Exception:
+            pass
+    elif d:
+        try:
+            path.write_text(json.dumps(d), encoding="utf-8")
+        except Exception:
+            pass
+    S.CACHE[key] = (now, d, ttl)
+    return d
 
 
 def obb_call(f, timeout=12):

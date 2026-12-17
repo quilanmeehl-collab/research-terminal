@@ -124,6 +124,15 @@ def touch_icon():
     return FileResponse(ROOT / "static" / "icon-180.png", media_type="image/png")
 
 
+@app.get("/preview")
+def preview(q: str = "", w: int = 390, h: int = 780):
+    from fastapi.responses import HTMLResponse
+    from urllib.parse import quote
+    src = "/" + (("?q=" + quote(q)) if q else "")
+    return HTMLResponse(f'<body style="margin:0;background:#333;display:flex;gap:16px;justify-content:center;padding:10px">'
+                        f'<iframe src="{src}" style="width:{w}px;height:{h}px;border:0;border-radius:18px"></iframe></body>')
+
+
 @app.get("/")
 def index():
     return FileResponse(ROOT / "static" / "index.html", headers={"Cache-Control": "no-store"})
