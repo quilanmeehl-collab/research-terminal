@@ -1396,6 +1396,321 @@ def eco(t="", a="", win="", **kw):
             "blocks": blocks, "source": "Official releases. Monthly data lags by a few weeks."}
 
 
+# ------------------------------------------------------------------ FED: market-implied policy rate path from fed funds futures
+MONTH_CODES = "FGHJKMNQUVXZ"
+
+
+@fn("fed", "What the market is pricing for the Fed, month by month", "FED", ticker=False, group="Macro")
+def fed(t="", a="", **kw):
+    today = dt.date.today()
+    months = []
+    y, m = today.year, today.month
+    for _ in range(14):
+        months.append((y, m))
+        m += 1
+        if m > 12:
+            y, m = y + 1, 1
+    syms = {f"ZQ{MONTH_CODES[m_ - 1]}{str(y_)[2:]}.CBT": (y_, m_) for y_, m_ in months}
+
+    def load():
+        from concurrent.futures import ThreadPoolExecutor
+
+        def one(sym):
+            try:
+                h = yft(sym).history(period="10d", interval="1d", auto_adjust=False)
+                c = h["Close"].dropna()
+                return sym, (float(c.iloc[-1]), float(c.iloc[-2]) if len(c) > 1 else None, float(c.iloc[0]))
+            except Exception:
+                return sym, None
+        with ThreadPoolExecutor(7) as ex:
+            return dict(ex.map(one, list(syms)))
+    px = cached(("fedfut", today.isoformat()), 900, load)
+    try:
+        e = effr()
+        cur = float(e[-1][1]) if e else None
+    except Exception:
+        cur = None
+    rows = []
+    for sym, (y_, m_) in syms.items():
+        v = px.get(sym)
+        if not v:
+            continue
+        rate = 100 - v[0]
+        rows.append({"month": f"{dt.date(y_, m_, 1):%b %Y}", "rate": rate, "d1": (v[1] - v[0]) * 100 if v[1] else None, "w1": (v[2] - v[0]) * 100,
+                     "chg": (rate - cur) * 100 if cur is not None else None, "moves": (rate - cur) / 0.25 if cur is not None else None, "sym": sym})
+    if not rows:
+        raise ValueError("Fed funds futures prices are not available right now. Try again in a minute.")
+    if cur is None:
+        cur = rows[0]["rate"]
+        for r in rows:
+            r["chg"], r["moves"] = (r["rate"] - cur) * 100, (r["rate"] - cur) / 0.25
+    last = rows[-1]
+    low = min(rows, key=lambda r: r["rate"])
+    k = [kpi("Fed funds now", cur, "pct2"), kpi(f"Priced by {rows[min(5, len(rows) - 1)]['month']}", rows[min(5, len(rows) - 1)]["rate"], "pct2"),
+         kpi(f"Priced by {last['month']}", last["rate"], "pct2"), kpi("Total change priced", last["chg"], "snum0"),
+         kpi("Quarter-point moves priced", last["moves"], "snum1"), kpi("Lowest point", low["rate"], "pct2")]
+    c = chart([{"type": "scatter", "mode": "lines+markers", "x": [r["month"] for r in rows], "y": [round(r["rate"], 3) for r in rows], "name": "Implied rate", "line": {"color": AMBER, "width": 2, "shape": "hv"}},
+               {"type": "scatter", "mode": "lines", "x": [r["month"] for r in rows], "y": [cur] * len(rows), "name": "Today", "line": {"color": GREY, "width": 1, "dash": "dot"}}],
+              {"showlegend": True, "legend": {"orientation": "h", "y": 1.15}, "yaxis": {"ticksuffix": "%"}}, 320, "Average fed funds rate the market expects in each month")
+    cols = [("month", "Month", "text"), ("rate", "Implied rate %", "num3"), ("chg", "vs today (bp)", "snum0"), ("moves", "Quarter-point moves", "snum1"), ("d1", "1 day (bp)", "snum1"), ("w1", "Since ~2 weeks ago (bp)", "snum1")]
+    direction = "cuts" if last["chg"] < 0 else "hikes"
+    notes = [f"Futures are pricing about {abs(last['moves']):.1f} quarter-point {direction} by {last['month']}. Negative numbers mean cuts. bp = hundredths of a percent."]
+    links = {"type": "links", "items": [{"title": "Live Fed odds from prediction markets", "url": "#", "meta": "Type ODDS, or use Prediction odds in the menu"},
+                                        {"title": "Fed decision odds on Kalshi", "url": "https://kalshi.com/markets/kxfed", "meta": "Prediction market, opens kalshi.com"},
+                                        {"title": "CME FedWatch", "url": "https://www.cmegroup.com/markets/interest-rates/cme-fedwatch-tool.html", "meta": "Meeting-by-meeting probabilities, opens cmegroup.com"},
+                                        {"title": "FOMC calendar", "url": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm", "meta": "Meeting dates, opens federalreserve.gov"}]}
+    return {"title": "FED", "sub": "market-implied rate path", "kpis": k, "kpis_after": True, "notes": notes, "next": ["ODDS", "ECO", "US YCRV", "COT ZT"],
+            "blocks": [c, table(rows, cols), links],
+            "source": "Our calculation: 100 minus the 30-day fed funds futures price (CME, via yfinance) for each contract month, compared with the latest effective fed funds rate (NY Fed). A monthly average, not a per-meeting probability."}
+
+
+# ------------------------------------------------------------------ ODDS: prediction-market odds (Polymarket's own embed widgets)
+ODDS_TOPICS = {"Fed": [("fed decision", ("fed", "fomc")), ("fed rate cuts", ("fed", "rate"))],
+               "Economy": [("recession", ("recession",)), ("inflation", ("inflation", "cpi")), ("unemployment", ("unemployment", "jobs", "payroll"))],
+               "Markets": [("S&P 500", ("s&p", "spx", "sp500")), ("nasdaq", ("nasdaq", "ndx")), ("bitcoin price", ("bitcoin", "btc")), ("gold price", ("gold",))]}
+ODDS_KALSHI = {"Fed": ("https://kalshi.com/markets/kxfed", "Fed markets on Kalshi"), "Economy": ("https://kalshi.com/category/economics", "Economics markets on Kalshi"),
+               "Markets": ("https://kalshi.com/category/financials", "Financial markets on Kalshi")}
+
+
+def poly_events(query, must):
+    def load():
+        r = requests.get("https://gamma-api.polymarket.com/public-search", params={"q": query, "limit_per_type": 10}, headers=UA, timeout=25)
+        r.raise_for_status()
+        out = []
+        for e in r.json().get("events") or []:
+            title = str(e.get("title") or "")
+            if e.get("closed") or e.get("active") is False or not any(w in title.lower() for w in must):
+                continue
+            ms = []
+            for m in e.get("markets") or []:
+                if m.get("closed") or m.get("active") is False or not m.get("slug"):
+                    continue
+                try:
+                    yes = float(json.loads(m.get("outcomePrices") or "[]")[0])
+                except Exception:
+                    yes = None
+                ms.append({"slug": m["slug"], "label": m.get("groupItemTitle") or m.get("question") or "", "yes": yes})
+            if ms:
+                out.append({"slug": e.get("slug"), "title": title, "vol": num(e.get("volume")) or 0, "end": str(e.get("endDate") or "")[:10], "markets": ms})
+        return out
+    return cached(("poly", query), 900, load)
+
+
+@fn("odds", "Prediction-market odds: Fed, economy, markets", "ODDS · ODDS FED · ODDS ECONOMY · ODDS MARKETS", ticker=False, group="Macro")
+def odds(t="", a="", topic="", **kw):
+    ar = args(a) or args(topic)
+    topic = next((k_ for k_ in ODDS_TOPICS if ar and k_.upper() == ar[0]), "Fed")
+    events, seen, failed = [], set(), 0
+    for q, must in ODDS_TOPICS[topic]:
+        try:
+            for e in poly_events(q, must):
+                if e["slug"] not in seen:
+                    seen.add(e["slug"])
+                    events.append(e)
+        except Exception:
+            failed += 1
+    today = dt.date.today().isoformat()
+    settled = lambda e: max((m["yes"] or 0) for m in e["markets"]) >= 0.98  # already decided in all but name, not worth a card
+    events = sorted([e for e in events if (not e["end"] or e["end"] >= today) and not settled(e)], key=lambda e: e["vol"], reverse=True)[:5]
+    ku, kt = ODDS_KALSHI[topic]
+    links = [{"title": kt, "url": ku, "meta": "Opens kalshi.com"}]
+    blocks, n = [], 0
+    for e in events:
+        ms = sorted(e["markets"], key=lambda m: (m["yes"] is None, -(m["yes"] or 0)))[:(3 if len(e["markets"]) > 2 else 1)]
+        items = [{"src": f"https://embed.polymarket.com/market.html?market={m['slug']}&features=volume&theme=dark", "title": m["label"] or e["title"]} for m in ms]
+        n += len(items)
+        blocks.append({"type": "embed", "title": e["title"] + (f"  (resolves {e['end']})" if e["end"] else ""), "items": items})
+        links.append({"title": e["title"] + " on Polymarket", "url": f"https://polymarket.com/event/{e['slug']}", "meta": "All outcomes, opens polymarket.com"})
+    if not blocks:
+        blocks.append({"type": "text", "text": "Live odds did not load right now. Use the links below." if failed else "No open markets found for this topic right now."})
+    blocks.append({"type": "links", "items": links})
+    return {"title": "ODDS " + topic.upper(), "sub": "prediction markets", "tabs": [{"param": "topic", "options": list(ODDS_TOPICS), "current": topic}],
+            "notes": ["Each card is a live Polymarket widget: the price is the crowd's implied probability. For questions with several outcomes, the most likely ones are shown first. Compare with FED, which is what futures are pricing."],
+            "next": ["FED", "ECO", "COT"], "blocks": blocks,
+            "source": "Widgets are served by Polymarket (embed.polymarket.com). Prediction markets can be thin and wrong. Not available to trade in every country. Not financial advice."}
+
+
+# ------------------------------------------------------------------ COT: CFTC Commitments of Traders (futures positioning)
+COT_MKTS = {"NQ": ("209742", "Nasdaq 100 E-mini"), "ES": ("13874A", "S&P 500 E-mini"), "YM": ("124603", "Dow E-mini"), "RTY": ("239742", "Russell 2000 E-mini"),
+            "VX": ("1170E1", "VIX futures"), "ZT": ("042601", "2-year Treasury note"), "ZN": ("043602", "10-year Treasury note"), "ZB": ("020601", "30-year Treasury bond"),
+            "GC": ("088691", "Gold"), "SI": ("084691", "Silver"), "HG": ("085692", "Copper"), "CL": ("067651", "WTI crude oil"), "NG": ("023651", "Natural gas"),
+            "BTC": ("133741", "Bitcoin (CME)"), "EUR": ("099741", "Euro FX"), "JPY": ("097741", "Japanese yen"), "DX": ("098662", "US dollar index")}
+COT_ALIAS = {"NQ=F": "NQ", "ES=F": "ES", "YM=F": "YM", "RTY=F": "RTY", "GC=F": "GC", "SI=F": "SI", "HG=F": "HG", "CL=F": "CL", "NG=F": "NG", "BTC-USD": "BTC", "6E": "EUR", "6J": "JPY",
+             "NASDAQ": "NQ", "SPX": "ES", "GOLD": "GC", "OIL": "CL", "CRUDE": "CL", "BITCOIN": "BTC", "VIX": "VX", "10Y": "ZN", "2Y": "ZT", "30Y": "ZB", "DXY": "DX"}
+COT_URL = "https://publicreporting.cftc.gov/resource/6dca-aqww.json"
+
+
+def cot_rows(codes, years=3):
+    since = (dt.date.today() - dt.timedelta(days=365 * years + 14)).isoformat()
+
+    def load():
+        inlist = ",".join("'" + c + "'" for c in codes)
+        r = requests.get(COT_URL, params={"$where": f"cftc_contract_market_code in ({inlist}) AND report_date_as_yyyy_mm_dd > '{since}'",
+                                          "$order": "report_date_as_yyyy_mm_dd DESC", "$limit": 20000}, headers=UA, timeout=40)
+        r.raise_for_status()
+        out = []
+        for x in r.json():
+            g = lambda k_: num(x.get(k_)) or 0.0
+            out.append({"code": x.get("cftc_contract_market_code"), "date": str(x.get("report_date_as_yyyy_mm_dd", ""))[:10], "name": x.get("market_and_exchange_names", ""),
+                        "oi": g("open_interest_all"), "sl": g("noncomm_positions_long_all"), "ss": g("noncomm_positions_short_all"),
+                        "cl": g("comm_positions_long_all"), "cs": g("comm_positions_short_all"), "rl": g("nonrept_positions_long_all"), "rs": g("nonrept_positions_short_all")})
+        return out
+    return cached(("cot", tuple(sorted(codes)), years), 6 * 3600, load, disk=True)
+
+
+@fn("cot", "Futures positioning: who is long and short (CFTC weekly report)", "COT · COT NQ · COT GC · COT CL", ticker=False, group="Macro")
+def cot(t="", a="", **kw):
+    ar = args(a) or ([t.upper()] if t and t.upper() not in ("US",) else [])
+    key = COT_ALIAS.get(ar[0], ar[0]) if ar else ""
+    if key and key not in COT_MKTS:
+        raise ValueError("Markets: " + " ".join(COT_MKTS) + ".   Example: COT NQ")
+    if not key:
+        data = cot_rows([c for c, _ in COT_MKTS.values()])
+        rows = []
+        for k_, (code, nice) in COT_MKTS.items():
+            ser = [x for x in data if x["code"] == code]
+            if not ser:
+                continue
+            nets = [x["sl"] - x["ss"] for x in ser]
+            cur, prev = nets[0], (nets[1] if len(nets) > 1 else None)
+            lo, hi = min(nets), max(nets)
+            rows.append({"mkt": f"{nice}|COT {k_}", "net": cur, "chg": cur - prev if prev is not None else None, "pctoi": cur / ser[0]["oi"] * 100 if ser[0]["oi"] else None,
+                         "rank": (cur - lo) / (hi - lo) * 100 if hi > lo else None, "comm": ser[0]["cl"] - ser[0]["cs"], "oi": ser[0]["oi"], "date": ser[0]["date"], "_cmd": f"COT {k_}"})
+        if not rows:
+            raise ValueError("The CFTC report did not load. Try again in a minute.")
+        cols = [("mkt", "Market", "cmdbtn"), ("net", "Speculators net", "snum0"), ("chg", "Week change", "snum0"), ("pctoi", "Net % of open interest", "spct1"),
+                ("rank", "3-year range %", "num0"), ("comm", "Commercials net", "snum0"), ("oi", "Open interest", "num0"), ("date", "Report date", "date")]
+        return {"title": "COT", "sub": "futures positioning", "notes": ["Speculators net = large speculators' longs minus shorts, in contracts. 3-year range: 100 means the most bullish they have been in 3 years, 0 the most bearish. Extremes often mark crowded trades. Click a market for its history."],
+                "blocks": [table(rows, cols)], "source": "CFTC Commitments of Traders, legacy futures-only report. Positions as of each Tuesday, published Friday."}
+    code, nice = COT_MKTS[key]
+    ser = [x for x in cot_rows([c for c, _ in COT_MKTS.values()]) if x["code"] == code]
+    if not ser:
+        raise ValueError(f"No CFTC data came back for {nice}.")
+    ser = sorted(ser, key=lambda x: x["date"])
+    spec = [x["sl"] - x["ss"] for x in ser]
+    comm = [x["cl"] - x["cs"] for x in ser]
+    small = [x["rl"] - x["rs"] for x in ser]
+    x_ = [x["date"] for x in ser]
+    lo, hi = min(spec), max(spec)
+    last = ser[-1]
+    k = [kpi("Speculators net", spec[-1], "snum0"), kpi("Week change", spec[-1] - spec[-2] if len(spec) > 1 else None, "snum0"), kpi("3-year range %", (spec[-1] - lo) / (hi - lo) * 100 if hi > lo else None, "num0"),
+         kpi("Spec longs", last["sl"], "num0"), kpi("Spec shorts", last["ss"], "num0"), kpi("Commercials net", comm[-1], "snum0"), kpi("Open interest", last["oi"], "num0")]
+    c = chart([{"type": "scatter", "x": x_, "y": spec, "name": "Large speculators", "line": {"color": AMBER, "width": 2}},
+               {"type": "scatter", "x": x_, "y": comm, "name": "Commercials (hedgers)", "line": {"color": WHITE, "width": 1}},
+               {"type": "scatter", "x": x_, "y": small, "name": "Small traders", "line": {"color": GREY, "width": 1, "dash": "dot"}}],
+              {"showlegend": True, "legend": {"orientation": "h", "y": 1.15}}, 340, f"{nice}: net position in contracts (longs minus shorts)")
+    rows = [{"date": x["date"], "sl": x["sl"], "ss": x["ss"], "net": x["sl"] - x["ss"], "comm": x["cl"] - x["cs"], "oi": x["oi"]} for x in reversed(ser[-16:])]
+    cols = [("date", "Report date", "date"), ("sl", "Spec longs", "num0"), ("ss", "Spec shorts", "num0"), ("net", "Spec net", "snum0"), ("comm", "Commercials net", "snum0"), ("oi", "Open interest", "num0")]
+    return {"title": f"COT {key}", "sub": nice, "kpis": k, "kpis_after": True, "tabs": [{"param": "a", "options": list(COT_MKTS), "current": key}],
+            "notes": [str(last["name"])], "next": ["COT"], "blocks": [c, table(rows, cols, title="Last 16 weeks")],
+            "source": "CFTC Commitments of Traders, legacy futures-only report. Positions as of each Tuesday, published Friday."}
+
+
+# ------------------------------------------------------------------ AUC: Treasury auctions (results and upcoming)
+FISCAL = "https://api.fiscaldata.treasury.gov/services/api/fiscal_service"
+
+
+def _pick(d, *names):
+    for n_ in names:
+        v = d.get(n_)
+        if v not in (None, "", "null"):
+            return v
+    return None
+
+
+@fn("auc", "Treasury auctions: results, demand and what is coming up", "AUC · AUC BILL · AUC NOTE · AUC BOND · AUC TIPS", ticker=False, group="Macro")
+def auc(t="", a="", kind="", **kw):
+    ar = args(a) or args(kind)
+    kind = ar[0].title() if ar and ar[0] in ("BILL", "NOTE", "BOND", "TIPS", "FRN") else "All"
+    kind = {"Tips": "TIPS", "Frn": "FRN"}.get(kind, kind)
+
+    def load_td():
+        base = "https://www.treasurydirect.gov/TA_WS/securities/"
+        r = requests.get(base + "auctioned", params={"format": "json", "days": 200}, headers=UA, timeout=40)
+        r.raise_for_status()
+        res = []
+        for x in r.json():
+            res.append({"security_type": x.get("securityType"), "security_term": x.get("securityTerm"), "auction_date": str(_pick(x, "competitiveAuctionCloseDate", "auctionDate") or "")[:10],
+                        "issue_date": str(x.get("issueDate") or "")[:10], "high_yield": x.get("highYield"), "high_investment_rate": x.get("investmentRate"), "high_discnt_rate": x.get("highRate"),
+                        "high_discnt_margin": x.get("highDiscountMargin"), "bid_to_cover_ratio": x.get("bidToCoverRatio"), "offering_amt": x.get("offeringAmount"),
+                        "total_accepted": _pick(x, "grandTotalParAwarded", "totalAccepted"), "indirect_bidder_accepted": _pick(x, "indirectBiddersCompetitiveParAwarded"),
+                        "direct_bidder_accepted": _pick(x, "directBiddersCompetitiveParAwarded"), "primary_dealer_accepted": _pick(x, "primaryDealersCompetitiveParAwarded", "primaryDealerCompetitiveParAwarded"),
+                        "inflation_index_security": x.get("inflationProtected"), "floating_rate": x.get("floatingRate"), "cusip": x.get("cusip")})
+        if not res:
+            raise ValueError("empty")
+        try:
+            u = requests.get(base + "upcoming", params={"format": "json"}, headers=UA, timeout=30)
+            up = [{"security_type": x.get("securityType"), "security_term": x.get("securityTerm"), "auction_date": str(_pick(x, "competitiveAuctionCloseDate", "auctionDate") or "")[:10],
+                   "issue_date": str(x.get("issueDate") or "")[:10], "offering_amt": x.get("offeringAmount"), "cusip": x.get("cusip")} for x in (u.json() if u.ok else [])]
+        except Exception:
+            up = []
+        return sorted(res, key=lambda r_: r_["auction_date"], reverse=True), up, "TreasuryDirect"
+
+    def load():
+        try:
+            return load_td()
+        except Exception:
+            pass
+        since = (dt.date.today() - dt.timedelta(days=200)).isoformat()
+        r = requests.get(FISCAL + "/v1/accounting/od/auctions_query", params={"filter": f"auction_date:gte:{since}", "sort": "-auction_date", "page[size]": 400}, headers=UA, timeout=40)
+        r.raise_for_status()
+        res = r.json().get("data", [])
+        try:
+            u = requests.get(FISCAL + "/v1/accounting/od/upcoming_auctions", params={"sort": "auction_date", "page[size]": 100}, headers=UA, timeout=30)
+            up = u.json().get("data", []) if u.ok else []
+        except Exception:
+            up = []
+        return res, up, "Fiscal Data"
+    res, up, src_name = cached(("auc2",), 1800, load, disk=True)
+    today = dt.date.today().isoformat()
+    done, rows, pend = [], [], []
+    for x in res:
+        typ = str(_pick(x, "security_type") or "")
+        tips = str(_pick(x, "inflation_index_security", "tips") or "").lower() in ("yes", "y", "true")
+        frn = str(_pick(x, "floating_rate", "frn") or "").lower() in ("yes", "y", "true")
+        label = "TIPS" if tips else "FRN" if frn else typ
+        rate = num(_pick(x, "high_yield", "high_investment_rate", "high_discnt_rate", "high_discnt_margin"))
+        btc = num(_pick(x, "bid_to_cover_ratio"))
+        if rate is None and btc is None:
+            d_ = str(x.get("auction_date", ""))[:10]
+            if d_ >= today and not up:
+                pend.append({"date": d_, "type": label, "term": _pick(x, "security_term"), "size": (num(_pick(x, "offering_amt")) or 0) / 1e9 or None,
+                             "issue": str(_pick(x, "issue_date") or "")[:10], "cusip": x.get("cusip")})
+            continue
+        parts = [num(_pick(x, n_)) for n_ in ("indirect_bidder_accepted", "direct_bidder_accepted", "primary_dealer_accepted")]
+        tot = sum(p_ for p_ in parts if p_) if all(p_ is not None for p_ in parts) else (num(_pick(x, "total_accepted")) or 0)
+        share = lambda *n_: (num(_pick(x, *n_)) / tot * 100) if tot and num(_pick(x, *n_)) is not None else None
+        done.append({"date": str(x.get("auction_date", ""))[:10], "type": label, "term": _pick(x, "security_term", "original_security_term"), "rate": rate, "btc": btc,
+                     "size": (num(_pick(x, "offering_amt")) or 0) / 1e9 or None, "ind": share("indirect_bidder_accepted"), "dir": share("direct_bidder_accepted"),
+                     "pd": share("primary_dealer_accepted"), "cusip": x.get("cusip")})
+    rows = [r for r in done if kind == "All" or r["type"].upper() == kind.upper()]
+    coupons = [r for r in done if r["type"] in ("Note", "Bond")][:40]
+    nxt = []
+    for x in up:
+        d_ = str(x.get("auction_date", ""))[:10]
+        if d_ >= today:
+            nxt.append({"date": d_, "type": _pick(x, "security_type"), "term": _pick(x, "security_term"), "size": (num(_pick(x, "offering_amt")) or 0) / 1e9 or None,
+                        "issue": str(_pick(x, "issue_date") or "")[:10], "cusip": x.get("cusip")})
+    nxt = sorted(nxt or pend, key=lambda r: r["date"])
+    k = []
+    for term in ("2-Year", "10-Year", "30-Year"):
+        hit = next((r for r in done if str(r["term"]).startswith(term) and r["type"] in ("Note", "Bond")), None)
+        if hit:
+            k += [kpi(f"{term} high yield", hit["rate"], "pct3"), kpi(f"{term} bid-to-cover", hit["btc"], "num2")]
+    blocks = []
+    if nxt:
+        blocks.append(table(nxt[:20], [("date", "Auction date", "date"), ("type", "Type", "text"), ("term", "Term", "text"), ("size", "Size $B", "num1"), ("issue", "Settles", "date"), ("cusip", "CUSIP", "text")], title="Coming up"))
+    if coupons:
+        cc = sorted(coupons, key=lambda r: r["date"])
+        blocks.append(chart([{"type": "bar", "x": [f"{r['date']} {r['term']}" for r in cc], "y": [r["btc"] for r in cc], "name": "Bid-to-cover", "marker": {"color": AMBER}}],
+                            {"xaxis": {"showticklabels": False}}, 240, "Demand at recent note and bond auctions (bid-to-cover, higher means more demand)"))
+    blocks.append(table(rows[:60], [("date", "Auction date", "date"), ("type", "Type", "text"), ("term", "Term", "text"), ("rate", "High rate %", "num3"), ("btc", "Bid-to-cover", "num2"),
+                                    ("size", "Size $B", "num1"), ("ind", "Indirect %", "num1"), ("dir", "Direct %", "num1"), ("pd", "Dealers %", "num1")], title="Results"))
+    return {"title": "AUC" + ("" if kind == "All" else " " + kind.upper()), "sub": "Treasury auctions", "kpis": k, "tabs": [{"param": "kind", "options": ["All", "Bill", "Note", "Bond", "TIPS", "FRN"], "current": kind}],
+            "notes": ["Bid-to-cover = dollars bid for every dollar sold. Indirect bidders are mostly foreign buyers and funds. A high dealer share means weak outside demand."], "next": ["US YCRV", "FED"],
+            "blocks": blocks, "source": f"U.S. Treasury ({src_name}) auction results. Public data. Bidder shares are of competitive awards."}
+
+
 # ------------------------------------------------------------------ PORT: portfolio
 
 

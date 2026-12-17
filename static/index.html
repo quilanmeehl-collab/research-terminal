@@ -163,7 +163,7 @@ const $=id=>document.getElementById(id),views=$('views'),cmd=$('cmd'),sug=$('sug
 let FN={},ctx='',ctxType='',hist=[],hi=-1,V=[],split=false,pid=0,sel=-1,sugItems=[],findTimer=null;
 const EQ=[['DES','Overview'],['GP','Chart'],['FA','Financials'],['RV','Peers'],['DCF','Valuation'],['EE','Estimates'],['N','News'],['INS','Insiders'],['HDS','Holders'],['OMON','Options'],['CF','Filings'],['TXT','Annual report'],['NOTE','Notes']];
 const NONEQ=[['GP','Chart'],['N','News'],['OMON','Options'],['NOTE','Notes']];
-const NAV=[['Markets'],['MKT','Market overview'],['SCR','Find ideas'],['ECO','Economy'],['YCRV','Interest rates'],['Mine'],['PORT','My portfolio'],['ALRT','Price alerts'],['WL','Watchlist'],['Tools'],['COMP','Compare stocks'],['BOND','Bond calculator'],['OPT','Option calculator'],['SUPPORT','Send feedback'],['HELP','Help']];
+const NAV=[['Markets'],['MKT','Market overview'],['SCR','Find ideas'],['ECO','Economy'],['YCRV','Interest rates'],['FED','Fed rate path'],['ODDS','Prediction odds'],['COT','Futures positioning'],['AUC','Treasury auctions'],['Mine'],['PORT','My portfolio'],['ALRT','Price alerts'],['WL','Watchlist'],['Tools'],['COMP','Compare stocks'],['BOND','Bond calculator'],['OPT','Option calculator'],['SUPPORT','Send feedback'],['HELP','Help']];
 const NAME={};EQ.concat(NAV.filter(x=>x[1])).forEach(([c,n])=>NAME[c]=n);
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const nf=(v,d)=>Number(v).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
@@ -207,6 +207,7 @@ function renderBlock(b,charts){
   if(b.type==='grid')return `<div class="g">${b.blocks.map(x=>`<div>${renderBlock(x,charts)}</div>`).join('')}</div>`;
   if(b.type==='chart'){const id='c'+(++pid);charts.push([id,b]);return `${title}<div id="${id}" style="height:${b.h||320}px"></div>`;}
   if(b.type==='text')return `${title}<div class="txt${b.mono?' mono':''}">${esc(b.text)}</div>`;
+  if(b.type==='embed')return `${title}<div style="display:flex;flex-wrap:wrap;gap:10px;margin:6px 0 14px">${b.items.filter(i=>String(i.src).startsWith('https://embed.polymarket.com/')).map(i=>`<iframe title="${esc(i.title||'')}" src="${esc(i.src)}" width="400" height="300" frameborder="0" scrolling="no" loading="lazy" referrerpolicy="no-referrer" style="max-width:100%;border-radius:10px"></iframe>`).join('')}</div>`;
   if(b.type==='links')return title+b.items.map(i=>`<div class="lnk"><a href="${esc(i.url)}" target="_blank" rel="noopener">${esc(i.title)}</a><div class="m">${esc(i.meta||'')}</div>${i.text?`<div class="x">${esc(i.text)}</div>`:''}</div>`).join('');
   if(b.type==='form')return `<form class="form" data-cmd="${esc(b.cmd)}">${b.fields.map(f=>`<label>${esc(f.label)}<input name="${esc(f.k)}" value="${esc(f.v||'')}" autocomplete="off"></label>`).join('')}<button class="btn" type="submit">${esc(b.button||'Go')}</button></form>`;
   if(b.type==='table'){
