@@ -39,3 +39,7 @@ Install the Research Terminal from https://github.com/quilanmeehl-collab/researc
 6. If a package fails to install, show me the error, fix it, and continue. Do not change any files other than in that folder.
 When it is running, tell me how to start it again next time.
 ```
+
+## Host it for a group
+
+Want one copy on a server with sign-in, where every person gets a private portfolio, watchlist, notes and alerts? See [HOSTING.md](HOSTING.md).

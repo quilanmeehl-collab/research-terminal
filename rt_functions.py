@@ -14,6 +14,49 @@ ROOT = pathlib.Path(__file__).resolve().parent
 DATA = ROOT / "data"
 (DATA / "cache").mkdir(parents=True, exist_ok=True)
 (DATA / "notes").mkdir(parents=True, exist_ok=True)
+
+
+# ------------------------------------------------------------------ per-user data (hosted mode keeps one folder per signed-in user)
+def uid():
+    try:
+        return S.USER.get()
+    except Exception:
+        return None
+
+
+def hosted():
+    return os.environ.get("RT_MODE", "").strip().lower() == "hosted"
+
+
+def udir():
+    u = uid()
+    if not u:
+        return DATA
+    d = DATA / "users" / u
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def wl_file():
+    return udir() / "watchlist.json"
+
+
+def port_file():
+    return (udir() / "portfolio.csv") if uid() else (ROOT / "portfolio.csv")
+
+
+def notes_dir():
+    d = udir() / "notes"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def alerts_file():
+    return udir() / "alerts.json"
+
+
+def topic_file():
+    return udir() / "ntfy_topic.txt"
 UA = {"User-Agent": "research-terminal/1.0 (personal research use)"}
 AMBER, WHITE, GREY, UP, DN = "#ffb000", "#e8e6e1", "#8f8a80", "#3ddc84", "#ff5f56"
 PALETTE = [AMBER, WHITE, "#3ddc84", "#ff5f56", "#c586ff", "#ff8c42", "#8f8a80", "#f5e663"]
@@ -43,6 +86,9 @@ def cached(key, ttl, f, disk=False):
         except Exception:
             pass
     val = f()
+    if len(S.CACHE) > 6000:
+        for k_ in sorted(S.CACHE, key=lambda k__: S.CACHE[k__][0])[:2000]:
+            S.CACHE.pop(k_, None)
     S.CACHE[key] = (now, val)
     if path is not None:
         try:
@@ -375,7 +421,6 @@ def comp(t="", a="", period="", tickers="", **kw):
 
 
 # ------------------------------------------------------------------ WL / MKT: watchlist and market overview
-WL_FILE = DATA / "watchlist.json"
 WL_DEFAULT = ["^GSPC", "NQ=F", "ES=F", "^VIX", "^TNX", "DX-Y.NYB", "CL=F", "GC=F", "BTC-USD"]
 NICE = {"^GSPC": "S&P 500", "^NDX": "Nasdaq 100", "^DJI": "Dow", "^RUT": "Russell 2000", "^VIX": "VIX", "ES=F": "S&P fut", "NQ=F": "Nasdaq fut",
         "YM=F": "Dow fut", "RTY=F": "Russell fut", "^IRX": "13W bill", "^FVX": "5Y yield", "^TNX": "10Y yield", "^TYX": "30Y yield",
@@ -393,7 +438,7 @@ MKT_GROUPS = {"US indices": ["^GSPC", "^NDX", "^DJI", "^RUT", "^VIX"], "Futures"
 
 def wl_load():
     try:
-        w = json.loads(WL_FILE.read_text(encoding="utf-8"))
+        w = json.loads(wl_file().read_text(encoding="utf-8"))
         return w if isinstance(w, list) and w else list(WL_DEFAULT)
     except Exception:
         return list(WL_DEFAULT)
@@ -424,7 +469,7 @@ def wl(t="", a="", **kw):
                 w.append(x)
             if ar[0] == "DEL" and x in w:
                 w.remove(x)
-        WL_FILE.write_text(json.dumps(w), encoding="utf-8")
+        wl_file().write_text(json.dumps(w), encoding="utf-8")
     px = closes(w, "1y")
     rows = perf_rows(w, px)
     for r in rows:
@@ -981,7 +1026,7 @@ def scr(t="", a="", screen="", **kw):
 @fn("note", "Your research notes per ticker, saved on this PC", "AAPL NOTE [text to add]")
 def note(t="", a="", text="", **kw):
     t = T(t)
-    p = DATA / "notes" / (("".join(ch for ch in t if ch.isalnum() or ch in "-_.^=")) + ".md")
+    p = notes_dir() / (("".join(ch for ch in t if ch.isalnum() or ch in "-_.^=")) + ".md")
     add = (text or kw.get("raw") or "").strip()
     if add:
         with p.open("a", encoding="utf-8") as f:
@@ -989,7 +1034,7 @@ def note(t="", a="", text="", **kw):
     body = p.read_text(encoding="utf-8") if p.exists() else ""
     return {"title": f"{t} NOTE", "sub": "research notes", "ctx": t,
             "blocks": [form("{t} NOTE {text}", [("text", f"Write a note about {t}", "")], "Save note"),
-                       {"type": "text", "text": body or "No notes yet.", "mono": True}], "source": f"Saved only on this PC, in data\\notes\\{p.name}"}
+                       {"type": "text", "text": body or "No notes yet.", "mono": True}], "source": "Saved to your account. Only you can see your notes." if uid() else f"Saved only on this PC, in data\\notes\\{p.name}"}
 
 
 # ------------------------------------------------------------------ FA / CF / TXT: SEC filings
@@ -1352,21 +1397,66 @@ def eco(t="", a="", win="", **kw):
 
 
 # ------------------------------------------------------------------ PORT: portfolio
-PORT_FILE = ROOT / "portfolio.csv"
 
 
-@fn("port", "Your portfolio: value, P&L, risk, model weights", "PORT", ticker=False, group="Portfolio")
-def port(t="", a="", **kw):
-    if not PORT_FILE.exists():
-        raise ValueError("portfolio.csv not found in the research-terminal folder")
-    raw = PORT_FILE.read_text(encoding="utf-8-sig")
+def port_read():
+    f = port_file()
+    raw = f.read_text(encoding="utf-8-sig") if f.exists() else ""
     sample = bool(raw.strip()) and "SAMPLE" in raw.splitlines()[0].upper()
-    pf = pd.read_csv(io.StringIO(raw), comment="#")
-    pf.columns = [c.strip().lower() for c in pf.columns]
-    pf["ticker"] = pf["ticker"].astype(str).str.upper().str.strip()
-    pf = pf[pf["shares"] > 0]
+    try:
+        pf = pd.read_csv(io.StringIO(raw), comment="#")
+        pf.columns = [c.strip().lower() for c in pf.columns]
+        pf["ticker"] = pf["ticker"].astype(str).str.upper().str.strip()
+        pf["shares"] = pd.to_numeric(pf["shares"], errors="coerce")
+        if "cost" in pf.columns:
+            pf["cost"] = pd.to_numeric(pf["cost"], errors="coerce")
+        pf = pf[pf["shares"] > 0].reset_index(drop=True)
+    except Exception:
+        pf = pd.DataFrame(columns=["ticker", "shares", "cost"])
+    return pf, sample
+
+
+def port_write(pf):
+    cols = [c for c in ("ticker", "shares", "cost") if c in pf.columns]
+    port_file().write_text(pf[cols].to_csv(index=False), encoding="utf-8")
+
+
+@fn("port", "Your portfolio: value, P&L, risk, model weights", "PORT · PORT ADD AAPL 10 250 · PORT DEL AAPL · PORT CLEAR", ticker=False, group="Portfolio")
+def port(t="", a="", **kw):
+    ar = args(a)
+    pf, sample = port_read()
+    pform = form("PORT ADD {ticker} {shares} {cost}", [("ticker", "Ticker", ""), ("shares", "Shares", ""), ("cost", "Cost per share (optional)", "")], "Add or update position")
+    if ar and ar[0] in ("ADD", "DEL", "CLEAR"):
+        with S.LOCK:
+            pf, sample = port_read()
+            if sample:
+                pf = pf.iloc[0:0]
+            if ar[0] == "CLEAR":
+                pf = pf.iloc[0:0]
+            elif ar[0] == "DEL" and len(ar) > 1:
+                pf = pf[pf["ticker"] != ar[1]]
+            elif ar[0] == "ADD":
+                sh = num(ar[2]) if len(ar) > 2 else None
+                if len(ar) < 3 or sh is None or sh <= 0 or not all(ch.isalnum() or ch in "-.^=" for ch in ar[1]) or len(ar[1]) > 15:
+                    raise ValueError("Usage: PORT ADD AAPL 10 250   (ticker, shares, cost per share)")
+                pf = pf[pf["ticker"] != ar[1]]
+                if len(pf) >= 40:
+                    raise ValueError("A portfolio can hold up to 40 positions here.")
+                pf = pd.concat([pf, pd.DataFrame([{"ticker": ar[1], "shares": sh, "cost": num(ar[3]) if len(ar) > 3 else None}])], ignore_index=True)
+            port_write(pf)
+        pf, sample = port_read()
+    if pf.empty:
+        return {"title": "PORT", "sub": "my portfolio", "blocks": [pform, {"type": "text", "text": "No positions yet. Add your first one above: ticker, number of shares, and what you paid per share."}], "source": ""}
     names = pf["ticker"].tolist()
     px = closes(names, "2y").ffill()
+    bad = [n_ for n_ in names if n_ not in px.columns or px[n_].dropna().empty]
+    if bad:
+        pf = pf[~pf["ticker"].isin(bad)]
+        names = pf["ticker"].tolist()
+        if not names:
+            return {"title": "PORT", "sub": "my portfolio", "notes": ["No price data found for: " + ", ".join(bad) + ". Check the tickers."],
+                    "blocks": [pform, {"type": "text", "text": "Remove a wrong ticker with: PORT DEL TICKER"}], "source": ""}
+        px = px[names]
     last, prev = px.iloc[-1], px.iloc[-2]
     pf["price"] = pf["ticker"].map(last)
     pf["d1"] = pf["ticker"].map((last / prev - 1) * 100)
@@ -1392,12 +1482,13 @@ def port(t="", a="", **kw):
             return {"mv": (mv["weights"] * 100).to_dict(), "ms": (ms["weights"] * 100).to_dict(), "rp": (rpw["weights"] * 100).to_dict()}, ""
         except Exception as e:
             return {}, f"Riskfolio: {type(e).__name__} {str(e)[:160]}"
-    opt, onote = cached(("portopt", PORT_FILE.stat().st_mtime, str(px.index[-1].date()), tuple(names)), 6 * 3600, optimize) if len(names) >= 2 else ({}, "")
+    opt, onote = cached(("portopt", uid(), port_file().stat().st_mtime, str(px.index[-1].date()), tuple(names)), 6 * 3600, optimize) if len(names) >= 2 else ({}, "")
     rows = pf.to_dict("records")
     for r in rows:
         for k_ in ("mv", "ms", "rp"):
             r[k_] = opt.get(k_, {}).get(r["ticker"])
         r["_cmd"] = f"{r['ticker']} DES"
+        r["del"] = f"remove|PORT DEL {r['ticker']}"
     spy = closes(["SPY"], "2y")["SPY"].pct_change().reindex(pr.index).dropna()
     beta = float(np.cov(pr.reindex(spy.index), spy)[0, 1] / spy.var()) if len(spy) > 30 else None
     day = float((pf["value"] * pf["d1"] / 100).sum())
@@ -1405,17 +1496,19 @@ def port(t="", a="", **kw):
          kpi("Ann. return 2y", float((curve.iloc[-1] ** (252 / len(pr)) - 1) * 100), "spct1"), kpi("Ann. volatility", float(pr.std() * math.sqrt(252) * 100), "pct1"),
          kpi("Max drawdown", float((curve / curve.cummax() - 1).min() * 100), "spct1"), kpi("Beta vs SPY", beta)]
     cols = [("ticker", "Ticker", "cmd"), ("shares", "Shares", "num0"), ("price", "Price", "num2"), ("d1", "1D", "spct2"), ("value", "Value", "num2"), ("weight", "Weight %", "num1"),
-            ("pnl", "P&L", "snum2"), ("pnl_pct", "P&L %", "spct1"), ("mv", "Min-var %", "num1"), ("ms", "Max-Sharpe %", "num1"), ("rp", "Risk-parity %", "num1")]
+            ("pnl", "P&L", "snum2"), ("pnl_pct", "P&L %", "spct1"), ("mv", "Min-var %", "num1"), ("ms", "Max-Sharpe %", "num1"), ("rp", "Risk-parity %", "num1"), ("del", "", "cmdbtn")]
     bench = (1 + spy).cumprod()
     x = [d.strftime("%Y-%m-%d") for d in curve.index]
     c1 = chart([{"type": "scatter", "x": x, "y": curve.round(4).tolist(), "name": "Portfolio", "line": {"color": AMBER, "width": 2}},
                 {"type": "scatter", "x": [d.strftime("%Y-%m-%d") for d in bench.index], "y": bench.round(4).tolist(), "name": "SPY", "line": {"color": GREY, "width": 1}}],
                {"showlegend": True, "legend": {"orientation": "h", "y": 1.15}}, 280, "Growth of 1 at today's weights vs SPY")
     c2 = chart([{"type": "pie", "labels": names, "values": pf["value"].round(0).tolist(), "hole": 0.55, "marker": {"colors": PALETTE}, "textinfo": "label+percent"}], {}, 280, "Allocation")
-    notes = ["This is the SAMPLE portfolio. Put your own tickers, shares and cost in portfolio.csv (research-terminal folder) and delete the word SAMPLE."] if sample else []
+    notes = ["This is the SAMPLE portfolio. Add your own position below and the samples disappear."] if sample else []
+    if bad:
+        notes.append("No price data found for: " + ", ".join(bad) + ". Remove with PORT DEL TICKER.")
     if onote:
         notes.append(onote)
-    return {"title": "PORT", "sub": "my portfolio", "kpis": k, "notes": notes, "blocks": [table(rows, cols), grid(c1, c2)],
+    return {"title": "PORT", "sub": "my portfolio", "kpis": k, "notes": notes, "blocks": [pform, table(rows, cols), grid(c1, c2)],
             "source": "Prices: yfinance. Min-variance, max-Sharpe and risk-parity columns are Riskfolio-Lib model outputs from 2 years of past returns, not recommendations."}
 
 
@@ -1444,7 +1537,7 @@ def parse_news(raw, tag, n):
 
 def port_tickers():
     try:
-        raw = PORT_FILE.read_text(encoding="utf-8-sig")
+        raw = port_file().read_text(encoding="utf-8-sig")
         pf = pd.read_csv(io.StringIO(raw), comment="#")
         pf.columns = [c.strip().lower() for c in pf.columns]
         return [str(x).upper().strip() for x in pf[pf["shares"] > 0]["ticker"].tolist()][:12]
@@ -1526,7 +1619,7 @@ def support(t="", a="", text="", **kw):
             blocks.append({"type": "links", "items": [{"title": "Form did not open? Click here", "url": full, "meta": "Opens the feedback form"}]})
         else:
             out["notes"].append("Saved on this PC (data\\support\\sent.md). No feedback form is connected to this copy.")
-    blocks.append({"type": "text", "text": "Only what you type in the form is sent. Nothing about your portfolio, notes or settings leaves this computer."})
+    blocks.append({"type": "text", "text": "Only what you type in the form is sent. Nothing about your portfolio, notes or settings is included."})
     if repo:
         blocks.append({"type": "links", "items": [{"title": "Prefer GitHub? Open an issue", "url": f"https://github.com/{repo}/issues/new", "meta": repo}]})
     out["blocks"] = blocks
@@ -1549,7 +1642,7 @@ def version(**kw):
         except Exception:
             remote = None
     key = lambda v: tuple(int(x) for x in v.split(".") if x.isdigit())
-    newer = bool(remote and key(remote) > key(local))
+    newer = bool(remote and key(remote) > key(local)) and not hosted()
     return {"local": local, "latest": remote, "update": newer, "repo": repo}
 
 # ------------------------------------------------------------------ BOND / OPT: QuantLib
@@ -1615,29 +1708,27 @@ def opt(t="", a="", **kw):
 
 
 # ------------------------------------------------------------------ ALRT: price alerts through ntfy
-ALERTS_FILE = DATA / "alerts.json"
-TOPIC_FILE = DATA / "ntfy_topic.txt"
 
 
 def ntfy_topic():
     rt_config.load_env()
     v = os.environ.get("NTFY_TOPIC", "").strip()
-    if v:
+    if v and not uid():
         return v
-    if not TOPIC_FILE.exists():
-        TOPIC_FILE.write_text("rt-" + secrets.token_hex(10), encoding="utf-8")
-    return TOPIC_FILE.read_text(encoding="utf-8").strip()
+    if not topic_file().exists():
+        topic_file().write_text("rt-" + secrets.token_hex(10), encoding="utf-8")
+    return topic_file().read_text(encoding="utf-8").strip()
 
 
 def load_alerts():
     try:
-        return json.loads(ALERTS_FILE.read_text(encoding="utf-8"))
+        return json.loads(alerts_file().read_text(encoding="utf-8"))
     except Exception:
         return []
 
 
 def save_alerts(a):
-    ALERTS_FILE.write_text(json.dumps(a, indent=1), encoding="utf-8")
+    alerts_file().write_text(json.dumps(a, indent=1), encoding="utf-8")
 
 
 def notify(title, msg, tags="chart_with_upwards_trend"):
@@ -1656,6 +1747,23 @@ def last_price(t):
 
 
 def check_alerts_once():
+    users = [None]
+    ud = DATA / "users"
+    if ud.exists():
+        users += [p_.name for p_ in ud.iterdir() if p_.is_dir() and (p_ / "alerts.json").exists()]
+    if not hasattr(S, "USER"):  # server not restarted since the update
+        return _check_alerts_user()
+    for u in users:
+        tok = S.USER.set(u)
+        try:
+            _check_alerts_user()
+        except Exception:
+            pass
+        finally:
+            S.USER.reset(tok)
+
+
+def _check_alerts_user():
     with S.LOCK:
         alerts = load_alerts()
         changed = False
@@ -1663,7 +1771,7 @@ def check_alerts_once():
             if not al.get("active"):
                 continue
             try:
-                p = last_price(al["ticker"])
+                p = cached(("lastpx", al["ticker"]), 30, lambda t_=al["ticker"]: last_price(t_))
             except Exception:
                 continue
             al["last"], al["checked"], changed = p, dt.datetime.now().isoformat(timespec="seconds"), True

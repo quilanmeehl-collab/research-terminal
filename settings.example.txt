@@ -5,3 +5,27 @@ EDGAR_IDENTITY=Your Name you@example.com
 FRED_API_KEY=
 # Optional: your own ntfy topic for price alerts. Leave empty and the terminal makes one for you.
 NTFY_TOPIC=
+
+# ---------------------------------------------------------------------------
+# HOSTED MODE (only for running one copy on a server for many people, see HOSTING.md).
+# Leave all of this empty on a personal install.
+# RT_MODE=hosted gives each person gets a private portfolio, watchlist, notes and alerts.
+RT_MODE=
+# The public https address people open, no slash at the end, for example https://terminal.example.com
+PUBLIC_URL=
+# Sign-in, pick one:
+#   RT_LOGIN=supabase  email + password accounts (recommended). Needs a free Supabase project, fill in the two SUPABASE lines.
+#   RT_LOGIN=          no sign-in, each browser gets a private account (lost if they clear cookies).
+#   RT_LOGIN=discord   Sign in with Discord, fill in the two DISCORD lines (redirect URL = PUBLIC_URL + /auth/callback).
+RT_LOGIN=
+# Supabase dashboard > Project Settings > API: the Project URL and the publishable (anon) key. Not the secret key.
+SUPABASE_URL=
+SUPABASE_KEY=
+DISCORD_CLIENT_ID=
+DISCORD_CLIENT_SECRET=
+# Optional: only let members of this Discord server sign in (server ID). Empty = anyone with a Discord account.
+DISCORD_GUILD_ID=
+# Optional: your own user id (shown in data/users after you sign in once, like d1234567890) to allow admin actions.
+RT_ADMIN=
+# Optional: requests per minute allowed per person (default 90).
+RT_RATE_PER_MIN=
