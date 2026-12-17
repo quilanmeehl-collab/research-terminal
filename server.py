@@ -107,6 +107,23 @@ def _start():
     threading.Thread(target=preload_openbb, daemon=True).start()
 
 
+@app.get("/manifest.json")
+def manifest():
+    return FileResponse(ROOT / "static" / "manifest.json", media_type="application/manifest+json")
+
+
+@app.get("/icon-{size}.png")
+def icon(size: int):
+    f = ROOT / "static" / f"icon-{512 if size > 180 else 180}.png"
+    return FileResponse(f, media_type="image/png")
+
+
+@app.get("/apple-touch-icon.png")
+@app.get("/apple-touch-icon-precomposed.png")
+def touch_icon():
+    return FileResponse(ROOT / "static" / "icon-180.png", media_type="image/png")
+
+
 @app.get("/")
 def index():
     return FileResponse(ROOT / "static" / "index.html", headers={"Cache-Control": "no-store"})

@@ -106,6 +106,9 @@ def df_table(df, title="", fmts=None, rename=None, max_rows=60, index=False):
     if index:
         df = df.reset_index()
     df = df.head(max_rows)
+    empty = [c for c in df.columns if df[c].map(lambda v: v is None or (isinstance(v, float) and math.isnan(v)) or (isinstance(v, str) and not v.strip())).all()]
+    if empty and len(empty) < len(df.columns):
+        df = df.drop(columns=empty)
     fmts = fmts or {}
     rename = rename or {}
     cols, keys = [], []
@@ -648,6 +651,24 @@ def rv(t="", a="", peers="", **kw):
 
 
 # ------------------------------------------------------------------ DCF: reverse discounted cash flow
+def fcf_ttm(t):
+    """Free cash flow from the cash flow statement, used when Yahoo's summary leaves it out."""
+    def load():
+        tk = yft(t)
+        try:
+            q = tk.quarterly_cashflow
+            v = q.loc["Free Cash Flow"].dropna()
+            if len(v) >= 4:
+                return float(v.iloc[:4].sum())
+        except Exception:
+            pass
+        try:
+            return float(tk.cashflow.loc["Free Cash Flow"].dropna().iloc[0])
+        except Exception:
+            return None
+    return cached(("fcf", t), 3600, load)
+
+
 def dcf_value(fcf, g, r, gt, years=10, fade_from=5):
     """Growth g for the first fade_from years, then fading in a straight line to gt by the final year."""
     v, cf = 0.0, fcf
@@ -679,10 +700,12 @@ def dcf(t="", a="", r="", gt="", **kw):
     gt = (num(gt) if num(gt) is not None else (ar[1] if len(ar) > 1 and ar[1] is not None else 2.5)) / 100
     m = metrics(t)
     fcf, price, shares = m["fcf"], m["price"], m["shares"]
+    if not fcf:
+        fcf = fcf_ttm(t)
     if not (fcf and price and shares):
-        raise ValueError(f"Need free cash flow, price and share count for {t}. Yahoo returned FCF={fcf}, price={price}, shares={shares}.")
+        raise ValueError(f"Yahoo did not return enough data to value {t} right now (free cash flow, price or share count is missing). Click Refresh in a minute, or try the Peers tab.")
     if fcf <= 0:
-        raise ValueError(f"{t} has negative free cash flow ({fcf / 1e6:,.0f}M). A cash-flow DCF does not apply; use RV or EE instead.")
+        raise ValueError(f"{t} has negative free cash flow ({fcf / 1e6:,.0f}M). This valuation method only works for companies that already produce cash. Try the Peers or Estimates tab instead.")
     if r <= gt:
         raise ValueError("Discount rate must be above terminal growth.")
     netdebt = (m["debt"] or 0) - (m["cash"] or 0)
@@ -796,9 +819,9 @@ def ins(t="", a="", **kw):
         r = d["insider_roster_holders"]
         blocks.append(df_table(r.drop(columns=[c for c in ("URL",) if c in r.columns]), "Insider roster"))
     if not blocks:
-        blocks = [{"type": "text", "text": "No insider data returned."}]
+        blocks = [{"type": "text", "text": "Yahoo has no insider transactions on file for this company right now. The original SEC forms are under the Filings tab."}]
     return {"title": f"{t} INS", "sub": "insider transactions", "ctx": t, "blocks": blocks,
-            "source": "Yahoo Finance via yfinance (compiled from SEC Forms 3, 4, 5). Original filings: " + t + " CF 4"}
+            "source": "Yahoo Finance via yfinance (compiled from SEC Forms 3, 4, 5). The original forms are under the Filings tab."}
 
 
 @fn("hds", "Top holders and short interest", "AAPL HDS")
@@ -820,7 +843,8 @@ def hds(t="", a="", **kw):
          kpi("vs prior month", (ss / sp - 1) * 100 if ss and sp else None, "spct1"), kpi("Days to cover", num(i.get("shortRatio")), "num1"),
          kpi("Float", num(i.get("floatShares")), "big")]
     f = {"pctHeld": "pctx", "pctChange": "spct1x"}
-    blocks = [df_table(d[n_], ttl, fmts=f) for n_, ttl in (("institutional_holders", "Top institutions"), ("mutualfund_holders", "Top funds")) if d[n_] is not None]
+    hren = {"Date Reported": "As of", "pctHeld": "% of company", "pctChange": "Change in position"}
+    blocks = [df_table(d[n_], ttl, fmts=f, rename=hren) for n_, ttl in (("institutional_holders", "Top institutions"), ("mutualfund_holders", "Top funds")) if d[n_] is not None]
     if not blocks:
         blocks = [{"type": "text", "text": "No holder data returned."}]
     return {"title": f"{t} HDS", "sub": "holders and short interest", "ctx": t, "kpis": k, "blocks": blocks,
