@@ -11,7 +11,7 @@ def load_env():
                 continue
             k, v = line.split("=", 1)
             if v.strip():
-                os.environ.setdefault(k.strip(), v.strip())
+                os.environ[k.strip()] = v.strip()  # the settings file wins, so an edit takes effect without a restart
     return os.environ
 def edgar_identity():
     load_env()
