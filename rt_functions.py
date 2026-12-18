@@ -2128,8 +2128,10 @@ def gex(t="", a="", **kw):
     total, by, flip, grid, prof = gex_calc(rows, spot)
     near = {k_: v for k_, v in by.items() if 0.88 * spot <= k_ <= 1.12 * spot} or by
     ks = sorted(near)
-    call_wall = max(near, key=lambda k_: near[k_][0])
-    put_wall = min(near, key=lambda k_: near[k_][1])
+    above = {k_: v for k_, v in near.items() if k_ >= spot} or near   # call wall = biggest call gamma at or above price (resistance)
+    below = {k_: v for k_, v in near.items() if k_ <= spot} or near   # put wall = biggest put gamma at or below price (support)
+    call_wall = max(above, key=lambda k_: above[k_][0])
+    put_wall = min(below, key=lambda k_: below[k_][1])
     exps = sorted({r[0] for r in rows})
     k = [kpi("Net gamma, $ per 1% move", total, "big"), kpi("Spot", spot), kpi("Gamma flip", flip), kpi("Call wall", call_wall), kpi("Put wall", put_wall),
          kpi("Spot vs flip", (spot / flip - 1) * 100 if flip else None, "spct1")]
@@ -2228,7 +2230,7 @@ def flow(t="", a="", **kw):
             sv = []
         if sv:
             avg = sum(x["pct"] for x in sv if x["pct"] is not None) / max(1, len([x for x in sv if x["pct"] is not None]))
-            k += [kpi("Short volume, latest", sv[-1]["pct"], "pct1"), kpi("Short volume, 20-day avg", avg, "pct1")]
+            k += [kpi(f"Short volume, {sv[-1]['date'][5:]}", sv[-1]["pct"], "pct1"), kpi(f"Short volume, {len(sv)}-day avg", avg, "pct1")]
             blocks.append(chart([{"type": "bar", "x": [x["date"] for x in sv], "y": [x["pct"] for x in sv], "name": "Short volume %", "marker": {"color": AMBER}}],
                                 {"yaxis": {"ticksuffix": "%"}}, 240, "Share of each day's off-exchange volume that was sold short"))
             notes.append("Short volume is not short interest: market makers short constantly to fill buy orders, so 40 to 50% is normal. Watch for changes from a stock's own average.")
