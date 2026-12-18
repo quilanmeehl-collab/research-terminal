@@ -269,7 +269,10 @@ async function load(p){
   if(d.next&&p.fn!=='DES')h+=`<div class="tabs" style="margin-top:14px">${d.next.map(n=>`<span class="tab" data-run="${esc(n)}">${esc(RUNLABEL[n]||n)}</span>`).join('')}</div>`;
   h+=`<div class="src">${esc(d.source||'')}</div>`;
   body.innerHTML=h;
-  charts.forEach(([id,b])=>Plotly.newPlot(id,recolor(b.traces),layout(recolor(b.layout),b.h||320),{displayModeBar:false,responsive:true}));
+  const touch=matchMedia('(pointer: coarse)').matches||innerWidth<=820;
+  charts.forEach(([id,b])=>{let L=layout(recolor(b.layout),b.h||320);
+    if(touch){L={...L,dragmode:false,xaxis:{...(L.xaxis||{}),fixedrange:true},yaxis:{...(L.yaxis||{}),fixedrange:true}};if(L.yaxis2)L.yaxis2={...L.yaxis2,fixedrange:true};if(L.yaxis3)L.yaxis3={...L.yaxis3,fixedrange:true};}
+    Plotly.newPlot(id,recolor(b.traces),L,{displayModeBar:false,responsive:true,scrollZoom:false,doubleClick:touch?false:'reset+autosize'});});
   if(d.quotes)tick();
   p.raw='';if(['NOTE','WL','ALRT'].includes(p.fn))p.a='';
   tabsBar();save();}
