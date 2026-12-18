@@ -2044,6 +2044,307 @@ def version(**kw):
     newer = bool(remote and key(remote) > key(local)) and not hosted()
     return {"local": local, "latest": remote, "update": newer, "repo": repo}
 
+# ------------------------------------------------------------------ options positioning: shared chain loader for GEX and FLOW
+OPT_ALIAS = {"SPX": "^SPX", "NDX": "^NDX", "RUT": "^RUT", "VIX": "^VIX", "NQ": "^NDX", "ES": "^SPX", "NQ=F": "^NDX", "ES=F": "^SPX", "^GSPC": "^SPX"}
+
+
+def opt_chain(t, max_exp=6, max_days=45):
+    """Rows for the nearest expiries: [exp, days, 'C'|'P', strike, oi, volume, iv, last]. Cached 15 minutes."""
+    def load():
+        from concurrent.futures import ThreadPoolExecutor
+        tk = yft(t)
+        today = dt.date.today()
+        exps = [e for e in (tk.options or []) if 0 <= (dt.date.fromisoformat(e) - today).days <= max_days][:max_exp]
+        if not exps:
+            exps = list(tk.options or [])[:2]
+        if not exps:
+            raise ValueError(f"No listed options found for {t}.")
+
+        def one(e):
+            try:
+                ch = yft(t).option_chain(e)
+            except Exception:
+                return []
+            days = max((dt.date.fromisoformat(e) - today).days, 0)
+            out = []
+            for side, df in (("C", ch.calls), ("P", ch.puts)):
+                for k_, oi, vol, iv, last in zip(df["strike"], df["openInterest"], df["volume"], df["impliedVolatility"], df["lastPrice"]):
+                    out.append([e, days, side, num(k_), num(oi) or 0.0, num(vol) or 0.0, num(iv) or 0.0, num(last) or 0.0])
+            return out
+        with ThreadPoolExecutor(3) as ex:
+            rows = [r for lst in ex.map(one, exps) for r in lst]
+        if not rows:
+            raise ValueError(f"Yahoo did not return option data for {t} right now. Try again in a minute.")
+        return rows
+    return cached(("optchain", t, max_exp, max_days), 900, load)
+
+
+def opt_spot(t):
+    try:
+        v = metrics(t)["price"]
+        if v:
+            return float(v)
+    except Exception:
+        pass
+    return float(daily(t)[0]["close"].iloc[-1])
+
+
+def bs_gamma(S, K, T_, iv, r=0.045):
+    """Black-Scholes gamma, vectorised. Zero where inputs are unusable."""
+    S, K, T_, iv = (np.asarray(x, dtype=float) for x in (S, K, T_, iv))
+    ok_ = (iv > 0.01) & (T_ > 0) & (K > 0) & (S > 0)
+    iv_, T2 = np.where(ok_, iv, 1.0), np.where(ok_, T_, 1.0)
+    d1 = (np.log(np.where(ok_, S / np.where(K > 0, K, 1.0), 1.0)) + (r + 0.5 * iv_ ** 2) * T2) / (iv_ * np.sqrt(T2))
+    g = np.exp(-0.5 * d1 ** 2) / math.sqrt(2 * math.pi) / (S * iv_ * np.sqrt(T2))
+    return np.where(ok_, g, 0.0)
+
+
+def gex_calc(rows, spot):
+    a_ = np.array([[r[1], 1.0 if r[2] == "C" else -1.0, r[3], r[4], r[6]] for r in rows if r[3]], dtype=float)
+    days, sign, K, oi, iv = a_.T
+    T_ = np.maximum(days, 0.5) / 365.0
+    gex = sign * bs_gamma(spot, K, T_, iv) * oi * 100 * spot * spot * 0.01   # $ of dealer hedging per 1% move, calls +, puts -
+    by = {}
+    for k_, g_, sg in zip(K, gex, sign):
+        d = by.setdefault(float(k_), [0.0, 0.0])
+        d[0 if sg > 0 else 1] += float(g_)
+    grid = spot * np.linspace(0.85, 1.15, 121)
+    prof = np.array([float(np.sum(sign * bs_gamma(s_, K, T_, iv) * oi * 100 * s_ * s_ * 0.01)) for s_ in grid])
+    flip = None
+    cross = [i for i in range(len(grid) - 1) if prof[i] == 0 or prof[i] * prof[i + 1] < 0]
+    if cross:
+        i = min(cross, key=lambda i_: abs(grid[i_] - spot))
+        x0, x1, y0, y1 = grid[i], grid[i + 1], prof[i], prof[i + 1]
+        flip = float(x0 if y1 == y0 else x0 - y0 * (x1 - x0) / (y1 - y0))
+    return float(gex.sum()), by, flip, grid, prof
+
+
+@fn("gex", "Gamma exposure: dealer positioning by strike, call wall, put wall, flip level", "SPY GEX · QQQ GEX · SPX GEX · AAPL GEX")
+def gex(t="", a="", **kw):
+    t = T(t)
+    t = OPT_ALIAS.get(t, t)
+    rows = opt_chain(t)
+    spot = opt_spot(t)
+    total, by, flip, grid, prof = gex_calc(rows, spot)
+    near = {k_: v for k_, v in by.items() if 0.88 * spot <= k_ <= 1.12 * spot} or by
+    ks = sorted(near)
+    call_wall = max(near, key=lambda k_: near[k_][0])
+    put_wall = min(near, key=lambda k_: near[k_][1])
+    exps = sorted({r[0] for r in rows})
+    k = [kpi("Net gamma, $ per 1% move", total, "big"), kpi("Spot", spot), kpi("Gamma flip", flip), kpi("Call wall", call_wall), kpi("Put wall", put_wall),
+         kpi("Spot vs flip", (spot / flip - 1) * 100 if flip else None, "spct1")]
+    c1 = chart([{"type": "bar", "x": ks, "y": [near[k_][0] for k_ in ks], "name": "Calls", "marker": {"color": UP}},
+                {"type": "bar", "x": ks, "y": [near[k_][1] for k_ in ks], "name": "Puts", "marker": {"color": DN}}],
+               {"barmode": "relative", "showlegend": True, "legend": {"orientation": "h", "y": 1.12}, "xaxis": {"title": "Strike"},
+                "shapes": [{"type": "line", "x0": spot, "x1": spot, "yref": "paper", "y0": 0, "y1": 1, "line": {"color": WHITE, "width": 1, "dash": "dot"}}]}, 340,
+               "Gamma by strike (dotted line = current price)")
+    c2 = chart([{"type": "scatter", "x": [float(x) for x in grid], "y": [float(y) for y in prof], "line": {"color": AMBER, "width": 2}, "name": "Net gamma"}],
+               {"xaxis": {"title": "If price moves to"}, "shapes": [{"type": "line", "x0": spot, "x1": spot, "yref": "paper", "y0": 0, "y1": 1, "line": {"color": WHITE, "width": 1, "dash": "dot"}},
+                                                                    {"type": "line", "xref": "paper", "x0": 0, "x1": 1, "y0": 0, "y1": 0, "line": {"color": GREY, "width": 1}}]}, 260,
+               "Net gamma at other price levels (where it crosses zero is the flip)")
+    top = sorted(near.items(), key=lambda kv: abs(kv[1][0]) + abs(kv[1][1]), reverse=True)[:12]
+    trows = [{"k": k_, "c": v[0], "p": v[1], "net": v[0] + v[1], "dist": (k_ / spot - 1) * 100} for k_, v in sorted(top)]
+    regime = ("Positive gamma: dealers tend to sell rallies and buy dips, which usually dampens moves." if total > 0 else
+              "Negative gamma: dealers tend to sell into drops and buy into rallies, which can amplify moves.")
+    notes = [regime + (f" The flip is near {flip:,.2f}." if flip else ""),
+             "Assumes dealers are long calls and short puts (the standard convention). Open interest updates once a day, so this is a map of positioning, not a live signal."]
+    return {"title": f"{t} GEX", "sub": "gamma exposure", "ctx": t, "kpis": k, "kpis_after": True, "notes": notes, "next": [f"{t} FLOW", f"{t} OMON"],
+            "blocks": [c1, c2, table(trows, [("k", "Strike", "num2"), ("dist", "From spot", "spct1"), ("c", "Call gamma $", "big"), ("p", "Put gamma $", "big"), ("net", "Net $", "big")], title="Biggest strikes")],
+            "source": f"Our calculation from Yahoo option chains (open interest and implied vol), expiries {exps[0]} to {exps[-1]}. Black-Scholes gamma, 4.5% rate. Not advice."}
+
+
+# ------------------------------------------------------------------ FLOW: free order-flow proxies (options activity + FINRA short volume)
+def finra_short(t, days=20):
+    sym = t.replace("-", "/").upper()
+
+    def day(d):
+        def load():
+            r = requests.get(f"https://cdn.finra.org/equity/regsho/daily/CNMSshvol{d:%Y%m%d}.txt", headers=UA, timeout=25)
+            if r.status_code != 200:
+                return {}
+            out = {}
+            for line in r.text.splitlines()[1:]:
+                f = line.split("|")
+                if len(f) >= 5:
+                    try:
+                        out[f[1]] = [float(f[2]), float(f[4])]
+                    except ValueError:
+                        pass
+            return out
+        try:
+            return d, cached(("finrashort", d.isoformat()), 86400 if d < dt.date.today() else 1800, load, disk=d < dt.date.today())
+        except Exception:
+            return d, {}
+    from concurrent.futures import ThreadPoolExecutor
+    ds, d = [], dt.date.today()
+    while len(ds) < days + 4:
+        if d.weekday() < 5:
+            ds.append(d)
+        d -= dt.timedelta(days=1)
+    with ThreadPoolExecutor(4) as ex:
+        res = list(ex.map(day, ds))
+    return [{"date": d_.isoformat(), "short": m[sym][0], "total": m[sym][1], "pct": m[sym][0] / m[sym][1] * 100 if m[sym][1] else None} for d_, m in sorted(res) if sym in m][-days:]
+
+
+@fn("flow", "Options activity and short-selling volume: where the unusual trading is", "AAPL FLOW · SPY FLOW")
+def flow(t="", a="", **kw):
+    t = T(t)
+    t = OPT_ALIAS.get(t, t)
+    rows = opt_chain(t)
+    spot = opt_spot(t)
+    cv = sum(r[5] for r in rows if r[2] == "C")
+    pv = sum(r[5] for r in rows if r[2] == "P")
+    co = sum(r[4] for r in rows if r[2] == "C")
+    po = sum(r[4] for r in rows if r[2] == "P")
+    cprem = sum(r[5] * r[7] * 100 for r in rows if r[2] == "C")
+    pprem = sum(r[5] * r[7] * 100 for r in rows if r[2] == "P")
+    un = []
+    for e, days, side, k_, oi, vol, iv, last in rows:
+        if vol >= 500 and vol > 1.5 * max(oi, 1) and last > 0:
+            un.append({"exp": e, "side": "Call" if side == "C" else "Put", "k": k_, "dist": (k_ / spot - 1) * 100, "vol": vol, "oi": oi, "ratio": vol / max(oi, 1), "prem": vol * last * 100, "iv": iv * 100})
+    un = sorted(un, key=lambda r: r["prem"], reverse=True)[:25]
+    k = [kpi("Put/call volume", pv / cv if cv else None), kpi("Put/call open interest", po / co if co else None), kpi("Call volume", cv, "num0"), kpi("Put volume", pv, "num0"),
+         kpi("Call premium traded", cprem, "big"), kpi("Put premium traded", pprem, "big")]
+    blocks = [table(un, [("exp", "Expiry", "date"), ("side", "Type", "text"), ("k", "Strike", "num2"), ("dist", "From spot", "spct1"), ("vol", "Volume", "num0"), ("oi", "Open interest", "num0"),
+                         ("ratio", "Vol / OI", "num1"), ("prem", "Premium $", "big"), ("iv", "IV %", "num1")], title="Unusual options activity (volume well above open interest)")
+              if un else {"type": "text", "title": "Unusual options activity", "text": "Nothing unusual today: no contract has traded well above its open interest."}]
+    bys = {}
+    for e, days, side, k_, oi, vol, iv, last in rows:
+        if 0.85 * spot <= k_ <= 1.15 * spot:
+            d = bys.setdefault(k_, [0.0, 0.0])
+            d[0 if side == "C" else 1] += vol
+    ks = sorted(bys)
+    if ks:
+        blocks.append(chart([{"type": "bar", "x": ks, "y": [bys[x][0] for x in ks], "name": "Call volume", "marker": {"color": UP}},
+                             {"type": "bar", "x": ks, "y": [-bys[x][1] for x in ks], "name": "Put volume", "marker": {"color": DN}}],
+                            {"barmode": "relative", "showlegend": True, "legend": {"orientation": "h", "y": 1.12}, "xaxis": {"title": "Strike"},
+                             "shapes": [{"type": "line", "x0": spot, "x1": spot, "yref": "paper", "y0": 0, "y1": 1, "line": {"color": WHITE, "width": 1, "dash": "dot"}}]}, 280, "Today's option volume by strike"))
+    notes = ["Volume above open interest means new positions were opened today. It does not say whether they were bought or sold, or whether they are a bet or a hedge."]
+    src = "Options: Yahoo chains via yfinance, nearest expiries."
+    if not t.startswith("^"):
+        try:
+            sv = finra_short(t)
+        except Exception:
+            sv = []
+        if sv:
+            avg = sum(x["pct"] for x in sv if x["pct"] is not None) / max(1, len([x for x in sv if x["pct"] is not None]))
+            k += [kpi("Short volume, latest", sv[-1]["pct"], "pct1"), kpi("Short volume, 20-day avg", avg, "pct1")]
+            blocks.append(chart([{"type": "bar", "x": [x["date"] for x in sv], "y": [x["pct"] for x in sv], "name": "Short volume %", "marker": {"color": AMBER}}],
+                                {"yaxis": {"ticksuffix": "%"}}, 240, "Share of each day's off-exchange volume that was sold short"))
+            notes.append("Short volume is not short interest: market makers short constantly to fill buy orders, so 40 to 50% is normal. Watch for changes from a stock's own average.")
+            src += " Short volume: FINRA daily short sale volume files (off-exchange trades)."
+    notes.append("This is not a live tape. Real order flow (footprint, delta, depth) needs a paid exchange feed.")
+    return {"title": f"{t} FLOW", "sub": "options and short-sale flow", "ctx": t, "kpis": k, "notes": notes, "next": [f"{t} GEX", f"{t} OMON"], "blocks": blocks, "source": src + " Delayed data. Not advice."}
+
+
+# ------------------------------------------------------------------ CAL: what is coming up (earnings for my stocks, Fed, data releases, auctions)
+MONTHS = {m_: i for i, m_ in enumerate(["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"], 1)}
+BLS_KEEP = ("Consumer Price Index", "Employment Situation", "Producer Price Index", "Job Openings and Labor Turnover")
+BLS_NICE = {"Consumer Price Index": "CPI inflation", "Employment Situation": "Jobs report", "Producer Price Index": "PPI inflation", "Job Openings and Labor Turnover": "Job openings (JOLTS)"}
+BROWSER_UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"}
+
+
+def fomc_dates():
+    import re
+
+    def load():
+        html = requests.get("https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm", headers=BROWSER_UA, timeout=25).text
+        out = []
+        for part in re.split(r"(?=(?:>|\s)20\d\d FOMC Meetings)", html):
+            y = re.search(r"(20\d\d) FOMC Meetings", part)
+            if not y:
+                continue
+            for mo, dd in re.findall(r"fomc-meeting__month[^>]*>\s*(?:<strong>)?\s*([A-Za-z/]+).*?fomc-meeting__date[^>]*>\s*([0-9]+(?:-[0-9]+)?)", part, flags=re.S):
+                mname = next((m_ for m_ in MONTHS if m_.startswith(mo.split("/")[-1][:3])), None)
+                if not mname:
+                    continue
+                last_day = int(dd.split("-")[-1])
+                try:
+                    out.append(dt.date(int(y.group(1)), MONTHS[mname], last_day).isoformat())
+                except ValueError:
+                    pass
+        return sorted(set(out))
+    return cached(("fomc",), 86400, load, disk=True)
+
+
+def bls_dates():
+    def load():
+        txt = requests.get("https://www.bls.gov/schedule/news_release/bls.ics", headers=BROWSER_UA, timeout=25).text
+        out, cur = [], {}
+        for line in txt.replace("\r\n ", "").splitlines():
+            if line.startswith("BEGIN:VEVENT"):
+                cur = {}
+            elif line.startswith("SUMMARY"):
+                cur["s"] = line.split(":", 1)[1].strip()
+            elif line.startswith("DTSTART"):
+                cur["d"] = line.split(":", 1)[1].strip()[:8]
+            elif line.startswith("END:VEVENT") and cur.get("s") and cur.get("d"):
+                hit = next((k_ for k_ in BLS_KEEP if cur["s"].startswith(k_)), None)
+                if hit:
+                    out.append([f"{cur['d'][:4]}-{cur['d'][4:6]}-{cur['d'][6:8]}", BLS_NICE[hit]])
+        if not out:
+            raise ValueError("BLS schedule not available")
+        return out
+    return cached(("blscal2",), 86400, load, disk=True)
+
+
+def earnings_date(t):
+    def load():
+        try:
+            c = yft(t).calendar
+            ds = c.get("Earnings Date") if isinstance(c, dict) else None
+            ds = [d_ for d_ in (ds or []) if d_]
+            return str(ds[0])[:10] if ds else None
+        except Exception:
+            return None
+    return cached(("earn", t), 6 * 3600, load)
+
+
+@fn("cal", "Calendar: earnings for your stocks, Fed meetings, data releases, auctions", "CAL", ticker=False, group="Portfolio")
+def cal(t="", a="", show="", **kw):
+    opts = ["Everything", "My earnings", "Economy"]
+    show = show if show in opts else "Everything"
+    today = dt.date.today()
+    end = today + dt.timedelta(days=60)
+    rows, missing = [], []
+    if show != "Economy":
+        from concurrent.futures import ThreadPoolExecutor
+        names = [n_ for n_ in dict.fromkeys(port_tickers() + wl_load()) if not any(ch in n_ for ch in "^=") and not n_.endswith("-USD")][:30]
+        with ThreadPoolExecutor(4) as ex:
+            for n_, d_ in zip(names, ex.map(earnings_date, names)):
+                if d_ and today.isoformat() <= d_ <= end.isoformat():
+                    rows.append({"date": d_, "what": f"{n_} earnings", "kind": "Earnings", "go": f"open|{n_} EE"})
+    if show != "My earnings":
+        try:
+            rows += [{"date": d_, "what": "Fed interest rate decision", "kind": "Fed", "go": "rate path|FED"} for d_ in fomc_dates() if today.isoformat() <= d_ <= end.isoformat()]
+        except Exception:
+            missing.append("Fed meetings")
+        try:
+            rows += [{"date": d_, "what": w_, "kind": "Data", "go": "economy|ECO"} for d_, w_ in bls_dates() if today.isoformat() <= d_ <= end.isoformat()]
+        except Exception:
+            pass  # the BLS schedule blocks most servers; show it only when it loads
+        try:
+            au = auc()
+            up = next((b for b in au["blocks"] if b.get("title") == "Coming up"), None)
+            for r in (up or {}).get("rows", []):
+                if r["type"] in ("Note", "Bond", "TIPS") and r["date"] <= end.isoformat():
+                    rows.append({"date": r["date"], "what": f"{r['term']} Treasury {str(r['type']).lower()} auction", "kind": "Auction", "go": "auctions|AUC"})
+        except Exception:
+            missing.append("Treasury auctions")
+    rows = sorted(rows, key=lambda r: (r["date"], r["kind"]))
+    for r in rows:
+        d_ = dt.date.fromisoformat(r["date"])
+        r["day"] = f"{d_:%a}"
+        r["in"] = "today" if d_ == today else f"{(d_ - today).days}d"
+    notes = ["Next 60 days. Earnings come from your watchlist and portfolio, so add tickers there to see them here."]
+    if missing:
+        notes.append("Could not load right now: " + ", ".join(missing) + ".")
+    return {"title": "CAL", "sub": "calendar", "tabs": [{"param": "show", "options": opts, "current": show}], "notes": notes, "next": ["WL", "PORT", "FED"],
+            "blocks": [table(rows, [("date", "Date", "date"), ("day", "", "text"), ("in", "In", "text"), ("kind", "Type", "text"), ("what", "Event", "text"), ("go", "", "cmdbtn")])
+                       if rows else {"type": "text", "text": "Nothing scheduled in the next 60 days for this view."}],
+            "source": "Earnings dates: Yahoo Finance (can shift, confirm with the company). Fed meetings: federalreserve.gov. Auctions: U.S. Treasury."}
+
+
 # ------------------------------------------------------------------ SEC data layer (data.sec.gov, public, needs the identity line)
 import threading as _th
 _SEC_LOCK, _SEC_LAST = _th.Lock(), [0.0]

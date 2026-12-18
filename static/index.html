@@ -31,6 +31,26 @@ body.spot section.main{max-width:1280px;margin:0 auto;width:100%;padding-top:26p
 body.spot .stabs{border-bottom:none;gap:8px;margin-top:18px}body.spot .stab{background:var(--panel);border-radius:999px;padding:8px 16px;margin-bottom:0;border:none}
 body.spot .stab.on{background:var(--amber);color:#14092b;font-weight:650}body.spot .kpi{padding:14px 16px;border-radius:14px}body.spot .kpi .v{font-size:22px}
 body.spot .panel{border:none}body.spot .pbody{padding:22px}body.spot .ptitle{padding:14px 22px}body.spot nav .i{border-radius:12px}body.spot .btn{color:#14092b}body.paper #sug{box-shadow:0 12px 30px rgba(0,0,0,.15)}
+
+/* ---- Liquid glass and Aurora looks ---- */
+body.glass{--bg:#070912;--panel:rgba(255,255,255,.055);--panel2:rgba(255,255,255,.09);--line:rgba(255,255,255,.14);--amber:#ffc24a;--text:#f4f6fb;--dim:#a3abc0;--body:#dfe4f0;--soft:rgba(255,194,74,.14);--softline:rgba(255,194,74,.3);--softtext:#ffe2a6;--grid:rgba(255,255,255,.07);--chart:rgba(0,0,0,0);--r:20px;
+  background:radial-gradient(900px 600px at 12% -5%,#3b2a7a 0%,transparent 60%),radial-gradient(800px 600px at 95% 10%,#0e5a6b 0%,transparent 60%),#070912;background-attachment:fixed}
+body.glass .panel,body.glass .kpi,body.glass #cmd,body.glass .gm,body.glass #sug,body.glass .look,body.glass .helpbtn{backdrop-filter:blur(26px) saturate(190%);-webkit-backdrop-filter:blur(26px) saturate(190%)}
+body.glass .panel{position:relative;border:1px solid rgba(255,255,255,.16);background:linear-gradient(160deg,rgba(255,255,255,.13),rgba(255,255,255,.035) 38%,rgba(255,255,255,.06));box-shadow:inset 0 1px 0 rgba(255,255,255,.45),inset 0 -1px 0 rgba(255,255,255,.06),inset 1px 0 0 rgba(255,255,255,.1),0 24px 60px rgba(0,0,0,.4);overflow:hidden}
+body.glass .panel::before{content:"";position:absolute;inset:0;pointer-events:none;border-radius:inherit;background:radial-gradient(520px circle at var(--mx,50%) var(--my,0%),rgba(255,255,255,.16),transparent 55%);background-attachment:fixed;mix-blend-mode:screen}
+body.glass .kpi{background:linear-gradient(170deg,rgba(255,255,255,.14),rgba(255,255,255,.04));border:1px solid rgba(255,255,255,.14);border-radius:16px;box-shadow:inset 0 1px 0 rgba(255,255,255,.4),0 8px 22px rgba(0,0,0,.25)}
+body.glass header,body.glass nav{background:rgba(10,12,24,.45)!important;backdrop-filter:blur(30px) saturate(200%);-webkit-backdrop-filter:blur(30px) saturate(200%);border-color:rgba(255,255,255,.12)}
+body.glass #crawl{background:rgba(255,255,255,.04)}body.glass #cmd{background:rgba(255,255,255,.08);box-shadow:inset 0 1px 0 rgba(255,255,255,.3)}
+body.glass nav .gm{background:rgba(22,26,46,.72)!important;border-radius:16px;box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 24px 60px rgba(0,0,0,.5)}body.glass #sug{background:rgba(22,26,46,.8)}
+body.glass .stabs{border-bottom:none;gap:6px}body.glass .stab{border-radius:999px;padding:7px 14px;margin-bottom:0;border:1px solid transparent}body.glass .stab.on{background:rgba(255,255,255,.14);border-color:rgba(255,255,255,.22);color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.4)}
+body.glass .btn{background:linear-gradient(180deg,#ffd27a,#ffb02e);box-shadow:inset 0 1px 0 rgba(255,255,255,.6),0 6px 18px rgba(255,176,46,.35);border-radius:999px}
+body.glass .logo{background:linear-gradient(90deg,#fff,#ffc24a);-webkit-background-clip:text;background-clip:text;color:transparent}
+body.aurora{--bg:#060b14;--panel:#0c1422;--panel2:#111c2e;--line:#1b2940;--amber:#3ee6c1;--text:#eaf2ff;--dim:#7f90ad;--body:#c9d6ea;--soft:#0b2a2a;--softline:#14514b;--softtext:#aef3e2;--grid:#142033;--r:14px;
+  background:radial-gradient(1100px 500px at 50% -10%,rgba(62,230,193,.16),transparent 65%),radial-gradient(800px 500px at 100% 0%,rgba(150,110,255,.14),transparent 60%),#060b14;background-attachment:fixed}
+body.aurora .panel{border:1px solid var(--line);box-shadow:0 0 0 1px rgba(62,230,193,.04),0 18px 40px rgba(0,0,0,.35)}body.aurora .kpi{background:linear-gradient(180deg,#111c2e,#0c1422);border:1px solid var(--line)}
+body.aurora .kpi .v{background:linear-gradient(90deg,#3ee6c1,#a48bff);-webkit-background-clip:text;background-clip:text;color:transparent}body.aurora .logo{background:linear-gradient(90deg,#3ee6c1,#a48bff);-webkit-background-clip:text;background-clip:text;color:transparent}
+body.aurora .btn{background:linear-gradient(90deg,#3ee6c1,#8f7bff);color:#04121a}body.aurora .stab.on{border-bottom-color:#3ee6c1;text-shadow:0 0 18px rgba(62,230,193,.6)}body.aurora header{background:rgba(6,11,20,.8);backdrop-filter:blur(14px)}
+@media(max-width:820px){body.glass .panel,body.glass .kpi,body.glass #cmd{backdrop-filter:blur(12px) saturate(160%);-webkit-backdrop-filter:blur(12px) saturate(160%)}body.glass .panel::before{display:none}body.glass,body.aurora{background-attachment:scroll}}
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font-family:"Segoe UI",Inter,system-ui,Arial,sans-serif;font-size:14px}
 ::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-thumb{background:var(--line);border-radius:6px}::-webkit-scrollbar-track{background:transparent}
@@ -164,9 +184,9 @@ tr:last-child td{border-bottom:none}
 <script>
 const $=id=>document.getElementById(id),views=$('views'),cmd=$('cmd'),sug=$('sug');
 let FN={},ctx='',ctxType='',hist=[],hi=-1,V=[],split=false,pid=0,sel=-1,sugItems=[],findTimer=null;
-const EQ=[['DES','Overview'],['GP','Chart'],['FA','Financials'],['RV','Peers'],['DCF','Valuation'],['EE','Estimates'],['N','News'],['INS','Insiders'],['HDS','Holders'],['OMON','Options'],['CF','Filings'],['TXT','Annual report'],['NOTE','Notes']];
-const NONEQ=[['GP','Chart'],['N','News'],['OMON','Options'],['NOTE','Notes']];
-const NAV=[['Markets'],['MKT','Market overview'],['SCR','Find ideas'],['SCREEN','Stock screener'],['SRCH','Search filings'],['Macro'],['ECO','Economy'],['YCRV','Interest rates'],['FED','Fed rate path'],['ODDS','Prediction odds'],['COT','Futures positioning'],['AUC','Treasury auctions'],['My stuff'],['PORT','My portfolio'],['WL','Watchlist'],['ALRT','Alerts'],['FEED','Latest filings'],['Tools'],['COMP','Compare stocks'],['BOND','Bond calculator'],['OPT','Option calculator'],['Help'],['HELP','How to use this'],['SUPPORT','Send feedback']];
+const EQ=[['DES','Overview'],['GP','Chart'],['FA','Financials'],['RV','Peers'],['DCF','Valuation'],['EE','Estimates'],['N','News'],['INS','Insiders'],['HDS','Holders'],['OMON','Options'],['GEX','Gamma'],['FLOW','Flow'],['CF','Filings'],['TXT','Annual report'],['NOTE','Notes']];
+const NONEQ=[['GP','Chart'],['N','News'],['OMON','Options'],['GEX','Gamma'],['FLOW','Flow'],['NOTE','Notes']];
+const NAV=[['Markets'],['MKT','Market overview'],['SCR','Find ideas'],['SCREEN','Stock screener'],['SRCH','Search filings'],['Macro'],['ECO','Economy'],['YCRV','Interest rates'],['FED','Fed rate path'],['ODDS','Prediction odds'],['COT','Futures positioning'],['AUC','Treasury auctions'],['My stuff'],['PORT','My portfolio'],['WL','Watchlist'],['ALRT','Alerts'],['CAL','Calendar'],['FEED','Latest filings'],['Tools'],['COMP','Compare stocks'],['BOND','Bond calculator'],['OPT','Option calculator'],['Help'],['HELP','How to use this'],['SUPPORT','Send feedback']];
 const NAME={};EQ.concat(NAV.filter(x=>x[1])).forEach(([c,n])=>NAME[c]=n);
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const nf=(v,d)=>Number(v).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
@@ -188,10 +208,11 @@ function fmt(v,f,row){
   if(m){const s=nf(v,+m[3])+(m[2]==='pct'?'%':'');return m[1]?col(v,s):s;}
   return esc(v);}
 const LEFT={text:1,cmd:1,date:1};
-const LOOKS={mix:['My mix','topnav compact',''],amber:['Amber','',''],graphite:['Graphite','graphite','graphite'],emerald:['Emerald','emerald topnav','emerald'],compact:['Compact','compact','']};
-let LOOK='mix';try{LOOK=localStorage.getItem('rt_look')||'mix';}catch(e){}if(!LOOKS[LOOK])LOOK='mix';
-let THEME='';const PAPER=false;
-function applyLook(){document.body.className=LOOKS[LOOK][1];THEME=LOOKS[LOOK][2];}
+const LOOKS={mix:['My mix','topnav compact',''],amber:['Amber','',''],graphite:['Graphite','graphite','graphite'],emerald:['Emerald','emerald topnav','emerald'],compact:['Compact','compact',''],glass:['Liquid glass','glass topnav','glass'],aurora:['Aurora','aurora topnav','aurora']};
+let LOOK='mix';try{LOOK=localStorage.getItem('rt_look')||'mix';}catch(e){}{const ql=new URLSearchParams(location.search).get('look');if(ql&&LOOKS[ql])LOOK=ql;}if(!LOOKS[LOOK])LOOK='mix';
+document.addEventListener('pointermove',e=>{if(document.body.classList.contains('glass')){document.body.style.setProperty('--mx',e.clientX+'px');document.body.style.setProperty('--my',e.clientY+'px');}},{passive:true});
+let THEME='',PAPER=false;
+function applyLook(){document.body.className=LOOKS[LOOK][1];THEME=LOOKS[LOOK][2];PAPER=THEME==='paper';}
 applyLook();
 const css=n=>getComputedStyle(document.body).getPropertyValue(n).trim();
 function recolor(o){if(!THEME)return o;let j=JSON.stringify(o);
@@ -199,7 +220,7 @@ function recolor(o){if(!THEME)return o;let j=JSON.stringify(o);
   const acc=css('--amber');if(THEME==='graphite')j=j.replace(/#e8e6e1/gi,'#77777a');
   return JSON.parse(j.replace(/#ffb000/gi,acc));}
 function layout(u,h){const AX={gridcolor:css('--grid'),linecolor:css('--line'),zerolinecolor:css('--line')};
-  const L={paper_bgcolor:css('--panel'),plot_bgcolor:css('--panel'),font:{color:css('--text'),family:'Segoe UI,Arial,sans-serif',size:12},margin:{l:56,r:18,t:10,b:34},
+  const L={paper_bgcolor:css('--chart')||css('--panel'),plot_bgcolor:css('--chart')||css('--panel'),font:{color:css('--text'),family:'Segoe UI,Arial,sans-serif',size:12},margin:{l:56,r:18,t:10,b:34},
     xaxis:{...AX},yaxis:{...AX},showlegend:false,height:h,hoverlabel:{bgcolor:css('--panel2'),bordercolor:css('--amber'),font:{color:css('--text')}}};
   for(const k in (u||{})){if(/^[xy]axis/.test(k))L[k]={...AX,...(L[k]||{}),...u[k]};else if(k==='margin'||k==='legend')L[k]={...(L[k]||{}),...u[k]};else L[k]=u[k];}
   if(window.innerWidth<700){L.showlegend=false;L.margin={...L.margin,l:42,r:8};}
