@@ -459,8 +459,17 @@ def _dispatch(name, params):
     if not f:
         return {"error": f"Unknown function {name.upper()}. Type HELP."}
     try:
-        return f["fn"](**params)
+        out = f["fn"](**params)
+        try:
+            F.track(name)
+        except Exception:
+            pass
+        return out
     except Exception as e:
+        try:
+            F.track(name, e)
+        except Exception:
+            pass
         tb = traceback.format_exc(limit=4)
         return {"error": f"{type(e).__name__}: {str(e)[:400]}", "trace": tb[-1200:]}
 

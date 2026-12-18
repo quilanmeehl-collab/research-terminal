@@ -2347,6 +2347,334 @@ def cal(t="", a="", show="", **kw):
             "source": "Earnings dates: Yahoo Finance (can shift, confirm with the company). Fed meetings: federalreserve.gov. Auctions: U.S. Treasury."}
 
 
+# ------------------------------------------------------------------ ERN: earnings reactions and the move options are pricing
+def _naive_index(df):
+    df = df.copy()
+    idx = pd.to_datetime(df.index)
+    try:
+        idx = idx.tz_localize(None)
+    except Exception:
+        pass
+    df.index = idx.normalize()
+    return df
+
+
+@fn("ern", "Earnings: past earnings-day moves, beats and misses, and the move options are pricing", "AAPL ERN")
+def ern(t="", a="", **kw):
+    t = T(t)
+
+    def load():
+        df = yft(t).get_earnings_dates(limit=20)
+        out = []
+        for ts, row in df.iterrows():
+            ts = pd.Timestamp(ts)
+            out.append([ts.strftime("%Y-%m-%d"), int(ts.hour), num(row.get("EPS Estimate")), num(row.get("Reported EPS")), num(row.get("Surprise(%)"))])
+        return out
+    try:
+        ed = cached(("erndates", t), 6 * 3600, load)
+    except Exception:
+        ed = []
+    if not ed:
+        raise ValueError(f"No earnings history came back for {t}. It may be an ETF or index, or Yahoo is not answering right now.")
+    px = _naive_index(daily(t, 5)[0])["close"].dropna()
+    today = dt.date.today().isoformat()
+    rows, nxt = [], None
+    for d_, hour, est, act, sur in sorted(ed):
+        if d_ >= today and act is None:
+            nxt = nxt or d_
+            continue
+        day = pd.Timestamp(d_)
+        after = px.index.searchsorted(day, side="right" if hour >= 16 else "left")   # after the close reacts next day, before the open reacts same day
+        if after <= 0 or after >= len(px):
+            continue
+        move = (px.iloc[after] / px.iloc[after - 1] - 1) * 100
+        rows.append({"date": d_, "when": "after close" if hour >= 16 else "before open", "est": est, "act": act, "sur": sur, "move": float(move),
+                     "res": "Beat" if (sur or 0) > 0 else "Miss" if (sur or 0) < 0 else ""})
+    rows = sorted(rows, key=lambda r: r["date"], reverse=True)[:12]
+    moves = [r["move"] for r in rows]
+    implied, note_imp = None, ""
+    if nxt:
+        try:
+            away = (dt.date.fromisoformat(nxt) - dt.date.today()).days
+            ch = opt_chain(t) if away <= 30 else opt_chain(t, max_exp=12, max_days=min(away + 9, 75))
+            spot = opt_spot(t)
+            exps = sorted({r[0] for r in ch if r[0] >= nxt})
+            if exps:
+                e_ = exps[0]
+                ks = sorted({r[3] for r in ch if r[0] == e_}, key=lambda k_: abs(k_ - spot))
+                if ks:
+                    c_ = next((r[7] for r in ch if r[0] == e_ and r[2] == "C" and r[3] == ks[0]), 0)
+                    p_ = next((r[7] for r in ch if r[0] == e_ and r[2] == "P" and r[3] == ks[0]), 0)
+                    if c_ and p_:
+                        implied = (c_ + p_) / spot * 100
+                        note_imp = f"Options expiring {e_} price a move of about {implied:.1f}% either way through earnings."
+            else:
+                note_imp = "The next earnings date is too far out for listed options to price it yet."
+        except Exception:
+            pass
+    beats = [r for r in rows if r["res"]]
+    k = [kpi("Next earnings", nxt, "date"), kpi("Move options are pricing", implied, "pct1"), kpi("Average past move", float(np.mean(np.abs(moves))) if moves else None, "pct1"),
+         kpi("Biggest past move", max(moves, key=abs) if moves else None, "spct1"), kpi("Last reaction", moves[0] if moves else None, "spct1"),
+         kpi("Beat rate", len([r for r in beats if r["res"] == "Beat"]) / len(beats) * 100 if beats else None, "pct1")]
+    cr = rows[::-1]
+    c = chart([{"type": "bar", "x": [r["date"] for r in cr], "y": [r["move"] for r in cr], "marker": {"color": [UP if r["move"] >= 0 else DN for r in cr]}, "name": "Move %"}],
+              {"yaxis": {"ticksuffix": "%"}, "xaxis": {"type": "category"}}, 260, "Stock move on each earnings day")
+    notes = [note_imp] if note_imp else []
+    if implied and moves:
+        avg = float(np.mean(np.abs(moves)))
+        notes.append(f"Past reports moved the stock {avg:.1f}% on average, so options are pricing {'more' if implied > avg else 'less'} than usual.")
+    return {"title": f"{t} ERN", "sub": "earnings", "ctx": t, "kpis": k, "kpis_after": True, "notes": notes, "next": [f"{t} EE", f"{t} OMON"],
+            "blocks": [c, table(rows, [("date", "Report date", "date"), ("when", "Timing", "text"), ("est", "Expected EPS", "num2"), ("act", "Actual EPS", "num2"), ("sur", "Surprise %", "spct1"),
+                                       ("res", "", "text"), ("move", "Stock move", "spct1")])],
+            "source": "Earnings dates and EPS: Yahoo Finance via yfinance. Moves: close before the report to the first close after. Implied move: at-the-money call plus put price."}
+
+
+# ------------------------------------------------------------------ VOL: implied vs realized volatility, term structure, skew
+@fn("vol", "Volatility: what options imply vs how much the stock really moves", "AAPL VOL")
+def vol(t="", a="", **kw):
+    t = T(t)
+    t = OPT_ALIAS.get(t, t)
+    px = _naive_index(daily(t, 2)[0])["close"].dropna()
+    lr = np.log(px / px.shift(1)).dropna()
+    rv = lambda n_: float(lr.iloc[-n_:].std() * math.sqrt(252) * 100) if len(lr) >= n_ else None
+    rv20s = (lr.rolling(20).std() * math.sqrt(252) * 100).dropna()
+    last_y = rv20s.iloc[-252:]
+    pctl = float((last_y < last_y.iloc[-1]).mean() * 100) if len(last_y) > 30 else None
+    k = [kpi("Realized vol, 20 days", rv(20), "pct1"), kpi("Realized vol, 60 days", rv(60), "pct1"), kpi("Realized vol vs its past year", pctl, "num0")]
+    blocks, notes = [], []
+    try:
+        ch = opt_chain(t)
+        spot = opt_spot(t)
+        term = []
+        for e_ in sorted({r[0] for r in ch}):
+            sub = [r for r in ch if r[0] == e_ and r[6] > 0.01]
+            ks = sorted({r[3] for r in sub}, key=lambda k_: abs(k_ - spot))
+            if not ks:
+                continue
+            ivs = [r[6] for r in sub if r[3] == ks[0]]
+            if ivs:
+                term.append({"exp": e_, "days": sub[0][1], "iv": float(np.mean(ivs)) * 100})
+        if term:
+            near = min(term, key=lambda x: abs(x["days"] - 30))
+            sub = [r for r in ch if r[0] == near["exp"] and r[6] > 0.01]
+            pick = lambda side, target: next(iter(sorted([r for r in sub if r[2] == side], key=lambda r: abs(r[3] - target))), None)
+            pu, ca = pick("P", spot * 0.95), pick("C", spot * 1.05)
+            skew = (pu[6] - ca[6]) * 100 if pu and ca else None
+            r20 = rv(20)
+            k = [kpi(f"Implied vol, ~{near['days']}d", near["iv"], "pct1"), kpi("Implied minus realized", near["iv"] - r20 if r20 else None, "snum1"), kpi("Skew (5% put minus 5% call)", skew, "snum1"),
+                 kpi("1-day move implied", near["iv"] / math.sqrt(252), "pct2")] + k
+            blocks.append(chart([{"type": "scatter", "mode": "lines+markers", "x": [x["exp"] for x in term], "y": [x["iv"] for x in term], "line": {"color": AMBER, "width": 2}, "name": "At-the-money IV"}],
+                                {"yaxis": {"ticksuffix": "%"}, "xaxis": {"type": "category"}}, 240, "Implied volatility by expiry"))
+            if r20:
+                d = near["iv"] - r20
+                notes.append(f"Options imply {near['iv']:.0f}% a year, the stock has been moving at {r20:.0f}%. Options look {'expensive' if d > 3 else 'cheap' if d < -3 else 'about fair'} against recent movement.")
+            if skew is not None:
+                notes.append(f"Skew of {skew:+.1f} points: " + ("downside protection costs more than upside bets, the usual pattern." if skew > 0.5 else "upside calls cost more than downside puts, which is unusual and often means people are chasing." if skew < -0.5 else "puts and calls cost about the same."))
+    except Exception:
+        notes.append("Option data did not load, so only realized volatility is shown.")
+    blocks.append(chart([{"type": "scatter", "x": [d_.strftime("%Y-%m-%d") for d_ in rv20s.index[-252:]], "y": [float(v) for v in rv20s.iloc[-252:]], "line": {"color": WHITE, "width": 1.5}, "name": "Realized 20d"}],
+                        {"yaxis": {"ticksuffix": "%"}}, 240, "Realized volatility (20-day), past year"))
+    return {"title": f"{t} VOL", "sub": "volatility", "ctx": t, "kpis": k, "notes": notes, "next": [f"{t} GEX", f"{t} ERN"], "blocks": blocks,
+            "source": "Realized: daily closes. Implied: Yahoo option chains, at-the-money, nearest expiries. A free source has no implied-vol history, so the percentile is on realized vol."}
+
+
+# ------------------------------------------------------------------ SEAS: seasonality
+@fn("seas", "Seasonality: which months and weekdays have been good or bad", "AAPL SEAS · NQ=F SEAS")
+def seas(t="", a="", **kw):
+    t = T(t)
+    px = _naive_index(daily(t, 10)[0])["close"].dropna()
+    if len(px) < 300:
+        raise ValueError(f"Not enough price history for {t} to show seasonality.")
+    m = px.resample("ME").last().pct_change().dropna() * 100
+    yrs = sorted({d_.year for d_ in m.index})
+    names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    rows = []
+    for i, n_ in enumerate(names, 1):
+        v = m[m.index.month == i]
+        if len(v):
+            rows.append({"m": n_, "avg": float(v.mean()), "med": float(v.median()), "win": float((v > 0).mean() * 100), "best": float(v.max()), "worst": float(v.min()), "n": len(v),
+                         "_cls": "total" if i == dt.date.today().month else ""})
+    d = px.pct_change().dropna() * 100
+    dow = [{"d": n_, "avg": float(d[d.index.dayofweek == i].mean()), "win": float((d[d.index.dayofweek == i] > 0).mean() * 100)} for i, n_ in enumerate(["Mon", "Tue", "Wed", "Thu", "Fri"]) if (d.index.dayofweek == i).any()]
+    cur = next((r for r in rows if r["_cls"]), None)
+    best = max(rows, key=lambda r: r["avg"])
+    worst = min(rows, key=lambda r: r["avg"])
+    k = [kpi(f"{cur['m']} average" if cur else "This month", cur["avg"] if cur else None, "spct1"), kpi(f"{cur['m']} up years" if cur else "Up years", cur["win"] if cur else None, "pct1"),
+         kpi(f"Best month: {best['m']}", best["avg"], "spct1"), kpi(f"Worst month: {worst['m']}", worst["avg"], "spct1"), kpi("Years of data", len(yrs), "num0")]
+    c1 = chart([{"type": "bar", "x": [r["m"] for r in rows], "y": [r["avg"] for r in rows], "marker": {"color": [UP if r["avg"] >= 0 else DN for r in rows]}}], {"yaxis": {"ticksuffix": "%"}}, 260, "Average return by month")
+    c2 = chart([{"type": "bar", "x": [r["d"] for r in dow], "y": [r["avg"] for r in dow], "marker": {"color": [UP if r["avg"] >= 0 else DN for r in dow]}}], {"yaxis": {"ticksuffix": "%"}}, 260, "Average return by weekday")
+    return {"title": f"{t} SEAS", "sub": "seasonality", "ctx": t, "kpis": k, "kpis_after": True,
+            "notes": [f"Based on {len(yrs)} years. Past patterns are weak evidence: a month that was up 7 years out of 10 can easily be down this year."],
+            "blocks": [grid(c1, c2), table(rows, [("m", "Month", "text"), ("avg", "Average", "spct1"), ("med", "Median", "spct1"), ("win", "Up years %", "num0"), ("best", "Best", "spct1"), ("worst", "Worst", "spct1"), ("n", "Years", "num0")])],
+            "source": "Daily closes via yfinance, month-end to month-end returns."}
+
+
+# ------------------------------------------------------------------ CORR: correlation grid
+@fn("corr", "Correlation: which of your holdings move together", "CORR · AAPL MSFT NVDA SPY CORR [3M 6M 1Y 2Y]", ticker=False, group="Markets")
+def corr(t="", a="", period="", tickers="", **kw):
+    toks = [x for x in ([t] if t else []) + args(a) + args(tickers) if x]
+    per = next((x for x in toks if x in ("3M", "6M", "1Y", "2Y")), None) or (period if period in ("3M", "6M", "1Y", "2Y") else "1Y")
+    names = [OPT_ALIAS.get(x, x) if x in ("SPX", "NDX") else x for x in toks if x not in ("3M", "6M", "1Y", "2Y")]
+    auto = len(names) < 2
+    if auto:
+        names = list(dict.fromkeys(names + port_tickers()[:8] + ["SPY", "QQQ", "TLT", "GLD"]))
+    names = list(dict.fromkeys(names))[:14]
+    px = closes(names, {"3M": "3mo", "6M": "6mo", "1Y": "1y", "2Y": "2y"}[per])
+    names = [n_ for n_ in names if n_ in px.columns and px[n_].dropna().shape[0] > 20]
+    if len(names) < 2:
+        raise ValueError("Need at least two tickers with price history. Example: AAPL MSFT NVDA SPY CORR")
+    cm = px[names].pct_change().dropna(how="all").corr()
+    z = [[None if pd.isna(cm.loc[r_, c_]) else round(float(cm.loc[r_, c_]), 2) for c_ in names] for r_ in names]
+    hm = chart([{"type": "heatmap", "x": names, "y": names, "z": z, "zmin": -1, "zmax": 1, "colorscale": [[0, DN], [0.5, "#222226"], [1, UP]], "text": z, "texttemplate": "%{text}", "showscale": False}],
+               {"yaxis": {"autorange": "reversed"}, "margin": {"l": 70, "b": 50}}, max(260, 34 * len(names) + 80), "1.00 = move together, 0 = unrelated, negative = move opposite")
+    pairs = sorted([{"a": names[i], "b": names[j], "c": z[i][j]} for i in range(len(names)) for j in range(i + 1, len(names)) if z[i][j] is not None], key=lambda r: r["c"])
+    low, high = pairs[:5], pairs[-5:][::-1]
+    return {"title": "CORR", "sub": f"correlation, {per}", "tabs": [{"param": "period", "options": ["3M", "6M", "1Y", "2Y"], "current": per}], "params": {"tickers": " ".join(names)},
+            "notes": (["Showing your portfolio plus SPY, QQQ, TLT and GLD. Type your own list in the box."] if auto else []) + ["Holdings that all sit near 1.00 are really one bet. Diversification comes from the low numbers."],
+            "blocks": [form("{tickers} CORR", [("tickers", "Tickers, separated by spaces", " ".join(names))], "Compare"), hm,
+                       grid(table(high, [("a", "", "cmd"), ("b", "", "cmd"), ("c", "Correlation", "num2")], title="Move together the most"),
+                            table(low, [("a", "", "cmd"), ("b", "", "cmd"), ("c", "Correlation", "num2")], title="Move together the least"))],
+            "source": "Daily returns via yfinance."}
+
+
+# ------------------------------------------------------------------ RISK: futures position size
+FUT_SPECS = {"NQ": ("E-mini Nasdaq 100", 20, 0.25), "MNQ": ("Micro Nasdaq 100", 2, 0.25), "ES": ("E-mini S&P 500", 50, 0.25), "MES": ("Micro S&P 500", 5, 0.25),
+             "YM": ("E-mini Dow", 5, 1), "MYM": ("Micro Dow", 0.5, 1), "RTY": ("E-mini Russell 2000", 50, 0.1), "M2K": ("Micro Russell 2000", 5, 0.1),
+             "CL": ("Crude oil", 1000, 0.01), "MCL": ("Micro crude oil", 100, 0.01), "GC": ("Gold", 100, 0.1), "MGC": ("Micro gold", 10, 0.1)}
+
+
+@fn("risk", "Position size: how many contracts or shares for the dollars you want to risk", "RISK MNQ 25 200 · RISK AAPL 5 300", ticker=False, group="Calculators")
+def risk(t="", a="", sym="", stop="", dollars="", **kw):
+    ar = args(a)
+    sym = (sym or (ar[0] if ar else "") or t or "MNQ").upper()
+    stop_ = num(stop) if num(stop) is not None else (num(ar[1]) if len(ar) > 1 else None)
+    usd = num(dollars) if num(dollars) is not None else (num(ar[2]) if len(ar) > 2 else None)
+    stop_, usd = stop_ or 25.0, usd or 200.0
+    if stop_ <= 0 or usd <= 0:
+        raise ValueError("Stop distance and dollars at risk must both be above zero.")
+    f_ = form("RISK {sym} {stop} {dollars}", [("sym", "Contract or ticker (NQ, MNQ, ES, MES, CL, GC, or a stock)", sym), ("stop", "Stop distance (points for futures, $ per share for stocks)", f"{stop_:g}"),
+                                              ("dollars", "Dollars you are willing to lose", f"{usd:g}")], "Calculate")
+    if sym in FUT_SPECS:
+        nice, pv, tick = FUT_SPECS[sym]
+        per = stop_ * pv
+        n = int(usd // per)
+        k = [kpi("Contracts", n, "num0"), kpi("Risk per contract", per, "money"), kpi("Total risk", n * per, "money"), kpi("Point value", pv, "money"), kpi("Tick value", pv * tick, "money")]
+        notes = [f"{nice}: each point is ${pv:g}. A {stop_:g}-point stop risks ${per:,.0f} per contract, so ${usd:,.0f} of risk allows {n} contract{'s' if n != 1 else ''}."]
+        if n == 0:
+            micro = {"NQ": "MNQ", "ES": "MES", "YM": "MYM", "RTY": "M2K", "CL": "MCL", "GC": "MGC"}.get(sym)
+            notes.append(f"One contract already risks more than your limit. " + (f"Try the micro, {micro}." if micro else "Use a tighter stop or a smaller product."))
+        rows = [{"s": k_, "n": v[0], "pv": v[1], "tv": v[1] * v[2], "c": int(usd // (stop_ * v[1])), "go": f"use|RISK {k_} {stop_:g} {usd:g}"} for k_, v in FUT_SPECS.items()]
+        return {"title": "RISK", "sub": "position size", "kpis": k, "notes": notes,
+                "blocks": [f_, table(rows, [("s", "Symbol", "text"), ("n", "Contract", "text"), ("pv", "$ per point", "num2"), ("tv", "$ per tick", "num2"), ("c", "Contracts at this stop", "num0"), ("go", "", "cmdbtn")], title="Same stop on other contracts")],
+                "source": "Standard CME contract specs. Excludes commissions and slippage. Not advice."}
+    n = int(usd // stop_)
+    try:
+        px = last_price(sym)
+    except Exception:
+        px = None
+    k = [kpi("Shares", n, "num0"), kpi("Total risk", n * stop_, "money"), kpi("Position value", n * px if px else None, "money"), kpi("Price", px), kpi("Stop as % of price", stop_ / px * 100 if px else None, "pct1")]
+    return {"title": "RISK", "sub": "position size", "kpis": k, "notes": [f"A ${stop_:g} stop per share with ${usd:,.0f} at risk allows {n} shares of {sym}."], "blocks": [f_],
+            "source": "Excludes commissions and slippage. Not advice."}
+
+
+# ------------------------------------------------------------------ WHATSNEW: release notes shown once after an update
+CHANGELOG = [
+    ["0.8.0", "2026-12-17", [("Earnings page", "Past earnings-day moves and the move options are pricing for the next report.", "AAPL ERN"),
+                             ("Volatility page", "What options imply against how much the stock really moves, plus skew.", "AAPL VOL"),
+                             ("Seasonality", "Which months and weekdays have been good or bad.", "QQQ SEAS"),
+                             ("Correlation", "See which of your holdings are really the same bet.", "CORR"),
+                             ("Position size calculator", "Contracts or shares for the dollars you want to risk.", "RISK MNQ 25 200"),
+                             ("Share and CSV", "Share a link to any page, and download any table as a spreadsheet file.", "")]],
+    ["0.7.0", "2026-12-17", [("Gamma exposure", "Call wall, put wall and the gamma flip level.", "SPY GEX"), ("Options flow", "Unusual options activity and short-sale volume.", "AAPL FLOW"),
+                             ("Calendar", "Earnings for your stocks, Fed decisions and Treasury auctions.", "CAL"), ("New looks", "Liquid glass and Aurora, in the Look menu at the top right.", "")]],
+    ["0.6.0", "2026-12-17", [("DCF fair value", "Put in your own WACC and growth and get a value per share.", "META DCF"), ("Stock screener", "Filter every US-listed company on growth, margins and cash.", "SCREEN"),
+                             ("Search filings", "Find any word or phrase inside SEC filings.", "SRCH going concern"), ("Filing alerts", "A phone push when a company you follow files with the SEC.", "ALRT")]],
+    ["0.5.0", "2026-12-17", [("Fed rate path", "What futures are pricing for the Fed, month by month.", "FED"), ("Prediction odds", "Live Polymarket odds on the Fed and the economy.", "ODDS"),
+                             ("Futures positioning", "Who is long and short NQ, ES, gold, oil and more.", "COT"), ("Treasury auctions", "Upcoming auctions and how the last ones went.", "AUC")]]]
+
+
+@fn("whatsnew", "What's new: the latest features", "WHATSNEW", ticker=False, group="Help")
+def whatsnew(t="", a="", **kw):
+    rel = [{"v": v, "date": d_, "items": [{"title": ti, "text": tx, "cmd": c_} for ti, tx, c_ in items]} for v, d_, items in CHANGELOG]
+    blocks = []
+    for r in rel:
+        rows = [{"what": i["title"], "text": i["text"], "go": f"try it|{i['cmd']}" if i["cmd"] else ""} for i in r["items"]]
+        blocks.append(table(rows, [("what", "New", "text"), ("text", "What it does", "text"), ("go", "", "cmdbtn")], title=f"Version {r['v']}  ·  {r['date']}"))
+    return {"title": "WHATSNEW", "sub": "what's new", "releases": rel, "version": app_version(), "blocks": blocks, "source": ""}
+
+
+# ------------------------------------------------------------------ usage counts and error log (for whoever runs the site)
+def track(name, err=None):
+    try:
+        st = S.__dict__.setdefault("USAGE", {"n": 0, "days": {}})
+        day = st["days"].setdefault(dt.date.today().isoformat(), {"calls": {}, "users": []})
+        day["calls"][name] = day["calls"].get(name, 0) + 1
+        u = uid()
+        if u and u not in day["users"]:
+            day["users"].append(u)
+        st["n"] += 1
+        f = DATA / "usage.json"
+        if st["n"] % 25 == 0:
+            old = {}
+            try:
+                old = json.loads(f.read_text(encoding="utf-8"))
+            except Exception:
+                pass
+            for d_, v in st["days"].items():
+                o = old.setdefault(d_, {"calls": {}, "users": []})
+                for k_, c_ in v["calls"].items():
+                    o["calls"][k_] = o["calls"].get(k_, 0) + c_
+                o["users"] = sorted(set(o["users"]) | set(v["users"]))
+            for d_ in sorted(old)[:-60]:
+                old.pop(d_)
+            f.write_text(json.dumps(old), encoding="utf-8")
+            st["days"] = {}
+        if err is not None and not isinstance(err, (ValueError, RuntimeError)):
+            lf = ROOT / "logs" / "errors.log"
+            lf.parent.mkdir(exist_ok=True)
+            if lf.exists() and lf.stat().st_size > 400000:
+                lf.write_text("", encoding="utf-8")
+            with lf.open("a", encoding="utf-8") as fh:
+                fh.write(f"{dt.datetime.now():%Y-%m-%d %H:%M:%S} {name}: {type(err).__name__}: {str(err)[:300]}\n")
+            topic = os.environ.get("RT_ALERT_TOPIC", "").strip()
+            if topic and time.time() - S.CACHE.get(("erralert",), (0, 0))[0] > 900:
+                S.CACHE[("erralert",)] = (time.time(), 0)
+                try:
+                    requests.post(f"https://ntfy.sh/{topic}", data=f"{name.upper()} failed: {type(err).__name__}: {str(err)[:160]}".encode("utf-8"),
+                                  headers={"Title": "Research Terminal error", "Tags": "warning"}, timeout=10)
+                except Exception:
+                    pass
+    except Exception:
+        pass
+
+
+@fn("stats", "Usage stats for the site owner", "STATS", ticker=False, hidden=True)
+def stats(t="", a="", **kw):
+    admins = {x.strip() for x in os.environ.get("RT_ADMIN", "").split(",") if x.strip()}
+    if uid() and uid() not in admins:
+        raise ValueError("This page is for the site owner.")
+    try:
+        d = json.loads((DATA / "usage.json").read_text(encoding="utf-8"))
+    except Exception:
+        d = {}
+    days = [{"date": k_, "calls": sum(v["calls"].values()), "users": len(v["users"]), "top": ", ".join(f"{n_.upper()} {c_}" for n_, c_ in sorted(v["calls"].items(), key=lambda x: -x[1])[:6] if n_ not in ("tape", "quote", "version"))}
+            for k_, v in sorted(d.items(), reverse=True)[:30]]
+    tot = {}
+    for v in d.values():
+        for n_, c_ in v["calls"].items():
+            if n_ not in ("tape", "quote", "version", "whatsnew"):
+                tot[n_] = tot.get(n_, 0) + c_
+    pages = [{"p": n_.upper(), "c": c_} for n_, c_ in sorted(tot.items(), key=lambda x: -x[1])]
+    try:
+        errs = (ROOT / "logs" / "errors.log").read_text(encoding="utf-8").splitlines()[-25:][::-1]
+    except Exception:
+        errs = []
+    return {"title": "STATS", "sub": "usage", "blocks": [grid(table(days, [("date", "Day", "date"), ("users", "People", "num0"), ("calls", "Page loads", "num0"), ("top", "Most used", "text")], title="By day"),
+                                                              table(pages, [("p", "Page", "text"), ("c", "Loads, last 60 days", "num0")], title="Most used pages")),
+                                                         {"type": "text", "title": "Recent errors", "text": "\n".join(errs) or "No errors logged.", "mono": True}],
+            "source": "Counts update every 25 page loads. Signed-in people only, no page content is recorded."}
+
+
 # ------------------------------------------------------------------ SEC data layer (data.sec.gov, public, needs the identity line)
 import threading as _th
 _SEC_LOCK, _SEC_LAST = _th.Lock(), [0.0]
