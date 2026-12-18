@@ -308,13 +308,27 @@ def ytd(s):
 DAILY_DAYS = {"1M": 22, "3M": 64, "6M": 127, "YTD": None, "1Y": 253, "2Y": 505, "5Y": 1260}
 INTRA = {"1D": ("1d", "5m"), "5D": ("5d", "30m")}
 LONG = {"10Y": ("10y", "1wk"), "MAX": ("max", "1mo")}
+GP_ADD = ["AVERAGES", "BANDS", "VWAP", "MACD", "EARNINGS"]
 GP_PERIODS = ["1D", "5D", "1M", "3M", "6M", "YTD", "1Y", "2Y", "5Y", "10Y", "MAX"]
 
 
 @fn("gp", "Price chart with volume, 50/200-day averages and RSI", "AAPL GP [1D 5D 1M 3M 6M YTD 1Y 2Y 5Y 10Y MAX]")
-def gp(t="", a="", period="", view="CANDLE", **kw):
+def gp(t="", a="", period="", view="CANDLE", add="", vs="", **kw):
     t = T(t)
-    ar = args(a)
+    ar = [x.upper() for x in args(a)]
+    if "VS" in ar:
+        i = ar.index("VS")
+        if i + 1 < len(ar):
+            vs = vs or ar[i + 1]
+        ar = ar[:i] + ar[i + 2:]
+    for x in list(ar):
+        if x in GP_ADD:
+            add = add or x
+            ar.remove(x)
+    add = (add or "AVERAGES").upper()
+    if add not in GP_ADD:
+        add = "AVERAGES"
+    vs = T(vs) if vs else ""
     period = (period or (ar[0] if ar else "1Y")).upper()
     if period not in GP_PERIODS:
         period = "1Y"
@@ -345,15 +359,72 @@ def gp(t="", a="", period="", view="CANDLE", **kw):
                        "close": c.tolist(), "increasing": {"line": {"color": UP}}, "decreasing": {"line": {"color": DN}}, "name": t})
     else:
         traces.append({"type": "scatter", "x": x, "y": c.tolist(), "line": {"color": AMBER, "width": 2}, "name": t})
-    show_rsi = r is not None and len(df) >= 15
-    if sma50 is not None and len(df) >= 40:
-        for s, nm, col in ((sma50, "50d avg", WHITE), (sma200, "200d avg", "#c586ff")):
-            traces.append({"type": "scatter", "x": x, "y": s.reindex(df.index).tolist(), "line": {"color": col, "width": 1}, "name": nm})
+    show_rsi = r is not None and len(df) >= 15 and add != "MACD"
+    lower = "RSI" if show_rsi else None
+    if add == "AVERAGES" and sma50 is not None and len(df) >= 40:
+        for s_, nm, col in ((sma50, "50d avg", WHITE), (sma200, "200d avg", "#c586ff")):
+            traces.append({"type": "scatter", "x": x, "y": s_.reindex(df.index).tolist(), "line": {"color": col, "width": 1}, "name": nm})
+    notes_gp = []
+    if add == "BANDS":
+        base = full["close"] if sma50 is not None else c
+        mid, sd = base.rolling(20).mean(), base.rolling(20).std()
+        for s_, nm, dash in ((mid + 2 * sd, "Upper band", "dot"), (mid, "20d avg", "solid"), (mid - 2 * sd, "Lower band", "dot")):
+            traces.append({"type": "scatter", "x": x, "y": s_.reindex(df.index).round(2).tolist(), "line": {"color": "#7fb3ff", "width": 1, "dash": dash}, "name": nm})
+        notes_gp.append("Bollinger bands: the 20-day average plus and minus two standard deviations. Price near the upper band is stretched up, near the lower band stretched down.")
+    if add == "VWAP":
+        tp = (df["high"] + df["low"] + df["close"]) / 3
+        if intra:
+            day = pd.Series([d.date() for d in df.index], index=df.index)
+            pv, vv = (tp * df["volume"]).groupby(day).cumsum(), df["volume"].groupby(day).cumsum()
+            nm = "VWAP (resets daily)"
+        else:
+            pv, vv = (tp * df["volume"]).cumsum(), df["volume"].cumsum()
+            nm = f"VWAP since {x[0]}"
+        vw = (pv / vv.replace(0, float("nan"))).round(2)
+        traces.append({"type": "scatter", "x": x, "y": vw.tolist(), "line": {"color": "#7fb3ff", "width": 1.5}, "name": nm})
+        notes_gp.append("VWAP is the average price paid, weighted by volume. On 1D and 5D it resets each day; on longer views it is anchored to the first bar shown.")
+    if add == "MACD" and len(df) >= 35:
+        base = full["close"] if sma50 is not None else c
+        m = base.ewm(span=12, adjust=False).mean() - base.ewm(span=26, adjust=False).mean()
+        sg = m.ewm(span=9, adjust=False).mean()
+        h = (m - sg).reindex(df.index)
+        lower = "MACD"
+        traces.append({"type": "bar", "x": x, "y": h.round(3).tolist(), "yaxis": "y3", "name": "MACD histogram",
+                       "marker": {"color": ["rgba(61,220,132,.6)" if (v or 0) >= 0 else "rgba(255,95,86,.6)" for v in h.fillna(0)]}})
+        traces.append({"type": "scatter", "x": x, "y": m.reindex(df.index).round(3).tolist(), "yaxis": "y3", "line": {"color": AMBER, "width": 1}, "name": "MACD"})
+        traces.append({"type": "scatter", "x": x, "y": sg.reindex(df.index).round(3).tolist(), "yaxis": "y3", "line": {"color": "#7fb3ff", "width": 1}, "name": "Signal"})
+        notes_gp.append("MACD (12, 26, 9): the line crossing above the signal line is read as momentum turning up, below as turning down.")
+    shapes_gp = []
+    if add == "EARNINGS" and not intra:
+        try:
+            ed = cached(("erndates", t), 6 * 3600, lambda: [[pd.Timestamp(ts).strftime("%Y-%m-%d"), 0, None, None, None] for ts in yft(t).get_earnings_dates(limit=20).index])
+        except Exception:
+            ed = []
+        shown = [e[0] for e in ed if x[0] <= e[0] <= x[-1]]
+        for d in shown:
+            shapes_gp.append({"type": "line", "xref": "x", "x0": d, "x1": d, "yref": "paper", "y0": 0.24, "y1": 1, "line": {"color": "#7fb3ff", "width": 1, "dash": "dot"}})
+        notes_gp.append(f"Dotted lines mark {len(shown)} earnings reports in this window." if shown else "No earnings reports in this window. ETFs, indexes and futures do not report earnings.")
+    if vs and vs != t:
+        try:
+            if period in DAILY_DAYS:
+                o = _naive_index(daily(vs, 5)[0])["close"]
+                o = o.reindex(_naive_index(df).index).ffill()
+            else:
+                p2, i2 = INTRA.get(period) or LONG[period]
+                o = cached(("hist", vs, p2, i2), 60, lambda: yft(vs).history(period=p2, interval=i2, auto_adjust=False).rename(columns=str.lower))["close"]
+                o = o.reindex(df.index).ffill()
+            o0 = o.dropna()
+            if not o0.empty:
+                rb = (o / float(o0.iloc[0]) * first).round(2)
+                traces.append({"type": "scatter", "x": x, "y": rb.tolist(), "line": {"color": "#c586ff", "width": 1.5, "dash": "dash"}, "name": f"{vs} (scaled to {t})"})
+                notes_gp.append(f"{vs} is scaled to start at the same price as {t}, so the gap between the lines is the out- or under-performance. {vs} {period}: {(float(o0.iloc[-1]) / float(o0.iloc[0]) - 1) * 100:+.1f}% vs {t} {(last / first - 1) * 100:+.1f}%.")
+        except Exception:
+            notes_gp.append(f"Could not load {vs} to compare.")
     traces.append({"type": "bar", "x": x, "y": df["volume"].tolist(), "yaxis": "y2", "name": "Volume",
                    "marker": {"color": ["rgba(61,220,132,.45)" if u else "rgba(255,95,86,.45)" for u in upbar]}})
     lay = {"xaxis": {"type": "category" if intra else "date", "rangeslider": {"visible": False}, "nticks": 8},
-           "yaxis": {"domain": [0.40, 1] if show_rsi else [0.24, 1], "type": "log" if view == "LOG" else "linear"},
-           "yaxis2": {"domain": [0.22, 0.36] if show_rsi else [0, 0.18]}, "showlegend": True,
+           "yaxis": {"domain": [0.40, 1] if lower else [0.24, 1], "type": "log" if view == "LOG" else "linear"},
+           "yaxis2": {"domain": [0.22, 0.36] if lower else [0, 0.18]}, "showlegend": True,
            "legend": {"orientation": "h", "y": 1.06, "x": 0}}
     if not intra:
         lay["xaxis"]["rangebreaks"] = [{"bounds": ["sat", "mon"]}] if not t.endswith("-USD") else []
@@ -361,6 +432,13 @@ def gp(t="", a="", period="", view="CANDLE", **kw):
         traces.append({"type": "scatter", "x": x, "y": r.reindex(df.index).round(1).tolist(), "yaxis": "y3", "line": {"color": AMBER, "width": 1}, "name": "RSI 14"})
         lay["yaxis3"] = {"domain": [0, 0.17], "range": [0, 100], "tickvals": [30, 70]}
         lay["shapes"] = [{"type": "line", "xref": "paper", "x0": 0, "x1": 1, "yref": "y3", "y0": v, "y1": v, "line": {"color": "#444", "width": 1, "dash": "dot"}} for v in (30, 70)]
+    if lower == "MACD":
+        lay["yaxis3"] = {"domain": [0, 0.17], "zeroline": True}
+    if shapes_gp:
+        lay["shapes"] = lay.get("shapes", []) + shapes_gp
+        if lower:
+            for sh in shapes_gp:
+                sh["y0"] = 0.40
     k = [kpi(f"{t} last", last), kpi(f"{period} change", (last / first - 1) * 100 if first else None, "spct2"),
          kpi(f"{period} high", float(df["high"].max())), kpi(f"{period} low", float(df["low"].min()))]
     if sma50 is not None:
@@ -373,7 +451,10 @@ def gp(t="", a="", period="", view="CANDLE", **kw):
             k.append(kpi("RSI 14", rv, "num1"))
     return {"title": f"{t} GP", "sub": "", "ctx": t, "kpis": k, "kpis_after": True,
             "tabs": [{"param": "period", "options": GP_PERIODS, "current": period},
-                     {"param": "view", "options": ["CANDLE", "LINE", "LOG"], "current": view}],
+                     {"param": "view", "options": ["CANDLE", "LINE", "LOG"], "current": view},
+                     {"param": "add", "options": GP_ADD, "current": add}],
+            "params": {"vs": vs} if vs else {},
+            "notes": notes_gp,
             "blocks": [chart(traces, lay, 520)], "source": f"{src} · {len(df)} bars · last bar {x[-1]}"}
 
 
@@ -436,12 +517,43 @@ MKT_GROUPS = {"US indices": ["^GSPC", "^NDX", "^DJI", "^RUT", "^VIX"], "Futures"
               "Sectors": ["XLK", "XLF", "XLE", "XLV", "XLY", "XLP", "XLI", "XLU", "XLB", "XLRE", "XLC"]}
 
 
-def wl_load():
+def wls_file():
+    return udir() / "watchlists.json"
+
+
+def wls_load():
+    """All watchlists: {"active": name, "lists": {name: [tickers]}}. Migrates the old single list."""
+    try:
+        d = json.loads(wls_file().read_text(encoding="utf-8"))
+        if isinstance(d, dict) and d.get("lists"):
+            if d.get("active") not in d["lists"]:
+                d["active"] = next(iter(d["lists"]))
+            return d
+    except Exception:
+        pass
     try:
         w = json.loads(wl_file().read_text(encoding="utf-8"))
-        return w if isinstance(w, list) and w else list(WL_DEFAULT)
+        w = w if isinstance(w, list) and w else list(WL_DEFAULT)
     except Exception:
-        return list(WL_DEFAULT)
+        w = list(WL_DEFAULT)
+    return {"active": "MAIN", "lists": {"MAIN": w}}
+
+
+def wls_save(d):
+    wls_file().write_text(json.dumps(d), encoding="utf-8")
+    wl_file().write_text(json.dumps(d["lists"][d["active"]]), encoding="utf-8")
+
+
+def wl_load():
+    """The active watchlist (shown in the moving strip)."""
+    d = wls_load()
+    return list(d["lists"][d["active"]])
+
+
+def wl_all():
+    """Every ticker on every watchlist, for alerts, calendar and filings."""
+    d = wls_load()
+    return list(dict.fromkeys(x for v in d["lists"].values() for x in v))
 
 
 def perf_rows(tickers, px):
@@ -460,25 +572,63 @@ def perf_rows(tickers, px):
 @fn("wl", "Watchlist strip. Add or remove tickers", "WL · WL ADD TSLA · WL DEL TSLA · WL RESET", ticker=False, group="Markets")
 def wl(t="", a="", **kw):
     ar = args(a)
-    w = wl_load()
+    d = wls_load()
+    msg = ""
+    lst = str(kw.get("list") or "").upper().strip()
+    if ar and ar[0] in ("NEW", "USE", "DROP") and len(ar) > 1:
+        nm = "-".join(ar[1:])[:20]
+        if ar[0] == "NEW":
+            if nm in d["lists"]:
+                msg = f"You already have a list called {nm}. Switched to it."
+            elif len(d["lists"]) >= 10:
+                raise ValueError("You can have up to 10 watchlists. Delete one first with WL DROP name.")
+            else:
+                d["lists"][nm] = []
+                msg = f"Made a new list called {nm}. Add tickers below."
+            d["active"] = nm
+        elif ar[0] == "USE":
+            if nm not in d["lists"]:
+                raise ValueError(f"No list called {nm}. Your lists: {', '.join(d['lists'])}")
+            d["active"] = nm
+        elif ar[0] == "DROP":
+            if nm not in d["lists"]:
+                raise ValueError(f"No list called {nm}.")
+            if len(d["lists"]) == 1:
+                raise ValueError("That is your only list. Make another one first, or use WL RESET to empty it back to the default.")
+            del d["lists"][nm]
+            if d["active"] == nm:
+                d["active"] = next(iter(d["lists"]))
+            msg = f"Deleted the list {nm}."
+        wls_save(d)
+    elif not ar and lst and lst in d["lists"] and lst != d["active"]:
+        d["active"] = lst
+        wls_save(d)
+    w = d["lists"][d["active"]]
     if ar and ar[0] in ("ADD", "DEL", "RESET"):
         if ar[0] == "RESET":
-            w = list(WL_DEFAULT)
+            w[:] = list(WL_DEFAULT) if d["active"] == "MAIN" or len(d["lists"]) == 1 else []
         for x in ar[1:]:
             if ar[0] == "ADD" and x not in w:
+                if len(w) >= 40:
+                    raise ValueError("A watchlist holds up to 40 tickers. Make another list with WL NEW name.")
                 w.append(x)
             if ar[0] == "DEL" and x in w:
                 w.remove(x)
-        wl_file().write_text(json.dumps(w), encoding="utf-8")
-    px = closes(w, "1y")
-    rows = perf_rows(w, px)
+        wls_save(d)
+    px = closes(w, "1y") if w else None
+    rows = perf_rows(w, px) if w else []
     for r in rows:
         r["del"] = f"remove|WL DEL {r['t']}"
+    names = [*d["lists"]]
     cols = [("t", "Ticker", "cmd"), ("name", "Name", "text"), ("last", "Last", "num2"), ("d1", "1D", "spct2"), ("w1", "1W", "spct1"),
             ("m1", "1M", "spct1"), ("ytd", "YTD", "spct1"), ("y1", "1Y", "spct1"), ("del", "", "cmdbtn")]
-    return {"title": "WL", "sub": "watchlist", "quotes": [{"t": r["t"], "name": r["name"], "last": r["last"], "chg": r["d1"]} for r in rows],
-            "next": ["WL RESET"],
-            "blocks": [form("WL ADD {ticker}", [("ticker", "Add a ticker to the strip at the top", "")], "Add"), table(rows, cols)],
+    notes = ([msg] if msg else []) + [f"The list you pick here is the one in the moving strip at the top. Alerts, the calendar and filings follow every list ({len(names)} now)."]
+    return {"title": "WL", "sub": f"watchlist: {d['active'].lower()}", "quotes": [{"t": r["t"], "name": r["name"], "last": r["last"], "chg": r["d1"]} for r in rows],
+            "tabs": [{"param": "list", "options": names, "current": d["active"]}] if len(names) > 1 else [],
+            "notes": notes, "next": (["WL RESET"] if d["active"] == "MAIN" else []) + ([f"WL DROP {d['active']}"] if len(names) > 1 else []),
+            "blocks": [grid(form("WL ADD {ticker}", [("ticker", f"Add a ticker to {d['active'].lower()}", "")], "Add"),
+                            form("WL NEW {name}", [("name", "Start another list (for example SWINGS or EARNINGS)", "")], "New list")),
+                       table(rows, cols) if rows else {"type": "text", "text": "This list is empty. Add a ticker above."}],
             "source": "yfinance (some quotes delayed)"}
 
 
@@ -2311,7 +2461,7 @@ def cal(t="", a="", show="", **kw):
     rows, missing = [], []
     if show != "Economy":
         from concurrent.futures import ThreadPoolExecutor
-        names = [n_ for n_ in dict.fromkeys(port_tickers() + wl_load()) if not any(ch in n_ for ch in "^=") and not n_.endswith("-USD")][:30]
+        names = [n_ for n_ in dict.fromkeys(port_tickers() + wl_all()) if not any(ch in n_ for ch in "^=") and not n_.endswith("-USD")][:30]
         with ThreadPoolExecutor(4) as ex:
             for n_, d_ in zip(names, ex.map(earnings_date, names)):
                 if d_ and today.isoformat() <= d_ <= end.isoformat():
@@ -2543,6 +2693,69 @@ FUT_SPECS = {"NQ": ("E-mini Nasdaq 100", 20, 0.25), "MNQ": ("Micro Nasdaq 100", 
              "CL": ("Crude oil", 1000, 0.01), "MCL": ("Micro crude oil", 100, 0.01), "GC": ("Gold", 100, 0.1), "MGC": ("Micro gold", 10, 0.1)}
 
 
+ROT_ETFS = [("XLK", "Technology"), ("XLC", "Communication"), ("XLY", "Consumer discretionary"), ("XLF", "Financials"), ("XLI", "Industrials"),
+            ("XLB", "Materials"), ("XLE", "Energy"), ("XLV", "Health care"), ("XLP", "Consumer staples"), ("XLU", "Utilities"), ("XLRE", "Real estate")]
+
+
+@fn("rot", "Sector rotation: which sectors are leading or lagging the S&P 500, and which way they are turning", "ROT", ticker=False, group="Markets")
+def rot(t="", a="", **kw):
+    spy = _naive_index(daily("SPY", 2)[0])["close"].dropna()
+    win = {"1W": 5, "1M": 21, "3M": 63, "6M": 126}
+    rows, pts = [], []
+    ytd0 = spy[spy.index.year == spy.index[-1].year]
+    for tk, nm in ROT_ETFS:
+        try:
+            px = _naive_index(daily(tk, 2)[0])["close"].dropna().reindex(spy.index).ffill().dropna()
+        except Exception:
+            continue
+        if len(px) < 130:
+            continue
+        rel = px / spy.reindex(px.index)
+        def ch(n, s=px):
+            return (float(s.iloc[-1]) / float(s.iloc[-1 - n]) - 1) * 100
+        yt = px[px.index.year == px.index[-1].year]
+        ytd = (float(yt.iloc[-1]) / float(px[px.index < yt.index[0]].iloc[-1]) - 1) * 100 if len(px[px.index < yt.index[0]]) else None
+        rs = ch(63, rel)   # 3-month relative strength vs SPY
+        mom = ch(21, rel)  # 1-month change in relative strength
+        if rs >= 0 and mom >= 0:
+            phase = "Leading"
+        elif rs >= 0:
+            phase = "Weakening"
+        elif mom >= 0:
+            phase = "Improving"
+        else:
+            phase = "Lagging"
+        rows.append({"s": f"{nm}|{tk} GP 6M VS SPY", "w": ch(5), "m": ch(21), "q": ch(63), "h": ch(126), "y": ytd, "rs": rs, "ph": phase})
+        pts.append((tk, nm, rs, mom, phase))
+    if not rows:
+        raise ValueError("Sector prices did not come back. Try again in a minute.")
+    rows.sort(key=lambda r: -r["rs"])
+    sc = lambda n: (float(spy.iloc[-1]) / float(spy.iloc[-1 - n]) - 1) * 100
+    spy_row = {"s": "S&P 500|SPY GP 6M", "w": sc(5), "m": sc(21), "q": sc(63), "h": sc(126),
+               "y": (float(ytd0.iloc[-1]) / float(spy[spy.index < ytd0.index[0]].iloc[-1]) - 1) * 100 if len(spy[spy.index < ytd0.index[0]]) else None, "rs": 0.0, "ph": "Benchmark"}
+    col = {"Leading": UP, "Weakening": AMBER, "Improving": "#7fb3ff", "Lagging": DN}
+    traces = [{"type": "scatter", "mode": "markers+text", "x": [p[2] for p in pts], "y": [p[3] for p in pts], "text": [p[0] for p in pts],
+               "textposition": "top center", "marker": {"size": 12, "color": [col[p[4]] for p in pts]},
+               "hovertext": [f"{p[1]}: {p[4]}" for p in pts], "hoverinfo": "text", "showlegend": False}]
+    lay = {"xaxis": {"title": "3-month strength vs S&P 500 (%)", "zeroline": True, "zerolinecolor": "#555"},
+           "yaxis": {"title": "Last month's change in strength (%)", "zeroline": True, "zerolinecolor": "#555"},
+           "annotations": [{"xref": "paper", "yref": "paper", "x": xx, "y": yy, "text": tx, "showarrow": False, "font": {"color": "#777", "size": 11}}
+                           for xx, yy, tx in ((0.98, 0.98, "Leading"), (0.02, 0.98, "Improving"), (0.02, 0.02, "Lagging"), (0.98, 0.02, "Weakening"))]}
+    lead = [p[1] for p in pts if p[4] == "Leading"]
+    impr = [p[1] for p in pts if p[4] == "Improving"]
+    k = [kpi("Leading", len(lead), "num0"), kpi("Improving", len(impr), "num0"), kpi("Weakening", sum(p[4] == "Weakening" for p in pts), "num0"),
+         kpi("Lagging", sum(p[4] == "Lagging" for p in pts), "num0")]
+    notes = ["Each sector ETF is measured against the S&P 500 (SPY). Right of center: it has beaten the market over 3 months. Above center: that lead grew (or the gap shrank) in the last month.",
+             "Sectors tend to move clockwise: Improving, then Leading, then Weakening, then Lagging. It is a tendency, not a rule."]
+    if impr:
+        notes.insert(0, f"Turning up: {', '.join(impr)}.")
+    return {"title": "Sector rotation", "sub": "11 S&P 500 sectors vs the index", "kpis": k, "notes": notes,
+            "blocks": [chart(traces, lay, 460, "Where each sector sits"),
+                       table(rows + [spy_row], [("s", "Sector", "cmdbtn"), ("w", "1 week", "spct1"), ("m", "1 month", "spct1"), ("q", "3 months", "spct1"), ("h", "6 months", "spct1"),
+                                                ("y", "Year to date", "spct1"), ("rs", "3M vs S&P", "spct1"), ("ph", "Phase", "text")], "Returns (click a sector to chart it against SPY)")],
+            "source": "Sector SPDR ETFs via yfinance, daily closes"}
+
+
 @fn("risk", "Position size: how many contracts or shares for the dollars you want to risk", "RISK MNQ 25 200 · RISK AAPL 5 300", ticker=False, group="Calculators")
 def risk(t="", a="", sym="", stop="", dollars="", **kw):
     ar = args(a)
@@ -2579,6 +2792,12 @@ def risk(t="", a="", sym="", stop="", dollars="", **kw):
 
 # ------------------------------------------------------------------ WHATSNEW: release notes shown once after an update
 CHANGELOG = [
+    ["0.9.0", "2026-12-18", [("Morning digest", "One push on weekday mornings: futures, your movers, earnings today, the Fed and new filings. Turn it on in Alerts.", "ALRT"),
+                             ("Several watchlists", "Keep up to 10 lists and switch between them. The one you pick runs in the top strip.", "WL"),
+                             ("Saved screens", "Name a custom screen and it stays as a tab on the screener.", "SCREEN CUSTOM"),
+                             ("Chart add-ons", "Bollinger bands, VWAP, MACD and earnings markers, in the new Add row under any chart.", "AAPL GP 6M MACD"),
+                             ("Compare on the chart", "Put a second ticker on the same chart, scaled to the same start.", "AAPL GP 1Y VS QQQ"),
+                             ("Sector rotation", "Which sectors lead or lag the S&P 500, and which are turning up.", "ROT")]],
     ["0.8.0", "2026-12-17", [("Earnings page", "Past earnings-day moves and the move options are pricing for the next report.", "AAPL ERN"),
                              ("Volatility page", "What options imply against how much the stock really moves, plus skew.", "AAPL VOL"),
                              ("Seasonality", "Which months and weekdays have been good or bad.", "QQQ SEAS"),
@@ -2823,18 +3042,55 @@ SCR_VIEWS = {"Fast growers": ("Sales up 25% to 300%, at least $250M in sales (bi
 
 
 @fn("screen", "Stock screener: filter every US-listed company on growth, margins and cash", "SCREEN · SCREEN CUSTOM minSales$M minGrowth% minMargin% minFCF%", ticker=False, group="Markets")
+def scr_saved_file():
+    return udir() / "screens.json"
+
+
+def scr_saved():
+    try:
+        d = json.loads(scr_saved_file().read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
 def screen(t="", a="", view="", **kw):
     if not has_identity():
         return sec_setup("SCREEN", "stock screener")
     ar = args(a)
-    view = next((v for v in list(SCR_VIEWS) + ["Custom"] if v.upper() == (view or "").upper()), "") or ("Custom" if ar and ar[0] == "CUSTOM" else "Fast growers")
+    saved = scr_saved()
+    msg = ""
+    if ar and ar[0] == "DROP" and len(ar) > 1:
+        nm = "-".join(ar[1:])
+        if saved.pop(nm, None) is not None:
+            scr_saved_file().write_text(json.dumps(saved), encoding="utf-8")
+            msg = f"Deleted your screen {nm}."
+        ar, view = [], ""
+    if ar and ar[0] == "CUSTOM" and len(ar) > 5 and (not view or view.upper() in ("CUSTOM", "-".join(ar[5:])[:20])):
+        nm = "-".join(ar[5:])[:20]
+        vals = [num(x) for x in ar[1:5]]
+        if nm and nm not in [v_.upper() for v_ in SCR_VIEWS] + ["CUSTOM"]:
+            if len(saved) >= 10 and nm not in saved:
+                raise ValueError("You can save up to 10 screens. Delete one first with SCREEN DROP name.")
+            saved[nm] = vals
+            scr_saved_file().write_text(json.dumps(saved), encoding="utf-8")
+            msg = f"Saved as {nm}. It is now a tab at the top of this page."
+            view = nm
+            ar = ["CUSTOM"] + ar[1:5]
+    elif (view or "").upper() in saved:
+        view = view.upper()
+        ar = ["CUSTOM"] + ["" if x is None else f"{x:g}" for x in saved[view]]
+    all_views = list(SCR_VIEWS) + list(saved) + ["Custom"]
+    view = next((v for v in all_views if v.upper() == (view or "").upper()), "") or ("Custom" if ar and ar[0] == "CUSTOM" else "Fast growers")
+    if view in saved:
+        ar = ["CUSTOM"] + ["" if x is None else f"{x:g}" for x in saved[view]]
     keys = ("t", "name", "rev", "g", "nm", "om", "fm", "roe", "nc", "fy", "turn")
     rows = [dict(zip(keys, r)) for r in screen_base()]
-    v = [num(x) for x in ar[1:5]] if ar and ar[0] == "CUSTOM" else []
+    v = [num(x) if x != "" else None for x in ar[1:5]] if ar and ar[0] == "CUSTOM" else []
     v += [None] * (4 - len(v))
     mins = {"rev": (v[0] if v[0] is not None else 100) * 1e6, "g": v[1], "nm": v[2], "fm": v[3]}
-    if view == "Custom":
-        desc = "Your own filter"
+    if view == "Custom" or view in saved:
+        desc = "Your own filter" if view == "Custom" else f"Your saved screen {view}"
         test = lambda r: r["rev"] >= mins["rev"] and all(mins[k_] is None or (r[k_] is not None and r[k_] >= mins[k_]) for k_ in ("g", "nm", "fm"))
         sort = "g" if mins["g"] is not None else "fm" if mins["fm"] is not None else "nm" if mins["nm"] is not None else "rev"
     else:
@@ -2846,10 +3102,14 @@ def screen(t="", a="", view="", **kw):
     cols = [("t", "Ticker", "cmd"), ("name", "Company", "text"), ("rev", "Sales", "big"), ("g", "Sales growth", "spct1"), ("nm", "Net margin", "spct1"), ("om", "Operating margin", "spct1"),
             ("fm", "Free cash margin", "spct1"), ("roe", "Return on equity", "spct1"), ("nc", "Cash minus debt", "big"), ("fy", "Year ended", "date")]
     f_ = form("SCREEN CUSTOM {rev} {g} {nm} {fm}", [("rev", "Minimum sales, $ millions", f"{v[0]:g}" if v[0] is not None else "100"), ("g", "Minimum sales growth %", f"{v[1]:g}" if v[1] is not None else ""),
-                                                   ("nm", "Minimum net margin %", f"{v[2]:g}" if v[2] is not None else ""), ("fm", "Minimum free cash margin %", f"{v[3]:g}" if v[3] is not None else "")], "Run my filter")
-    return {"title": "SCREEN", "sub": view.lower(), "tabs": [{"param": "view", "options": list(SCR_VIEWS) + ["Custom"], "current": view}],
-            "notes": [f"{desc}. {len(hits):,} of {len(rows):,} companies match" + (", showing the top 75." if len(hits) > 75 else ".") + " Click a row to open the company."],
-            "blocks": ([f_] if view == "Custom" else []) + [table(show, cols) if show else {"type": "text", "text": "Nothing matches. Loosen the filter."}],
+                                                   ("nm", "Minimum net margin %", f"{v[2]:g}" if v[2] is not None else ""), ("fm", "Minimum free cash margin %", f"{v[3]:g}" if v[3] is not None else ""),
+                                                   ("save", "Name to save it under (optional)", view if view in saved else "")], "Run my filter")
+    f_["cmd"] = "SCREEN CUSTOM {rev} {g} {nm} {fm} {save}"
+    notes_s = ([msg] if msg else [])
+    return {"title": "SCREEN", "sub": view.lower(), "tabs": [{"param": "view", "options": all_views, "current": view}],
+            "next": [f"SCREEN DROP {view}"] if view in saved else [],
+            "notes": notes_s + [f"{desc}. {len(hits):,} of {len(rows):,} companies match" + (", showing the top 75." if len(hits) > 75 else ".") + " Click a row to open the company."],
+            "blocks": ([f_] if view == "Custom" or view in saved else []) + [table(show, cols) if show else {"type": "text", "text": "Nothing matches. Loosen the filter."}],
             "source": "Built from each company's latest annual report filed with the SEC (XBRL). Fundamentals only, no prices, so check valuation on the company page. A starting list, not a recommendation."}
 
 
@@ -2897,7 +3157,7 @@ def srch(t="", a="", text="", forms="", range="", **kw):
 
 # ------------------------------------------------------------------ FEED: latest SEC filings for my watchlist and portfolio
 def my_filers(limit=25):
-    names = list(dict.fromkeys(port_tickers() + wl_load()))
+    names = list(dict.fromkeys(port_tickers() + wl_all()))
     out = []
     for n_ in names:
         if any(ch in n_ for ch in "^=") or n_.endswith("-USD"):
@@ -3113,11 +3373,103 @@ def loop_log(where, e):
         pass
 
 
+def digest_file():
+    return udir() / "digest.json"
+
+
+def digest_load():
+    try:
+        d = json.loads(digest_file().read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def digest_save(d):
+    digest_file().write_text(json.dumps(d), encoding="utf-8")
+
+
+def now_ct():
+    from zoneinfo import ZoneInfo
+    return dt.datetime.now(ZoneInfo("America/Chicago"))
+
+
+def build_digest():
+    """Plain-text morning summary for the current user: futures, their movers, today's earnings and Fed, new filings."""
+    today = now_ct().date()
+    lines = []
+    try:
+        fut = perf_rows(["ES=F", "NQ=F", "^VIX", "^TNX"], closes(["ES=F", "NQ=F", "^VIX", "^TNX"], "1mo"))
+        lines.append("Before the open: " + ", ".join(f"{NICE.get(r['t'], r['t'])} {r['d1']:+.1f}%" for r in fut if r["d1"] is not None))
+    except Exception:
+        pass
+    mine = [x for x in dict.fromkeys(port_tickers() + wl_all()) if not any(ch in x for ch in "^=") and not x.endswith("-USD")][:30]
+    if mine:
+        try:
+            rows = [r for r in perf_rows(mine, closes(mine, "1mo")) if r["d1"] is not None]
+            rows.sort(key=lambda r: -abs(r["d1"]))
+            if rows:
+                lines.append("Your biggest moves last session: " + ", ".join(f"{r['t']} {r['d1']:+.1f}%" for r in rows[:4]))
+        except Exception:
+            pass
+        ern_today = []
+        for x in mine:
+            try:
+                if earnings_date(x) == today.isoformat():
+                    ern_today.append(x)
+            except Exception:
+                pass
+        if ern_today:
+            lines.append("Reporting earnings today: " + ", ".join(ern_today))
+    try:
+        if today.isoformat() in fomc_dates():
+            lines.append("Fed decision today at 1:00 PM Central.")
+    except Exception:
+        pass
+    if has_identity():
+        follow = list(dict.fromkeys(list(falerts_load()) + mine))[:25]
+        since = (today - dt.timedelta(days=3 if today.weekday() == 0 else 1)).isoformat()
+        news = []
+        for x in follow:
+            try:
+                cik = cik_of(x)
+                if not cik:
+                    continue
+                for f in sec_recent(cik):
+                    if f["date"] < since:
+                        break
+                    if f["form"].replace("/A", "") in KEY_FORMS:
+                        news.append(f"{x} {f['form']} ({filing_what(f)})")
+            except Exception:
+                continue
+        if news:
+            lines.append("New SEC filings: " + "; ".join(news[:6]) + (f" and {len(news) - 6} more" if len(news) > 6 else ""))
+    if not lines:
+        lines.append("Nothing came back from the data sources this morning.")
+    return f"Morning digest, {today:%a %b} {today.day}", "\n".join(lines)
+
+
+def check_digest_user():
+    d = digest_load()
+    if not d.get("on"):
+        return
+    n = now_ct()
+    if n.weekday() >= 5 or d.get("last") == n.date().isoformat():
+        return
+    hh, mm = (int(x) for x in str(d.get("time", "07:30")).split(":"))
+    if (n.hour, n.minute) < (hh, mm) or (n.hour, n.minute) > (hh + 3, mm):
+        return
+    d["last"] = n.date().isoformat()
+    digest_save(d)
+    title, body = build_digest()
+    notify(title, body, tags="sunrise")
+
+
 def check_alerts_once():
     users = [None]
     ud = DATA / "users"
     if ud.exists():
-        users += [p_.name for p_ in ud.iterdir() if p_.is_dir() and ((p_ / "alerts.json").exists() or (p_ / "filing_alerts.json").exists())]
+        users += [p_.name for p_ in ud.iterdir() if p_.is_dir() and ((p_ / "alerts.json").exists() or (p_ / "filing_alerts.json").exists() or (p_ / "digest.json").exists())]
     if not hasattr(S, "USER"):  # server not restarted since the update
         return _check_alerts_user()
     do_filings = has_identity() and time.time() - S.CACHE.get(("falert_tick",), (0, 0))[0] > 600
@@ -3130,6 +3482,8 @@ def check_alerts_once():
                 _check_alerts_user()
             if do_filings:
                 check_filing_alerts_user()
+            if u is None or (ud / u / "digest.json").exists():
+                check_digest_user()
         except Exception as e:
             loop_log(f"alerts user={u or 'local'}", e)
         finally:
@@ -3235,6 +3589,30 @@ def alrt_all(t="", a="", **kw):
             d.pop(ar[1], None)
             falerts_save(d)
         t, a = "", ""
+    elif ar and ar[0] == "DIGEST":
+        dg = digest_load()
+        sub_ = ar[1] if len(ar) > 1 else "ON"
+        if sub_ == "OFF":
+            dg["on"] = False
+            extra.append("Morning digest is off.")
+        elif sub_ == "TEST":
+            title, body = build_digest()
+            notify(title, body, tags="sunrise")
+            extra.append("Sent a digest to your phone just now. If nothing arrived, finish the phone setup above first.")
+        else:
+            tm = ar[2] if sub_ == "ON" and len(ar) > 2 else (sub_ if ":" in sub_ else dg.get("time", "07:30"))
+            try:
+                hh, mm = (int(x) for x in tm.split(":"))
+                assert 0 <= hh <= 20 and 0 <= mm <= 59
+            except Exception:
+                raise ValueError("Give the time as HH:MM in Central time, for example ALRT DIGEST ON 07:30")
+            dg.update({"on": True, "time": f"{hh:02d}:{mm:02d}"})
+            n_ = now_ct()
+            if (n_.hour, n_.minute) > (hh, mm):
+                dg["last"] = n_.date().isoformat()  # already past today's time: start tomorrow
+            extra.append(f"Morning digest is on: weekdays at {hh:02d}:{mm:02d} Central (your futures, your movers, earnings today, the Fed and new filings).")
+        digest_save(dg)
+        t, a = "", ""
     out = _alrt_price(t, a, **kw)
     d = falerts_load()
     rows = [{"t": k_, "since": v.get("added", ""), "del": f"remove|ALRT FDEL {k_}"} for k_, v in sorted(d.items())]
@@ -3244,5 +3622,12 @@ def alrt_all(t="", a="", **kw):
         {"type": "text", "title": "Filing alerts", "text": "Get a push when a company files something new with the SEC: earnings, announcements, insider trades, offerings."},
         form("{ticker} ALRT FILINGS", [("ticker", "Ticker", tk if ar and ar[0] == "FILINGS" else "")], "Watch filings"),
         table(rows, [("t", "Ticker", "cmd"), ("since", "Watching since", "date"), ("del", "", "cmdbtn")]) if rows else {"type": "text", "text": "No filing alerts yet."}]
-    out["source"] = "Prices checked every minute, filings every 10 minutes, while the terminal is running."
+    dg = digest_load()
+    on = bool(dg.get("on"))
+    out["blocks"] += [
+        {"type": "text", "title": "Morning digest", "text": (f"On: weekdays at {dg.get('time', '07:30')} Central. " if on else "Off. ") +
+         "One push before the open with futures, your biggest movers, your stocks reporting earnings today, a Fed decision if there is one, and new SEC filings from companies you follow."},
+        form("ALRT DIGEST ON {time}", [("time", "Send time, Central (HH:MM)", dg.get("time", "07:30"))], "Turn on" if not on else "Change time")]
+    out["next"] = [n_ for n_ in out.get("next", [])] + (["ALRT DIGEST TEST", "ALRT DIGEST OFF"] if on else ["ALRT DIGEST TEST"])
+    out["source"] = "Prices checked every minute, filings every 10 minutes, the digest once each weekday morning, while the terminal is running."
     return out
