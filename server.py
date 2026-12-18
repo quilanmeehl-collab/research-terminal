@@ -501,8 +501,11 @@ def watcher():
     while True:
         try:
             F.check_alerts_once()
-        except Exception:
-            pass
+        except Exception as e:
+            try:
+                F.loop_log("watcher", e)
+            except Exception:
+                pass
         time.sleep(60)
 
 

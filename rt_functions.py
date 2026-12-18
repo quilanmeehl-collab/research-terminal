@@ -775,8 +775,92 @@ def implied_growth(fcf, target, r, gt):
     return (lo + hi) / 2 * 100
 
 
-@fn("dcf", "Reverse DCF: the growth the current price implies", "AAPL DCF [discount% terminal%]   e.g. AAPL DCF 9 2.5")
-def dcf(t="", a="", r="", gt="", **kw):
+def wacc_estimate(t, m):
+    """CAPM cost of equity plus after-tax cost of debt, weighted by market value. A starting point, not a fact."""
+    try:
+        rf = float(yft("^TNX").history(period="5d")["Close"].dropna().iloc[-1])
+    except Exception:
+        rf = 4.5
+    beta = m.get("beta")
+    beta = min(max(beta, 0.5), 2.5) if beta else 1.0
+    erp = 5.0
+    ke = rf + beta * erp
+    kd = (rf + 1.5) * (1 - 0.21)
+    e_, d_ = m.get("mcap") or 0, m.get("debt") or 0
+    w = ke if e_ + d_ <= 0 else (e_ * ke + d_ * kd) / (e_ + d_)
+    return round(w, 1), {"rf": rf, "beta": beta, "erp": erp, "ke": ke, "kd": kd, "we": e_ / (e_ + d_) * 100 if e_ + d_ > 0 else 100}
+
+
+@fn("dcf", "DCF fair value: pick WACC and growth, get a value per share", "AAPL DCF · AAPL DCF wacc% growth% terminal%   e.g. META DCF 9 12 2.5 · AAPL DCF IMPLIED")
+def dcf(t="", a="", r="", g="", gt="", fcf="", mode="", **kw):
+    t = T(t)
+    ar = args(a)
+    if mode == "What the price implies" or (ar and ar[0] == "IMPLIED"):
+        out = dcf_reverse(t, " ".join(ar[1:]) if ar and ar[0] == "IMPLIED" else "", r, gt, **kw)
+        out["tabs"] = [{"param": "mode", "options": ["Fair value", "What the price implies"], "current": "What the price implies"}]
+        return out
+    nums = [num(x) for x in ar]
+    pick = lambda named, i: num(named) if num(named) is not None else (nums[i] if len(nums) > i else None)
+    m = metrics(t)
+    price, shares = m["price"], m["shares"]
+    base = m["fcf"] or fcf_ttm(t)
+    fcf_in = pick(fcf, 3)
+    f0 = fcf_in * 1e6 if fcf_in else base
+    if not (f0 and price and shares):
+        raise ValueError(f"Yahoo did not return enough data to value {t} right now (free cash flow, price or share count is missing). Click Refresh in a minute.")
+    if f0 <= 0:
+        raise ValueError(f"{t} has negative free cash flow ({f0 / 1e6:,.0f}M), so a cash-flow valuation does not work yet. Type a positive starting cash flow in the box (in $ millions) to model a future year, or use the Peers tab.")
+    w_sug, wd = wacc_estimate(t, m)
+    rv = pick(r, 0)
+    rr = (rv if rv is not None else w_sug) / 100
+    revg = m.get("revg")
+    gv = pick(g, 1)
+    gg = (gv if gv is not None else (min(max(revg, 0), 20) if revg is not None else 8)) / 100
+    tv = pick(gt, 2)
+    gtt = (tv if tv is not None else 2.5) / 100
+    if rr <= gtt:
+        raise ValueError("WACC must be above terminal growth, otherwise the value is infinite.")
+    if not -0.5 <= gg <= 1.0:
+        raise ValueError("Use a growth rate between -50% and 100% a year.")
+    netdebt = (m["debt"] or 0) - (m["cash"] or 0)
+    ev = dcf_value(f0, gg, rr, gtt)
+    fv = (ev - netdebt) / shares
+    up = (fv / price - 1) * 100
+    pv_years = dcf_value(f0, gg, rr, gtt) - (lambda cf: cf * (1 + gtt) / (rr - gtt) / (1 + rr) ** 10)(
+        f0 * np.prod([1 + (gg if y <= 5 else gg + (gtt - gg) * (y - 5) / 5) for y in range(1, 11)]))
+    term_share = (1 - pv_years / ev) * 100 if ev > 0 else None
+    k = [kpi("Fair value / share", fv), kpi("Price", price), kpi("Upside", up, "spct1"), kpi("WACC used", rr * 100, "pct1"),
+         kpi("Growth yrs 1-5", gg * 100, "spct1"), kpi("Terminal growth", gtt * 100, "pct1"), kpi("Starting FCF", f0, "big")]
+    ws = sorted({round(rr * 100 + d, 1) for d in (-2, -1, 0, 1, 2)})
+    gs = sorted({round(gg * 100 + d, 1) for d in (-10, -5, 0, 5, 10)})
+    grid_rows = []
+    for w_ in ws:
+        row = {"w": f"WACC {w_:g}%", "_cls": "total" if abs(w_ - rr * 100) < 1e-6 else ""}
+        for g_ in gs:
+            row[f"g{g_}"] = (dcf_value(f0, g_ / 100, w_ / 100, gtt) - netdebt) / shares if w_ / 100 > gtt else None
+        grid_rows.append(row)
+    gcols = [("w", "", "text")] + [(f"g{g_}", f"Growth {g_:g}%", "num2") for g_ in gs]
+    tgs = [1.5, 2.0, 2.5, 3.0, 3.5]
+    trow = [{"gt": f"Terminal {x:g}%", "v": (dcf_value(f0, gg, rr, x / 100) - netdebt) / shares, "_cls": "total" if abs(x - gtt * 100) < 1e-6 else ""} for x in tgs if x / 100 < rr]
+    for x in trow:
+        x["up"] = (x["v"] / price - 1) * 100
+    f_ = form("{t} DCF {r} {g} {gt} {fcf}", [("r", "WACC %", f"{rr * 100:g}"), ("g", "FCF growth, years 1-5 %", f"{gg * 100:g}"),
+                                             ("gt", "Terminal growth %", f"{gtt * 100:g}"), ("fcf", "Starting FCF, $M (blank = last 12 months)", f"{fcf_in:g}" if fcf_in else "")], "Calculate fair value")
+    notes = [f"At a {rr * 100:g}% WACC and {gg * 100:g}% growth, {t} is worth about {fv:,.2f} a share, {abs(up):.0f}% {'above' if up >= 0 else 'below'} today's price."]
+    if term_share is not None and term_share > 75:
+        notes.append(f"{term_share:.0f}% of this value comes from after year 10, so small changes to WACC or terminal growth move it a lot. Check the grid.")
+    sug = (f"Suggested WACC {w_sug:g}%: 10-year Treasury {wd['rf']:.2f}% + beta {wd['beta']:.2f} x {wd['erp']:g}% equity risk premium = {wd['ke']:.1f}% cost of equity, "
+           f"blended with {wd['kd']:.1f}% after-tax cost of debt ({wd['we']:.0f}% equity weight). Default growth is last year's revenue growth, capped at 0 to 20%.")
+    return {"title": f"{t} DCF", "sub": "fair value", "ctx": t, "kpis": k, "notes": notes,
+            "tabs": [{"param": "mode", "options": ["Fair value", "What the price implies"], "current": "Fair value"}],
+            "blocks": [f_, table(grid_rows, gcols, title="Fair value per share: WACC down, growth across"),
+                       grid(table(trow, [("gt", "", "text"), ("v", "Fair value", "num2"), ("up", "vs price", "spct1")], title="Change terminal growth"),
+                            {"type": "text", "title": "How this works", "text": "Free cash flow grows at your rate for 5 years, fades to the terminal rate by year 10, then grows at the terminal rate forever. "
+                             "Everything is discounted at the WACC, net debt is subtracted, and the result is split across shares.\n\n" + sug})],
+            "source": "Inputs from Yahoo Finance via yfinance (TTM free cash flow, debt, cash, shares, beta, 10-year yield). Math is local. An estimate, not a forecast or advice."}
+
+
+def dcf_reverse(t="", a="", r="", gt="", **kw):
     t = T(t)
     ar = [num(x) for x in args(a)]
     r = (num(r) or (ar[0] if len(ar) > 0 and ar[0] else 9.0)) / 100
@@ -816,7 +900,7 @@ def dcf(t="", a="", r="", gt="", **kw):
     notes.insert(0, f"In plain words: at today's price, the market is paying for free cash flow to grow about {g:.0f}% a year for five years."
                     f" Revenue grew {m['revg']:.0f}% last year." if g is not None and m["revg"] is not None else "The table shows what growth today's price assumes.")
     return {"title": f"{t} DCF", "sub": "reverse DCF", "ctx": t, "kpis": k, "notes": notes,
-            "blocks": [form("{t} DCF {r} {gt}", [("r", "Discount rate %", f"{r * 100:g}"), ("gt", "Terminal growth %", f"{gt * 100:g}")], "Recalculate"),
+            "blocks": [form("{t} DCF IMPLIED {r} {gt}", [("r", "Discount rate %", f"{r * 100:g}"), ("gt", "Terminal growth %", f"{gt * 100:g}")], "Recalculate"),
                        grid(table(sens, [("r", "Discount rate %", "num1"), ("g", "Implied 5y growth %", "spct1")], "What the price implies"),
                             table(scen, [("g", "If FCF grows %", "num0"), ("ps", "Value/share", "num2"), ("up", "vs price", "spct1")], "What growth is worth")), curve],
             "source": "Inputs from Yahoo Finance via yfinance (TTM free cash flow, debt, cash, shares). Math is local."}
@@ -2099,12 +2183,12 @@ def screen_base():
     return cached(("screenbase2", y, dt.date.today().isoformat()), 86400, build, disk=True)
 
 
-SCR_VIEWS = {"Fast growers": ("Sales up 25% or more, at least $100M in sales", lambda r: r["rev"] >= 1e8 and (r["g"] or -1) >= 25, "g"),
+SCR_VIEWS = {"Fast growers": ("Sales up 25% to 300%, at least $250M in sales (bigger jumps are usually a tiny base or a merger)", lambda r: r["rev"] >= 2.5e8 and 25 <= (r["g"] or -1) <= 300, "g"),
              "Profitable growth": ("Sales up 15%+, keeps 15%+ of sales as profit, $250M+ sales", lambda r: r["rev"] >= 2.5e8 and (r["g"] or -1) >= 15 and (r["nm"] or -1) >= 15, "g"),
              "Cash machines": ("Turns 20%+ of sales into free cash, $500M+ sales", lambda r: r["rev"] >= 5e8 and (r["fm"] or -1) >= 20, "fm"),
              "High margin": ("Operating margin 30%+, $500M+ sales", lambda r: r["rev"] >= 5e8 and (r["om"] or -1) >= 30, "om"),
              "Net cash": ("Profitable, more cash than debt, cash pile over half a year of sales", lambda r: r["rev"] >= 1e8 and (r["nm"] or -1) > 0 and (r["nc"] or -1) >= 0.5 * r["rev"], "nc"),
-             "Turnarounds": ("Lost money last year, profitable this year, $100M+ sales", lambda r: r["rev"] >= 1e8 and r["turn"], "nm")}
+             "Turnarounds": ("Lost money last year, profitable this year, $100M+ sales, biggest first (one-off gains over 60% of sales left out)", lambda r: r["rev"] >= 1e8 and r["turn"] and (r["nm"] or 0) <= 60, "rev")}
 
 
 @fn("screen", "Stock screener: filter every US-listed company on growth, margins and cash", "SCREEN · SCREEN CUSTOM minSales$M minGrowth% minMargin% minFCF%", ticker=False, group="Markets")
@@ -2176,7 +2260,7 @@ def srch(t="", a="", text="", forms="", range="", **kw):
         who = str((src.get("display_names") or [""])[0]).split("  (CIK")[0].split(" (CIK")[0]
         items.append({"title": f"{who}  ·  {src.get('form', '')}  ·  {src.get('file_date', '')}", "url": filing_url(cik, adsh, fname),
                       "meta": (FORM_PLAIN.get(str(src.get("form", "")).replace("/A", ""), src.get("file_description") or "") + (f", period ending {src['period_ending']}" if src.get("period_ending") else "")).strip(", ")})
-    note = f'{total:,} filings mention "{q}"' + (f" from {t}" if t else "") + f" in the last {rng}." + (" Showing the first 50, newest matches are not always first. Narrow it with the tabs or a company." if total > 50 else "")
+    note = f'{total:,} filings mention "{q}"' + (f" from {t}" if t else "") + f" in the last {rng}." + (" Showing the first 50. This matches the words anywhere in a filing, so some hits use them in another sense. Narrow it with the tabs or a company." if total > 50 else "")
     return {**base, "notes": [note], "blocks": [f_, {"type": "links", "items": items} if items else {"type": "text", "text": "No filings matched. Try a different word, a longer period, or remove the company."}]}
 
 
@@ -2385,6 +2469,19 @@ def last_price(t):
     return float(yft(t).history(period="1d", interval="1m")["Close"].iloc[-1])
 
 
+def loop_log(where, e):
+    """Alert-loop errors go to logs/alerts.log (one line each, file kept small)."""
+    try:
+        f = ROOT / "logs" / "alerts.log"
+        f.parent.mkdir(exist_ok=True)
+        if f.exists() and f.stat().st_size > 400000:
+            f.write_text("", encoding="utf-8")
+        with f.open("a", encoding="utf-8") as fh:
+            fh.write(f"{dt.datetime.now():%Y-%m-%d %H:%M:%S} {where}: {type(e).__name__}: {str(e)[:300]}\n")
+    except Exception:
+        pass
+
+
 def check_alerts_once():
     users = [None]
     ud = DATA / "users"
@@ -2402,8 +2499,8 @@ def check_alerts_once():
                 _check_alerts_user()
             if do_filings:
                 check_filing_alerts_user()
-        except Exception:
-            pass
+        except Exception as e:
+            loop_log(f"alerts user={u or 'local'}", e)
         finally:
             S.USER.reset(tok)
 
@@ -2475,7 +2572,7 @@ def alrt(t="", a="", **kw):
             "source": "Checked every 60 seconds while the terminal is running."}
 
 
-_alrt_price = alrt
+_alrt_price = alrt  # the price-alert panel above is reused: the function below wraps it and adds filing alerts
 
 
 @fn("alrt", "Alerts to your phone: price levels and new SEC filings", "AAPL ALRT 300 · AAPL ALRT FILINGS · ALRT · ALRT TEST · ALRT DEL 1 · ALRT FDEL AAPL", ticker=False, group="Portfolio")

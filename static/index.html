@@ -222,7 +222,14 @@ function renderBlock(b,charts){
     return h+'</table>';}
   return '';}
 function save(){try{localStorage.setItem('rt_ws3',JSON.stringify({ctx,ctxType,split,views:V.map(p=>({fn:p.fn,t:p.t,a:p.a,params:p.params}))}));}catch(e){}}
-async function call(fn,body){const r=await fetch('/api/fn/'+fn.toLowerCase(),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});return r.json();}
+async function call(fn,body){
+  for(let i=0;;i++){
+    try{const r=await fetch('/api/fn/'+fn.toLowerCase(),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+      if(r.status===401)return r.json();
+      if(r.status>=500||!(r.headers.get('content-type')||'').includes('json'))throw new Error('busy '+r.status);
+      return await r.json();}
+    catch(e){if(i>=2)throw e;await new Promise(z=>setTimeout(z,1500*(i+1)));}
+  }}
 async function header(){if(!ctx){$('sec').style.display='none';return;}
   $('sec').style.display='block';
   try{const q=await call('quote',{t:ctx});if(q.error||q.t!==ctx)return;ctxType=q.type||ctxType;
@@ -246,7 +253,7 @@ function title(p,d){const n=NAME[p.fn]||p.fn;const tk=FN[p.fn]&&FN[p.fn].ticker?
 async function load(p){
   const body=p.el.querySelector('.pbody');p.el.querySelector('.t').textContent=title(p);
   if(!body.querySelector('table,.js-plotly-plot,form'))body.innerHTML='<span class="dim">Loading...</span>';else p.el.style.opacity=.6;
-  let d;try{d=await call(p.fn,{t:p.t,a:p.a,raw:p.raw,...p.params});}catch(e){d={error:'Cannot reach the terminal. Is the black Research Terminal window still open?'};}
+  let d;try{d=await call(p.fn,{t:p.t,a:p.a,raw:p.raw,...p.params});}catch(e){d={error:window.RT_HOSTED?'RuntimeError: Could not reach the server after 3 tries. It may be restarting or busy. Wait a few seconds and tap Refresh.':'Cannot reach the terminal. Is the black Research Terminal window still open?'};}
   p.el.style.opacity=1;
   if(d.open_url){try{window.open(d.open_url,'_blank','noopener');}catch(e){}}
   if(d.redirect){p.fn=d.redirect;p.t=d.ctx||p.t;p.a='';setCtx(p.t);return load(p);}
@@ -379,7 +386,7 @@ function crawl(n){const el=$('crawl');if(!n||!n.length){el.style.display='none';
   const key=n.map(x=>x.title).join('|');if(key===newsKey)return;newsKey=key;
   roll(el,n.map(x=>`<div class="q"><span class="tg${x.tag==='MACRO'?' m':''}"${x.tag==='MACRO'?'':` data-run="${esc(x.tag)} N"`}>${esc(x.tag)}</span><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title)}</a><span class="ago">${ago(x.when)}</span></div>`).join(''),45);}
 $('strip').onclick=e=>{const q=e.target.closest('.q');if(q&&q.dataset.t)run(q.dataset.t+' GP');};
-async function tick(){try{const d=await call('tape',{});if(d.quotes)strip(d.quotes);crawl(d.news);}catch(e){}header();}
+async function tick(){try{const d=await call('tape',{});if(d.quotes)strip(d.quotes);crawl(d.news);}catch(e){if(!tapeKey)$('strip').innerHTML='<div class="q dim">prices unavailable, retrying</div>';setTimeout(tick,8000);}header();}
 document.addEventListener('click',e=>{
   const r=e.target.closest('[data-run]');if(r){run(r.dataset.run);return;}
   const st=e.target.closest('.stab');if(st){if(st.dataset.split)return toggleSplit();return run((ctx?ctx+' ':'')+st.dataset.f);}
@@ -423,7 +430,7 @@ $('logo').onclick=home;
 $('look').innerHTML=Object.entries(LOOKS).map(([k,v])=>`<option value="${k}"${k===LOOK?' selected':''}>Look: ${v[0]}</option>`).join('');
 $('look').onchange=e=>{LOOK=e.target.value;try{localStorage.setItem('rt_look',LOOK);}catch(_){}applyLook();if(split)views.classList.add('split');V.forEach(p=>{if(p.fn!=='HELP')load(p);});tabsBar();resize();};
 (async()=>{
-  try{const d=await (await fetch('/api/fn/_help')).json();d.funcs.forEach(f=>FN[f.name]=f);}catch(e){views.innerHTML='<div class="err">Cannot reach the terminal. Start it with start_terminal.bat, then reload this page.</div>';return;}
+  let ok_=false;for(let i=0;i<3&&!ok_;i++){try{const d=await (await fetch('/api/fn/_help')).json();d.funcs.forEach(f=>FN[f.name]=f);ok_=true;}catch(e){await new Promise(z=>setTimeout(z,1500*(i+1)));}}if(!ok_){views.innerHTML=window.RT_HOSTED?'<div class="err">Could not reach the server. It may be restarting. Reload the page in a few seconds.</div>':'<div class="err">Cannot reach the terminal. Start it with start_terminal.bat, then reload this page.</div>';return;}
   {let g='';NAV.forEach(x=>{if(x.length===1){g+=(g?'</div></div>':'')+`<div class="grp"><div class="gh">${x[0]}<span class="car"> \u25BE</span></div><div class="gm">`;}else g+=`<div class="i" data-f="${x[0]}">${x[1]}<small>${x[0]}</small></div>`;});$('nav').innerHTML=g+'</div></div>';}
   const q=new URLSearchParams(location.search).get('q');
   let ws=null;try{ws=JSON.parse(localStorage.getItem('rt_ws3')||'null');}catch(e){}
