@@ -2278,8 +2278,12 @@ def port_card(pf, names, pr, spy, total, rets=None):
                    "Good" if smdd is None or mdd >= smdd - 5 else "Watch", "The biggest fall from a high. Ask yourself if you could sit through it again without selling."])
     checks.append(["Biggest position", f"{wts.index[0]} {top1:.0f}%", "Good" if top1 <= 25 else "Watch",
                    "Over 25% in one stock means one bad report can sink the whole portfolio." if top1 > 25 else "No single stock dominates."])
-    checks.append(["Top 3 positions", f"{top3:.0f}% of the money", "Good" if top3 <= 60 or len(names) <= 3 else "Watch",
-                   "Most of your result depends on these three." if top3 > 60 else "Spread is reasonable."])
+    if len(names) <= 3:
+        checks.append(["Number of holdings", f"{len(names)} position{'s' if len(names) != 1 else ''}", "Watch",
+                       "With 3 or fewer holdings, each one swings the whole result. A broad fund like SPY counts as many stocks."])
+    else:
+        checks.append(["Top 3 positions", f"{top3:.0f}% of the money", "Good" if top3 <= 60 else "Watch",
+                       "Most of your result depends on these three." if top3 > 60 else "Spread is reasonable."])
     if len(names) >= 2 and rets is not None:
         cm = rets[names].tail(252).corr().values
         avgc = float((cm.sum() - len(names)) / (len(names) ** 2 - len(names)))
@@ -2789,7 +2793,7 @@ def earnings_date(t):
             return str(ds[0])[:10] if ds else None
         except Exception:
             return None
-    return cached(("earn", t), 6 * 3600, load)
+    return cached(("earn", t), 6 * 3600, load, disk=True)
 
 
 FRED_RELEASES = [  # (words in FRED's release name, what we call it, how much it usually moves markets)
@@ -3732,6 +3736,11 @@ def store_matrix(days=320):
         vo = df.pivot(index="d", columns="t", values="v").sort_index()
         cl.index = pd.to_datetime(cl.index)
         vo.index = pd.to_datetime(vo.index)
+        # keep real US trading days only: crypto and FX also trade on weekends and holidays,
+        # so a date counts only when most tickers have a bar that day
+        cnt = cl.notna().sum(axis=1)
+        good = (cl.index.dayofweek < 5) & (cnt >= 0.5 * cnt.rolling(20, min_periods=1).max())
+        cl, vo = cl[good], vo[good]
         return cl.tail(days), vo.tail(days)
     out = cached(("storemx", days), 1800, load)
     if out is None:
@@ -3754,6 +3763,10 @@ def store_stocks(cols):
 
 @fn("breadth", "Market breadth: how many stocks are rising, above their averages, and making new highs or lows", "BREADTH", ticker=False, group="Markets")
 def breadth(t="", a="", **kw):
+    return cached(("p_breadth",), 1800, _breadth_build, disk=True)
+
+
+def _breadth_build():
     cl, _ = store_matrix()
     stocks, _ = store_stocks(cl.columns)
     c = cl[stocks].ffill(limit=3)
@@ -3806,6 +3819,10 @@ UVOL_VIEWS = ["Up on big volume", "Down on big volume", "All"]
 @fn("uvol", "Unusual volume: stocks trading far more shares than normal today", "UVOL", ticker=False, group="Markets")
 def uvol(t="", a="", view="", **kw):
     view = view if view in UVOL_VIEWS else UVOL_VIEWS[0]
+    return cached(("p_uvol", view), 1800, lambda: _uvol_build(view), disk=True)
+
+
+def _uvol_build(view):
     cl, vo = store_matrix(60)
     stocks, names = store_stocks(cl.columns)
     last = cl.index[-1]
@@ -3886,6 +3903,10 @@ def ftd_latest():
 def sqz(t="", a="", **kw):
     if not has_identity():
         return sec_setup("SQZ", "short squeeze watch")
+    return cached(("p_sqz",), 1800, _sqz_build, disk=True)
+
+
+def _sqz_build():
     f = ftd_latest()
     if not f:
         raise RuntimeError("The SEC fails-to-deliver file could not be loaded right now. Try again later.")
@@ -4666,7 +4687,8 @@ def warm():
     def go():
         try:
             for job in (lambda: closes(WL_DEFAULT, "1y"), lambda: mkt(), lambda: rot(),
-                        lambda: [(earnings_date(n_), earn_session(n_)) for n_ in BIG_EARN], lambda: breadth()):
+                        lambda: [(earnings_date(n_), earn_session(n_)) for n_ in BIG_EARN], lambda: breadth(),
+                        lambda: [uvol(view=v_) for v_ in UVOL_VIEWS]):
                 try:
                     job()
                 except Exception as e:
