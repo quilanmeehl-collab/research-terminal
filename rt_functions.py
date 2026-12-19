@@ -405,6 +405,9 @@ def store_update(force=False, batch=40, pause=3.0):
                 try:
                     sub = df[x] if isinstance(df.columns, pd.MultiIndex) else df
                     sub = sub.rename(columns=str.lower).dropna(subset=["close"])
+                    if sub.empty:
+                        failed += 1
+                        continue
                     for d_, r in sub.iterrows():
                         rows.append((x, pd.Timestamp(d_).strftime("%Y-%m-%d"), float(r["open"]), float(r["high"]), float(r["low"]), float(r["close"]),
                                      float(r.get("volume") or 0)))
@@ -2687,6 +2690,23 @@ FRED_RELEASES = [  # (words in FRED's release name, what we call it, how much it
 ]
 
 
+BLS_2027 = """2027-01-05 J|2027-01-08 E|2027-01-13 C|2027-01-14 P|2027-01-29 K|2027-02-02 J|2027-02-05 E|2027-02-11 C|2027-02-12 P|2027-03-05 E|2027-03-09 J|2027-03-10 C|2027-03-12 P|
+2027-03-30 J|2027-04-02 E|2027-04-13 C|2027-04-14 P|2027-04-30 K|2027-05-04 J|2027-05-07 E|2027-05-12 C|2027-05-13 P|2027-06-02 J|2027-06-04 E|2027-06-10 C|2027-06-11 P|2027-06-29 J|
+2027-07-02 E|2027-07-14 C|2027-07-15 P|2027-07-30 K|2027-08-03 J|2027-08-06 E|2027-08-10 P|2027-08-11 C|2027-08-31 J|2027-09-03 E|2027-09-10 P|2027-09-14 C|2027-10-05 J|2027-10-08 E|
+2027-10-14 C|2027-10-15 P|2027-10-29 K|2027-11-02 J|2027-11-05 E|2027-11-10 C|2027-11-12 P|2027-12-01 J|2027-12-03 E|2027-12-10 C|2027-12-15 P"""
+BLS_NAMES = {"E": ("Jobs report (payrolls, unemployment)", "High"), "C": ("CPI inflation", "High"), "P": ("PPI inflation", "Medium"),
+             "J": ("Job openings (JOLTS)", "Medium"), "K": ("Employment cost index", "Medium")}
+
+
+def bls_official():
+    """BLS's published 2027 schedule (bls.gov/schedule/2027). Update once a year when BLS posts the next one."""
+    out = []
+    for item in BLS_2027.replace("\n", "").split("|"):
+        d_, k_ = item.strip().split()
+        out.append([d_, *BLS_NAMES[k_]])
+    return out
+
+
 def fred_key():
     rt_config.load_env()
     return os.environ.get("FRED_API_KEY", "").strip()
@@ -2700,23 +2720,28 @@ def econ_dates(days=60):
 
     def load():
         today = dt.date.today()
+        # Future dates only come back with an open-ended real-time window (FRED's documented pattern for release calendars).
         r = requests.get("https://api.stlouisfed.org/fred/releases/dates", timeout=25, params={
-            "api_key": key, "file_type": "json", "realtime_start": today.isoformat(), "realtime_end": (today + dt.timedelta(days=days)).isoformat(),
+            "api_key": key, "file_type": "json", "realtime_start": today.isoformat(), "realtime_end": "9999-12-31",
             "include_release_dates_with_no_data": "true", "sort_order": "asc", "limit": 1000})
         r.raise_for_status()
         out = []
+        last = (today + dt.timedelta(days=days)).isoformat()
         for x in r.json().get("release_dates", []):
-            nm = str(x.get("release_name", "")).lower()
-            hit = next((f for f in FRED_RELEASES if f[0] in nm), None)
+            nm = str(x.get("release_name", "")).lower().strip()
+            d_ = str(x.get("date", ""))
+            if not (today.isoformat() <= d_ <= last):
+                continue
+            hit = next((f for f in FRED_RELEASES if nm.startswith(f[0])), None)  # starts with: "State Unemployment Insurance..." must not match
             if hit:
-                out.append([x["date"], hit[1], hit[2]])
+                out.append([d_, hit[1], hit[2]])
         seen, uniq = set(), []
         for d_, w_, imp in out:
             if (d_, w_) not in seen:
                 seen.add((d_, w_))
                 uniq.append([d_, w_, imp])
         return uniq
-    return cached(("fredrel", days), 6 * 3600, load, disk=True)
+    return cached(("fredrel2", days), 6 * 3600, load, disk=True)
 
 
 @fn("cal", "Calendar: earnings for your stocks, Fed meetings, data releases, auctions", "CAL", ticker=False, group="Portfolio")
@@ -2743,6 +2768,8 @@ def cal(t="", a="", show="", **kw):
             ed = econ_dates()
         except Exception:
             missing.append("economic release dates")
+        have = {(r_[0], r_[1]) for r_ in (ed or [])}
+        ed = (ed or []) + [r_ for r_ in bls_official() if (r_[0], r_[1]) not in have]  # FRED lacks BLS dates until BLS loads them
         if ed:
             rows += [{"date": d_, "what": f"{w_}" + (" (big market mover)" if imp == "High" else ""), "kind": "Data", "go": "economy|ECO"}
                      for d_, w_, imp in ed if today.isoformat() <= d_ <= end.isoformat()]
@@ -2766,14 +2793,14 @@ def cal(t="", a="", show="", **kw):
         r["in"] = "today" if d_ == today else f"{(d_ - today).days}d"
     notes = ["Next 60 days. Earnings come from your watchlist and portfolio, so add tickers there to see them here."]
     if show != "My earnings" and not fred_key():
-        notes.append("CPI, jobs, GDP and other data dates switch on once the site owner adds a free FRED key.")
+        notes.append("GDP, PCE, retail sales and other dates switch on once the site owner adds a free FRED key. CPI, jobs, PPI and JOLTS dates come from the BLS schedule.")
     if missing:
         notes.append("Could not load right now: " + ", ".join(missing) + ".")
     return {"title": "CAL", "sub": "calendar", "tabs": [{"param": "show", "options": opts, "current": show}], "notes": notes, "next": ["WL", "PORT", "FED"],
             "blocks": [table(rows, [("date", "Date", "date"), ("day", "", "text"), ("in", "In", "text"), ("kind", "Type", "text"), ("what", "Event", "text"), ("go", "", "cmdbtn")])
                        if rows else {"type": "text", "text": "Nothing scheduled in the next 60 days for this view."}],
             "source": "Earnings dates: Yahoo Finance (can shift, confirm with the company). Fed meetings: federalreserve.gov. Auctions: U.S. Treasury. "
-                      "Economic release dates: FRED, Federal Reserve Bank of St. Louis. This product uses the FRED API but is not endorsed or certified by the Federal Reserve Bank of St. Louis."}
+                      "Economic release dates: BLS published schedule and FRED, Federal Reserve Bank of St. Louis. This product uses the FRED API but is not endorsed or certified by the Federal Reserve Bank of St. Louis."}
 
 
 # ------------------------------------------------------------------ ERN: earnings reactions and the move options are pricing
@@ -3195,8 +3222,8 @@ def ibuy(t="", a="", view="", **kw):
         return {"title": "Insider buying", "notes": ["The terminal is still reading the latest insider filings. Check back in about 15 minutes."], "blocks": []}
     c = _ins_conn()
     code = "S" if "sells" in view else "P"
-    rows = c.execute("SELECT tdate, ticker, issuer, owner, role, shares, price, value, after FROM trades WHERE code=? AND tdate>=? AND ticker!='' ORDER BY value DESC",
-                     (code, since)).fetchall()
+    rows = c.execute("SELECT tdate, ticker, issuer, owner, role, shares, price, value, after FROM trades WHERE code=? AND tdate>=? AND ticker!='' "
+                     "AND UPPER(ticker) NOT IN ('NONE','N/A','NA','-') ORDER BY value DESC", (code, since)).fetchall()
     nseen, newest = c.execute("SELECT COUNT(*), MAX(filed) FROM seen").fetchone()
     c.close()
     cols = ["date", "t", "co", "who", "role", "shares", "price", "value", "after"]
@@ -3217,7 +3244,23 @@ def ibuy(t="", a="", view="", **kw):
         rs.sort(key=lambda r: -r["value"])
         notes.append("Two or more different insiders buying the same stock within 30 days. Research has long found cluster buying to be one of the more meaningful insider signals.")
     else:
-        rs = [r for r in rs if r["value"] >= 25000]
+        grp = {}
+        for r in rs:  # one row per insider and company, adding up repeat trades
+            k_ = (r["t"], r["who"])
+            if k_ in grp:
+                g_ = grp[k_]
+                g_["value"] += r["value"]
+                g_["shares"] += r["shares"]
+                g_["n"] += 1
+                g_["date"] = max(g_["date"], r["date"])
+                g_["after"] = r["after"] if r["date"] >= g_["date"] else g_["after"]
+                g_["price"] = g_["value"] / g_["shares"] if g_["shares"] else g_["price"]
+            else:
+                grp[k_] = {**r, "n": 1}
+        rs = sorted([r for r in grp.values() if r["value"] >= 25000], key=lambda r: -r["value"])
+        for r in rs:
+            if r["n"] > 1:
+                r["who"] = f"{r['who']} ({r['n']} trades)"
     for r in rs:
         r["_cmd"] = f"{r['t']} INS"
         r["pct"] = (r["shares"] / (r["after"] - r["shares"]) * 100) if code == "P" and r.get("after") and r["after"] > r["shares"] else None
@@ -3225,8 +3268,8 @@ def ibuy(t="", a="", view="", **kw):
     notes.insert(0, ("Insiders sell for many reasons (taxes, houses, diversifying), so selling says less than buying. " if code == "S" else
                      "Insiders buy with their own money for one main reason: they think the stock will go up. It is a signal to research, not a guarantee. ") +
                  f"Showing trades of $25,000 or more. {len(rs)} found.")
-    cols_ = [("date", "Trade date", "date"), ("t", "Ticker", "cmd"), ("co", "Company", "text"), ("who", "Who", "text"), ("role", "Role", "text"),
-             ("value", "Value", "big"), ("price", "Price", "num2"), ("pct", "Stake added %", "num1")]
+    cols_ = [("date", "Latest trade", "date"), ("t", "Ticker", "cmd"), ("co", "Company", "text"), ("who", "Who", "text"), ("role", "Role", "text"),
+             ("value", "Value", "big"), ("price", "Avg price", "num2"), ("pct", "Stake added %", "num1")]
     return {"title": "Insider buying", "sub": view.lower(), "tabs": [{"param": "view", "options": list(IBUY_VIEWS), "current": view}],
             "kpis": [kpi("Trades shown", len(rs), "num0"), kpi("Total value", total, "big"), kpi("Filings read", nseen, "num0"), kpi("Newest filing", newest or "-", "text")],
             "notes": notes, "blocks": [table(rs[:150], cols_) if rs else {"type": "text", "text": "None in this window yet. The terminal reads new filings every few minutes."}],
@@ -3290,6 +3333,8 @@ def wire(t="", a="", src="", **kw):
                 items += [{**x, "from": name} for x in rss_items(u)]
             except Exception:
                 failed.append(name)
+    cutoff = (dt.datetime.utcnow() - dt.timedelta(days=45)).strftime("%Y-%m-%dT%H:%M")
+    items = [x for x in items if not x["when"] or x["when"] >= cutoff]
     items.sort(key=lambda x: x["when"], reverse=True)
     links = [{"title": x["title"], "url": x["url"], "meta": f"{x['from']} · {x['when'].replace('T', ' ')} UTC" if x["when"] else x["from"]} for x in items[:80]]
     notes = ["Straight from the source, no headlines rewritten by anyone. Fed statements, SEC rule changes and enforcement, and new GDP, income and trade data land here first."]
