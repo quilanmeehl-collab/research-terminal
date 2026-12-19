@@ -2707,6 +2707,10 @@ def bls_official():
     return out
 
 
+ECON_TIME = {"Weekly jobless claims": "8:30 AM", "Job openings (JOLTS)": "10:00 AM", "Consumer sentiment (Michigan)": "10:00 AM",
+             "Industrial production": "9:15 AM", "Housing starts": "8:30 AM"}
+
+
 def fred_key():
     rt_config.load_env()
     return os.environ.get("FRED_API_KEY", "").strip()
@@ -2746,7 +2750,7 @@ def econ_dates(days=60):
 
 @fn("cal", "Calendar: earnings for your stocks, Fed meetings, data releases, auctions", "CAL", ticker=False, group="Portfolio")
 def cal(t="", a="", show="", **kw):
-    opts = ["Everything", "My earnings", "Economy"]
+    opts = ["Everything", "High impact only", "My earnings", "Economy"]
     show = show if show in opts else "Everything"
     today = dt.date.today()
     end = today + dt.timedelta(days=60)
@@ -2757,10 +2761,11 @@ def cal(t="", a="", show="", **kw):
         with ThreadPoolExecutor(4) as ex:
             for n_, d_ in zip(names, ex.map(earnings_date, names)):
                 if d_ and today.isoformat() <= d_ <= end.isoformat():
-                    rows.append({"date": d_, "what": f"{n_} earnings", "kind": "Earnings", "go": f"open|{n_} EE"})
+                    rows.append({"date": d_, "what": f"{n_} earnings", "kind": "Earnings", "imp": "Your stock", "time": "", "go": f"open|{n_} ERN"})
     if show != "My earnings":
         try:
-            rows += [{"date": d_, "what": "Fed interest rate decision", "kind": "Fed", "go": "rate path|FED"} for d_ in fomc_dates() if today.isoformat() <= d_ <= end.isoformat()]
+            rows += [{"date": d_, "what": "Fed interest rate decision", "kind": "Fed", "imp": "High", "time": "2:00 PM", "go": "rate path|FED"}
+                     for d_ in fomc_dates() if today.isoformat() <= d_ <= end.isoformat()]
         except Exception:
             missing.append("Fed meetings")
         ed = None
@@ -2771,11 +2776,11 @@ def cal(t="", a="", show="", **kw):
         have = {(r_[0], r_[1]) for r_ in (ed or [])}
         ed = (ed or []) + [r_ for r_ in bls_official() if (r_[0], r_[1]) not in have]  # FRED lacks BLS dates until BLS loads them
         if ed:
-            rows += [{"date": d_, "what": f"{w_}" + (" (big market mover)" if imp == "High" else ""), "kind": "Data", "go": "economy|ECO"}
+            rows += [{"date": d_, "what": w_, "kind": "Data", "imp": imp, "time": ECON_TIME.get(w_, "8:30 AM"), "go": "economy|ECO"}
                      for d_, w_, imp in ed if today.isoformat() <= d_ <= end.isoformat()]
         else:
             try:
-                rows += [{"date": d_, "what": w_, "kind": "Data", "go": "economy|ECO"} for d_, w_ in bls_dates() if today.isoformat() <= d_ <= end.isoformat()]
+                rows += [{"date": d_, "what": w_, "kind": "Data", "imp": "Medium", "time": "8:30 AM", "go": "economy|ECO"} for d_, w_ in bls_dates() if today.isoformat() <= d_ <= end.isoformat()]
             except Exception:
                 pass  # the BLS schedule blocks most servers; show it only when it loads
         try:
@@ -2783,21 +2788,30 @@ def cal(t="", a="", show="", **kw):
             up = next((b for b in au["blocks"] if b.get("title") == "Coming up"), None)
             for r in (up or {}).get("rows", []):
                 if r["type"] in ("Note", "Bond", "TIPS") and r["date"] <= end.isoformat():
-                    rows.append({"date": r["date"], "what": f"{r['term']} Treasury {str(r['type']).lower()} auction", "kind": "Auction", "go": "auctions|AUC"})
+                    big = any(k_ in str(r["term"]) for k_ in ("10-Year", "30-Year", "9-Year", "29-Year", "19-Year"))
+                    rows.append({"date": r["date"], "what": f"{r['term']} Treasury {str(r['type']).lower()} auction", "kind": "Auction",
+                                 "imp": "Medium" if big else "Low", "time": "1:00 PM", "go": "auctions|AUC"})
         except Exception:
             missing.append("Treasury auctions")
-    rows = sorted(rows, key=lambda r: (r["date"], r["kind"]))
+    rank = {"High": 0, "Medium": 1, "Your stock": 1, "Low": 2}
+    if show == "High impact only":
+        rows = [r for r in rows if r.get("imp") in ("High", "Your stock")]
+    rows = sorted(rows, key=lambda r: (r["date"], rank.get(r.get("imp"), 3), r.get("time", "")))
     for r in rows:
+        if r.get("imp") == "High":
+            r["_cls"] = "hi"
         d_ = dt.date.fromisoformat(r["date"])
         r["day"] = f"{d_:%a}"
         r["in"] = "today" if d_ == today else f"{(d_ - today).days}d"
-    notes = ["Next 60 days. Earnings come from your watchlist and portfolio, so add tickers there to see them here."]
+    notes = ["Next 60 days, times in US Eastern. Impact: High (red) moves the whole market, Medium (orange) can, Low (yellow) rarely does. "
+             "Earnings come from your watchlist and portfolio, so add tickers there to see them here."]
     if show != "My earnings" and not fred_key():
         notes.append("GDP, PCE, retail sales and other dates switch on once the site owner adds a free FRED key. CPI, jobs, PPI and JOLTS dates come from the BLS schedule.")
     if missing:
         notes.append("Could not load right now: " + ", ".join(missing) + ".")
     return {"title": "CAL", "sub": "calendar", "tabs": [{"param": "show", "options": opts, "current": show}], "notes": notes, "next": ["WL", "PORT", "FED"],
-            "blocks": [table(rows, [("date", "Date", "date"), ("day", "", "text"), ("in", "In", "text"), ("kind", "Type", "text"), ("what", "Event", "text"), ("go", "", "cmdbtn")])
+            "blocks": [table(rows, [("date", "Date", "date"), ("day", "", "text"), ("time", "Time ET", "text"), ("imp", "Impact", "impact"), ("what", "Event", "text"),
+                                    ("in", "In", "text"), ("go", "", "cmdbtn")])
                        if rows else {"type": "text", "text": "Nothing scheduled in the next 60 days for this view."}],
             "source": "Earnings dates: Yahoo Finance (can shift, confirm with the company). Fed meetings: federalreserve.gov. Auctions: U.S. Treasury. "
                       "Economic release dates: BLS published schedule and FRED, Federal Reserve Bank of St. Louis. This product uses the FRED API but is not endorsed or certified by the Federal Reserve Bank of St. Louis."}
@@ -3571,6 +3585,9 @@ def risk(t="", a="", sym="", stop="", dollars="", **kw):
 
 # ------------------------------------------------------------------ WHATSNEW: release notes shown once after an update
 CHANGELOG = [
+    ["0.12.3", "2026-12-19", [("Calendar impact levels", "Every event is tagged High, Medium or Low impact with its time, like ForexFactory. Try the High impact only filter.", "CAL"),
+                              ("Explanations everywhere", "Tap or hover any line on the financial statements to see what it means.", "AAPL FA"),
+                              ("Smoother Liquid glass", "The glass look is much lighter on your graphics now, and phones skip the blur.", "")]],
     ["0.12.0", "2026-12-19", [("Economic calendar", "CPI, jobs, GDP, PCE and other big reports are now on the Calendar, with the market movers marked.", "CAL"),
                              ("News wire", "Press releases straight from the Fed, SEC, the economic data office and the CFTC, newest first.", "WIRE"),
                              ("Insider buying", "Every recent open-market purchase by company insiders across the whole market, plus cluster buys and CEO buys.", "IBUY"),

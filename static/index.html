@@ -36,11 +36,11 @@ body.spot .panel{border:none}body.spot .pbody{padding:22px}body.spot .ptitle{pad
 /* ---- Liquid glass and Aurora looks ---- */
 body.glass{--bg:#070912;--panel:rgba(255,255,255,.055);--panel2:rgba(255,255,255,.09);--line:rgba(255,255,255,.14);--amber:#ffc24a;--text:#f4f6fb;--dim:#a3abc0;--body:#dfe4f0;--soft:rgba(255,194,74,.14);--softline:rgba(255,194,74,.3);--softtext:#ffe2a6;--grid:rgba(255,255,255,.07);--chart:rgba(0,0,0,0);--r:20px;
   background:radial-gradient(900px 600px at 12% -5%,#3b2a7a 0%,transparent 60%),radial-gradient(800px 600px at 95% 10%,#0e5a6b 0%,transparent 60%),#070912;background-attachment:fixed}
-body.glass .panel,body.glass .kpi,body.glass #cmd,body.glass .gm,body.glass #sug,body.glass .look,body.glass .helpbtn{backdrop-filter:blur(26px) saturate(190%);-webkit-backdrop-filter:blur(26px) saturate(190%)}
+body.glass .gm,body.glass #sug{backdrop-filter:blur(18px) saturate(170%);-webkit-backdrop-filter:blur(18px) saturate(170%)}
 body.glass .panel{position:relative;border:1px solid rgba(255,255,255,.16);background:linear-gradient(160deg,rgba(255,255,255,.13),rgba(255,255,255,.035) 38%,rgba(255,255,255,.06));box-shadow:inset 0 1px 0 rgba(255,255,255,.45),inset 0 -1px 0 rgba(255,255,255,.06),inset 1px 0 0 rgba(255,255,255,.1),0 24px 60px rgba(0,0,0,.4);overflow:hidden}
 body.glass .panel::before{content:"";position:absolute;inset:0;pointer-events:none;border-radius:inherit;background:linear-gradient(180deg,rgba(255,255,255,.07),transparent 38%)}
 body.glass .kpi{background:linear-gradient(170deg,rgba(255,255,255,.14),rgba(255,255,255,.04));border:1px solid rgba(255,255,255,.14);border-radius:16px;box-shadow:inset 0 1px 0 rgba(255,255,255,.4),0 8px 22px rgba(0,0,0,.25)}
-body.glass header,body.glass nav{background:rgba(10,12,24,.45)!important;backdrop-filter:blur(30px) saturate(200%);-webkit-backdrop-filter:blur(30px) saturate(200%);border-color:rgba(255,255,255,.12)}
+body.glass header,body.glass nav{background:rgba(12,14,28,.9)!important;border-color:rgba(255,255,255,.12)}
 body.glass #crawl{background:rgba(255,255,255,.04)}body.glass #cmd{background:rgba(255,255,255,.08);box-shadow:inset 0 1px 0 rgba(255,255,255,.3)}
 body.glass nav .gm{background:rgba(22,26,46,.72)!important;border-radius:16px;box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 24px 60px rgba(0,0,0,.5)}body.glass #sug{background:rgba(22,26,46,.8)}
 body.glass .stabs{border-bottom:none;gap:6px}body.glass .stab{border-radius:999px;padding:7px 14px;margin-bottom:0;border:1px solid transparent}body.glass .stab.on{background:rgba(255,255,255,.14);border-color:rgba(255,255,255,.22);color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.4)}
@@ -51,7 +51,7 @@ body.aurora{--bg:#060b14;--panel:#0c1422;--panel2:#111c2e;--line:#1b2940;--amber
 body.aurora .panel{border:1px solid var(--line);box-shadow:0 0 0 1px rgba(62,230,193,.04),0 18px 40px rgba(0,0,0,.35)}body.aurora .kpi{background:linear-gradient(180deg,#111c2e,#0c1422);border:1px solid var(--line)}
 body.aurora .kpi .v{background:linear-gradient(90deg,#3ee6c1,#a48bff);-webkit-background-clip:text;background-clip:text;color:transparent}body.aurora .logo{background:linear-gradient(90deg,#3ee6c1,#a48bff);-webkit-background-clip:text;background-clip:text;color:transparent}
 body.aurora .btn{background:linear-gradient(90deg,#3ee6c1,#8f7bff);color:#04121a}body.aurora .stab.on{border-bottom-color:#3ee6c1;text-shadow:0 0 18px rgba(62,230,193,.6)}body.aurora header{background:rgba(6,11,20,.8);backdrop-filter:blur(14px)}
-@media(max-width:820px){body.glass .panel,body.glass .kpi,body.glass #cmd{backdrop-filter:blur(12px) saturate(160%);-webkit-backdrop-filter:blur(12px) saturate(160%)}body.glass .panel::before{display:none}body.glass,body.aurora{background-attachment:scroll}}
+@media(max-width:820px){body.glass .panel{backdrop-filter:blur(8px) saturate(150%);-webkit-backdrop-filter:blur(8px) saturate(150%)}@media (pointer:coarse),(max-width:820px){body.glass .panel{backdrop-filter:none;-webkit-backdrop-filter:none;background:rgba(24,28,48,.72)}}body.glass .panel::before{display:none}body.glass,body.aurora{background-attachment:scroll}}
 .csvl{text-align:right;margin:-2px 0 2px}.csvl span{color:var(--dim);font-size:11.5px;cursor:pointer}.csvl span:hover{color:var(--amber)}
 .modal{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:100;display:flex;align-items:center;justify-content:center;padding:16px}
 .mbox{background:var(--bg);border:1px solid var(--line);border-radius:14px;max-width:520px;width:100%;max-height:86vh;display:flex;flex-direction:column;box-shadow:0 30px 80px rgba(0,0,0,.6)}
@@ -143,6 +143,11 @@ tr:last-child td{border-bottom:none}
 .xgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:14px;margin-bottom:16px}.xcol{border:1px solid var(--line);border-radius:var(--r);padding:8px;background:var(--panel2);min-height:200px;overflow:hidden}
 .xh{display:flex;justify-content:space-between;align-items:center;padding:2px 4px 8px;font-size:13px}.xh a{color:var(--amber);text-decoration:none;font-size:12px}
 .lwleg{position:absolute;left:8px;top:4px;z-index:3;font-size:12px;pointer-events:none;line-height:1.5;max-width:calc(100% - 80px)}.lwhint{font-size:11px;margin-top:4px}
+tr.hi td{background:rgba(255,80,70,.06)}tr.hi td:first-child{box-shadow:inset 3px 0 #ff6b61}
+.imp{display:inline-block;min-width:64px;text-align:center;padding:1px 8px;border-radius:5px;font-size:12px;font-weight:650;letter-spacing:.2px}
+.imp-h{background:rgba(255,80,70,.18);color:#ff6b61;border:1px solid rgba(255,80,70,.45)}.imp-m{background:rgba(255,150,40,.16);color:#ffa040;border:1px solid rgba(255,150,40,.4)}
+.imp-l{background:rgba(240,200,60,.12);color:#d9b84a;border:1px solid rgba(240,200,60,.3)}.imp-s{background:rgba(120,170,255,.14);color:#8fb6ff;border:1px solid rgba(120,170,255,.35)}
+body.paper .imp-h{color:#b3261e}body.paper .imp-m{color:#a55a00}body.paper .imp-l{color:#7a6400}body.paper .imp-s{color:#1f4fa8}
 .fresh{font-size:11px;color:var(--dim);margin-left:10px;white-space:nowrap;cursor:help}.fresh .dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px;vertical-align:1px;background:var(--dim)}
 .fresh.live .dot{background:var(--up);box-shadow:0 0 6px var(--up)}.fresh.live{color:var(--up)}.fresh.old .dot{background:var(--amber)}.fresh.stale{color:var(--dn)}.fresh.stale .dot{background:var(--dn)}
 .set h2{margin:22px 0 8px;font-size:16px;color:var(--amber)}.set h2:first-child{margin-top:4px}.set .row{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid var(--line)}
@@ -218,6 +223,7 @@ function fmt(v,f,row){
   if(f==='cmdbtn'){const [l,c]=String(v).split('|');return `<span class="mini" data-run="${esc(c)}">${esc(l)}</span>`;}
   if(f==='link'){const i=String(v).indexOf('|');const l=i>0?String(v).slice(0,i):'open',u=i>0?String(v).slice(i+1):String(v);return /^https?:\/\//.test(u)?`<a href="${esc(u)}" target="_blank" rel="noopener">${esc(l)}</a>`:esc(l);}
   if(f==='date')return esc(String(v).slice(0,10));
+  if(f==='impact'){const c={High:'imp-h',Medium:'imp-m',Low:'imp-l','Your stock':'imp-s'}[v]||'imp-l';return `<span class="imp ${c}">${esc(v)}</span>`;}
   if(typeof v!=='number'){const n=Number(v);if(isNaN(n))return esc(v);v=n;}
   if(f==='big')return big(v);if(f==='money')return '$'+nf(v,2);
   if(f==='smoney')return `<span class="${v>=0?'up':'dn'}">${v>=0?'+':'-'}$${nf(Math.abs(v),2)}</span>`;
@@ -226,7 +232,7 @@ function fmt(v,f,row){
   const m=/^(s?)(num|pct)(\d)$/.exec(f);
   if(m){const s=nf(v,+m[3])+(m[2]==='pct'?'%':'');return m[1]?col(v,s):s;}
   return esc(v);}
-const LEFT={text:1,cmd:1,date:1};
+const LEFT={text:1,cmd:1,date:1,impact:1};
 const LOOKS={mix:['My mix','topnav compact',''],amber:['Amber','',''],graphite:['Graphite','graphite','graphite'],emerald:['Emerald','emerald topnav','emerald'],compact:['Compact','compact',''],glass:['Liquid glass','glass topnav','glass'],aurora:['Aurora','aurora topnav','aurora']};
 let LOOK='mix';try{LOOK=localStorage.getItem('rt_look')||'mix';}catch(e){}{const ql=new URLSearchParams(location.search).get('look');if(ql&&LOOKS[ql])LOOK=ql;}if(!LOOKS[LOOK])LOOK='mix';
 
@@ -239,6 +245,52 @@ function recolor(o){if(!THEME)return o;let j=JSON.stringify(o);
   const acc=css('--amber');if(THEME==='graphite')j=j.replace(/#e8e6e1/gi,'#77777a');
   return JSON.parse(j.replace(/#ffb000/gi,acc));}
 const GLOSS=[
+[/selling general and admin|other gand a/i,'Overhead: management, offices, legal, sales and marketing.'],
+[/^operating expense$|^total expenses/i,'Running costs of the business, or all costs added together.'],
+[/^pretax income/i,'Profit or loss before income tax.'],
+[/tax provision|tax effect/i,'Income tax charged for the year, or the tax effect of one-off items.'],
+[/tax rate for calcs/i,'The tax rate Yahoo uses to work out adjusted figures.'],
+[/normalized ebitda|normalized income/i,'Profit with one-off items (lawsuits, write-downs, sales of assets) taken out, to show the normal run rate.'],
+[/unusual items|special (income )?charges|other special charges/i,'One-off gains or costs that are not part of normal business, like restructuring or legal settlements.'],
+[/reconciled (cost|depreciation)/i,'The same cost, adjusted so different reports line up.'],
+[/minority interests/i,'The part of profit or loss that belongs to outside owners of a subsidiary, not to this company\'s shareholders.'],
+[/diluted ni|net income common/i,'The bottom line for common shareholders, counting shares that options or convertibles could create.'],
+[/other income expense|other non operating/i,'Money made or lost outside the core business.'],
+[/gain on sale/i,'Profit from selling investments or assets. Usually a one-off.'],
+[/^EBITDA/i,'Earnings before interest, taxes, depreciation and amortization: a rough measure of operating cash profit.'],
+[/^total revenue|^revenue|^operating revenue/i,'Money the company took in from customers before any costs.'],
+[/^cost of revenue|cost of goods/i,'What it cost to make or deliver what was sold (materials, labor, servers).'],
+[/^gross profit/i,'Revenue minus cost of revenue: what is left to pay for everything else.'],
+[/^operating expenses|^total operating expenses/i,'Running costs that are not directly tied to each sale: research, salaries, offices, marketing.'],
+[/research and development/i,'Money spent building new products and technology. High for tech and biotech companies.'],
+[/selling, general|general and administrative/i,'Overhead: management, offices, legal, sales and marketing.'],
+[/depreciation|amortization/i,'The cost of buildings, equipment and other long-lived assets spread over the years they are used. A cost on paper, not cash going out this year.'],
+[/impairment/i,'A write-down when something the company bought (often another company) is now worth less than it paid.'],
+[/^operating income|income from operations/i,'Profit from the core business before interest and taxes.'],
+[/before income taxes/i,'Profit or loss before the company pays income tax.'],
+[/income tax/i,'Income tax the company owes (or gets back) for the year.'],
+[/noncontrolling interest/i,'The part of profit or loss that belongs to outside owners of a subsidiary, not to this company\'s shareholders.'],
+[/attributable to parent|available to common/i,'The bottom line: profit or loss that belongs to this company\'s shareholders.'],
+[/^net income|^net loss|net income \(loss\)/i,'The bottom line: profit after every cost, interest and tax. Negative means a loss.'],
+[/weighted average number of shares|shares outstanding/i,'Average number of shares during the year, in millions. Diluted includes options and convertibles that could become shares.'],
+[/^EPS|earnings per share/i,'Profit or loss divided by the number of shares.'],
+[/interest expense/i,'Interest the company paid on its debt.'],
+[/interest income|nonoperating/i,'Money made or lost outside the core business, such as interest on cash or gains and losses on investments.'],
+[/stock.based compensation|share.based compensation/i,'Pay given to employees in stock. Not a cash cost, but it dilutes shareholders.'],
+[/^EBIT$|^EBIT\b(?!DA)/i,'Earnings before interest and taxes: profit from operations.'],
+[/total assets/i,'Everything the company owns: cash, buildings, equipment, investments, money owed to it.'],
+[/total liabilities/i,'Everything the company owes: debt, unpaid bills, other obligations.'],
+[/stockholders.? equity|shareholders.? equity/i,'Assets minus liabilities: what would be left for shareholders if everything were sold and debts paid.'],
+[/cash and cash equivalents|^cash\b/i,'Cash in the bank plus very safe short-term investments.'],
+[/long.term debt/i,'Borrowing due more than a year from now.'],
+[/accounts receivable/i,'Money customers owe the company for things already delivered.'],
+[/inventory/i,'Products and materials the company holds but has not sold yet.'],
+[/operating cash flow|cash from operating|operating activities/i,'Cash the core business actually brought in during the year.'],
+[/capital expenditure|capex|purchase of property/i,'Money spent on buildings, equipment and other long-lived assets.'],
+[/investing activities/i,'Cash spent on or received from investments, equipment and acquisitions.'],
+[/financing activities/i,'Cash from borrowing or selling shares, minus debt repaid, buybacks and dividends.'],
+[/dividends paid/i,'Cash paid out to shareholders as dividends.'],
+[/repurchase|buyback/i,'Cash spent buying back the company\'s own shares.'],
 [/^PEG/i,'P/E divided by the expected yearly profit growth. Around 1 is often called fair for a growing company; below 1 can mean cheap for its growth.'],
 [/enterprise value/i,'The price to buy the whole company: market cap plus debt minus cash.'],
 [/EV\/Rev/i,'Enterprise value divided by yearly sales.'],
@@ -361,7 +413,7 @@ function renderBlock(b,charts){
     let h=`${title}${b.rows.length>=4?`<div class="csvl noprint"><span data-csv="${cid}" title="Download this table as a spreadsheet file">Download CSV</span></div>`:''}<table><tr>${b.cols.map((c,i)=>{const gl=c.label&&c.fmt!=='text'&&c.fmt!=='cmd'?glossFor(c.label):'';return `<th class="${LEFT[c.fmt]||i===0?'l':''}"><span${gl?` class="gl" data-gl="${esc(gl)}" title="${esc(gl)}"`:''}>${esc(c.label)}</span></th>`;}).join('')}</tr>`;
     b.rows.forEach(r=>{h+=`<tr class="${r._cls||''}${r._cmd?' click':''}"${r._cmd?` data-cmd="${esc(r._cmd)}"`:''}>`+b.cols.map((c,i)=>{
       const left=LEFT[c.fmt]||i===0;const pad=i===0&&r._indent?` style="padding-left:${10+r._indent*18}px"`:'';
-      const kv=i===0&&b.cols.length<=3&&typeof r[c.k]==='string'&&r[c.k].length<34;const gl=kv?glossFor(r[c.k]):'';
+      const kv=i===0&&c.fmt==='text'&&typeof r[c.k]==='string'&&r[c.k].length<80;const gl=kv?glossFor(r[c.k]):'';
       return `<td class="${left?'l':''}${c.fmt==='text'&&i>0&&String(r[c.k]||'').length>46?' w':''}"${pad}>${gl?`<span class="gl" data-gl="${esc(gl)}" title="${esc(gl)}">${fmt(r[c.k],c.fmt,r)}</span>`:fmt(r[c.k],c.fmt,r)}</td>`;}).join('')+'</tr>';});
     return h+'</table>';}
   return '';}
