@@ -127,8 +127,9 @@ def cached(key, ttl, f, disk=False):
                 return old[1]
             raise
         now = time.time()
-        if len(S.CACHE) > 6000:
-            for k_ in sorted(S.CACHE, key=lambda k__: S.CACHE[k__][0])[:2000]:
+        cap = int(os.environ.get("RT_CACHE_ITEMS", "2500") or 2500)  # per worker; lower = less memory, more refetching
+        if len(S.CACHE) > cap:
+            for k_ in sorted(S.CACHE, key=lambda k__: S.CACHE[k__][0])[:cap // 3]:
                 S.CACHE.pop(k_, None)
         S.CACHE[key] = (now, val)
         _note_age(now, ttl)
