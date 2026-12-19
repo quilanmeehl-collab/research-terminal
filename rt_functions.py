@@ -6459,6 +6459,7 @@ def filter_page(t="", a="", raw="", **kw):
 
 # ------------------------------------------------------------------ WHATSNEW: release notes shown once after an update
 CHANGELOG = [
+    ["0.17.2", "2026-12-19", [("Settings fix", "On phones you could get stuck in Settings. It now has Done buttons, and tapping the gear again takes you back. Clearing your portfolio or watchlist from Settings now asks first.", "SETTINGS")]],
     ["0.17.1", "2026-12-19", [("Cleaner community", "Ideas, names and shared lists now block slurs, sexual content, threats, contact details and promotions. "
                                                     "Use Report on any idea that crosses the line.", "IDEAS")]],
     ["0.17.0", "2026-12-21", [("Paper trading", "Practice with $100,000 of pretend money: buy and sell US stocks and ETFs, use limit orders, and track your return.", "PAPER"),

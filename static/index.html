@@ -682,13 +682,15 @@ async function shareDiscord(p,btn){const note=prompt('Post this to the Discord s
   btn.textContent='Posting...';const cmd=p.fn==='HELP'?'HELP':safeCmd((p.t?p.t+' ':'')+p.fn+(p.a?' '+p.a:''));
   let d={};try{const r=await fetch('/api/share/discord',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({title:p.el.querySelector('.t').textContent,cmd,note,image:await panelImage(p)})});d=await r.json().catch(()=>({}));}catch(e){d={error:'Could not reach the server.'};}
   btn.textContent=d.ok?'Posted':'Not posted';if(d.error)alert(d.error);setTimeout(()=>btn.textContent='Discord',2000);}
-function settings(){const p={fn:'SETTINGS',t:'',a:'',params:{}};mk(p);views.querySelector('.home')?.remove();V.forEach(x=>x.el.remove());V=[p];split=false;views.classList.remove('split');views.appendChild(p.el);
+function doneSettings(){const pv=window.__prevViews||[];V.forEach(x=>x.el.remove());V=[];if(!pv.length)return home();open(pv[0].fn,pv[0].t,pv[0].a,pv[0].params||{});}
+function settings(){if(V.length===1&&V[0].fn==='SETTINGS')return;window.__prevViews=V.filter(x=>x.fn!=='SETTINGS'&&!x.home).map(x=>({fn:x.fn,t:x.t,a:x.a,params:x.params}));const p={fn:'SETTINGS',t:'',a:'',params:{}};mk(p);views.querySelector('.home')?.remove();V.forEach(x=>x.el.remove());V=[p];split=false;views.classList.remove('split');views.appendChild(p.el);
   p.el.querySelector('.t').textContent='Settings';p.el.querySelector('.sub').textContent='';p.el.querySelector('[data-a="r"]').style.display='none';
   const opt=(list,cur)=>list.map(([v,n])=>`<option value="${esc(v)}"${v===cur?' selected':''}>${esc(n)}</option>`).join('');
   const starts=[['last','Where I left off'],['HOME','Home screen'],['MKT','Market overview'],['PORT','My portfolio'],['WL','Watchlist'],['CAL','Calendar'],['ROT','Sector rotation']];
   const adds=[['','50/200-day averages'],['BANDS','Bollinger bands'],['VWAP','VWAP'],['MACD','MACD'],['EARNINGS','Earnings dates']];
   const b=p.el.querySelector('.pbody');
   b.innerHTML=`<div class="set">
+  <div class="row" style="justify-content:flex-end;border:none;padding-bottom:0"><span class="btn s_done" style="cursor:pointer">Done</span></div>
   <h2>Look and start page</h2>
   <div class="row"><span>Look</span><select id="s_look">${opt(Object.entries(LOOKS).map(([k,v])=>[k,v[0]]),LOOK)}</select></div>
   <div class="row"><span>Menu</span><select id="s_layout">${opt([['side','Sidebar (shrinks to icons)'],['top','Menu bar across the top']],LAYOUT)}</select></div>
@@ -705,12 +707,16 @@ function settings(){const p={fn:'SETTINGS',t:'',a:'',params:{}};mk(p);views.quer
   <div id="s_acct"></div>
   <h2>My data</h2>
   <div class="row"><span>Download everything</span><a class="btn" href="/api/export" download style="text-decoration:none">Download my data (.zip)</a><span class="dim">Watchlists, portfolio, notes, alerts, saved screens, settings.</span></div>
-  <div class="row"><span>Start over</span><span class="tab" data-run="WL RESET">Reset main watchlist</span><span class="tab" data-run="PORT CLEAR">Clear portfolio</span></div>
+  <div class="row"><span>Start over</span><span class="tab" id="s_wlreset">Reset main watchlist</span><span class="tab" id="s_pclear">Clear portfolio</span></div>
   <h2>About</h2>
   <div class="row"><span>Data</span><span class="dim" style="flex:1">Prices: Yahoo (US stocks near real time, futures can lag 10 to 15 minutes). Company data: SEC filings. Rates: US Treasury and New York Fed. Odds: Polymarket. Everything is free data and can be wrong, so check anything important at the source.</span></div>
   <div class="row"><span>Privacy</span><span class="dim" style="flex:1">Your watchlists, portfolio, notes and alerts are private to your account. Passwords are stored only as salted hashes. Not financial advice.</span></div>
   <div class="row"><span>Version</span><span class="dim">${esc($('ver').textContent||'')}</span><span class="tab" data-run="WHATSNEW">What's new</span><span class="tab" data-run="SUPPORT">Send feedback</span></div>
+  <div class="row" style="justify-content:center;border:none"><span class="btn s_done" style="cursor:pointer;min-width:160px;text-align:center">Done</span></div>
   </div>`;
+  b.querySelectorAll('.s_done').forEach(x=>x.onclick=doneSettings);
+  $('s_wlreset').onclick=()=>{if(confirm('Reset your main watchlist back to the default list? Your other watchlists are not touched.'))run('WL RESET');};
+  $('s_pclear').onclick=()=>{if(confirm('Delete every position in your portfolio? This cannot be undone. Download your data first if you want a copy.'))run('PORT CLEAR');};
   const m1=$('s_m1'),m2=$('s_m2');
   $('s_layout').onchange=e=>{LAYOUT=e.target.value;try{localStorage.setItem('rt_layout',LAYOUT);}catch(_){}savePref({layout:LAYOUT});applyLook();tabsBar();m1.textContent='Saved.';};
   $('s_look').onchange=e=>{$('look').value=e.target.value;$('look').onchange({target:e.target});m1.textContent='Saved.';};
@@ -780,7 +786,7 @@ function tour(i=0){document.querySelector('.tourx')?.remove();closeMenus();const
   m.addEventListener('click',e=>{const k=e.target.closest('[data-k]')?.dataset.k;if(!k)return;try{localStorage.setItem('rt_tour','1');}catch(_){}m.remove();if(k==='next')tour(i+1);if(k==='try')run('NVDA DES');});}
 function run(line){
   const raw=line.trim().replace(/^\//,'');if(!raw)return;const tk=raw.toUpperCase().split(/\s+/);
-  if(tk[0]==='HELP'||tk[0]==='?'||tk[0]==='MANUAL'||tk[0]==='GUIDE')return help();if(tk[0]==='TOUR')return tour();if(tk[0]==='PAGES')return palette();if(tk[0]==='HOME'||tk[0]==='CLS')return home();if(tk[0]==='SETTINGS'||tk[0]==='SET'||tk[0]==='PREFS')return settings();
+  if(tk[0]==='HELP'||tk[0]==='?'||tk[0]==='MANUAL'||tk[0]==='GUIDE')return help();if(tk[0]==='TOUR')return tour();if(tk[0]==='PAGES')return palette();if(tk[0]==='HOME'||tk[0]==='CLS')return home();if(tk[0]==='SETTINGS'||tk[0]==='SET'||tk[0]==='PREFS')return (V.length===1&&V[0].fn==='SETTINGS')?doneSettings():settings();
   let fi=tk.findIndex(x=>FN[x]);
   if(fi===0&&tk.length>1&&FN[tk[1]]&&(FN[tk[1]].ticker||FN[tk[0]].ticker))fi=1;
   if(fi===-1)return open('DES',raw);
