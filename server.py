@@ -331,7 +331,7 @@ async def auth_local(action: str, request: Request):
     ip = _client_ip(request)
     if action == "forgot":
         return await forgot_password(d, ip)
-    if not allow("auth:" + ip, 30) or not allow("authu:" + name[:20], 12):
+    if not allow("auth:" + ip, AUTH_PER_IP) or not allow("authu:" + name[:20], 12):
         return JSONResponse({"error": "Too many tries. Wait a minute and try again."}, status_code=429)
     if not re.fullmatch(r"[a-z0-9_]{3,20}", name):
         return JSONResponse({"error": "Username: 3 to 20 letters, numbers or underscores."}, status_code=400)
@@ -345,6 +345,11 @@ async def auth_local(action: str, request: Request):
             if not u or not _check(pw, u["salt"], u["pw"]):
                 return {"error": "Wrong username or password."}, 401
             return {"ok": True, "uid": u["uid"], "v": int(u.get("sv", 0))}, 200
+        if action == "signup":  # slow password hashing happens before taking the shared lock
+            if name in _accounts():
+                return {"error": "That username is taken."}, 409
+            code, salt = _new_code(), secrets.token_hex(16)
+            pre = {"uid": "u" + secrets.token_hex(10), "salt": salt, "pw": _hash(pw, salt), "rc": _hash(_norm_code(code), salt)}
         with ACC_LOCK:
             acc = _accounts()
             u = acc.get(name)
@@ -355,8 +360,7 @@ async def auth_local(action: str, request: Request):
                     return {"error": "The terminal is full right now. Ask in the Discord when new spots open."}, 403
                 if not allow("signup:" + ip, SIGNUPS_PER_IP, 3600) or not allow("signup:all", SIGNUPS_PER_HOUR, 3600):
                     return {"error": "Too many new accounts right now. Try again in a little while."}, 429
-                code, salt = _new_code(), secrets.token_hex(16)
-                u = {"uid": "u" + secrets.token_hex(10), "salt": salt, "pw": _hash(pw, salt), "rc": _hash(_norm_code(code), salt), "created": dt.datetime.now().isoformat(timespec="seconds")}
+                u = {**pre, "created": dt.datetime.now().isoformat(timespec="seconds")}
                 acc[name] = u
                 _save_accounts(acc)
                 return {"ok": True, "uid": u["uid"], "code": code}, 200
@@ -395,7 +399,8 @@ async def auth_local(action: str, request: Request):
 
 MAX_ACCOUNTS = int(os.environ.get("RT_MAX_ACCOUNTS", "10000") or 10000)
 SIGNUPS_PER_HOUR = int(os.environ.get("RT_SIGNUPS_PER_HOUR", "1000") or 1000)
-SIGNUPS_PER_IP = int(os.environ.get("RT_SIGNUPS_PER_IP", "30") or 30)
+SIGNUPS_PER_IP = int(os.environ.get("RT_SIGNUPS_PER_IP", "60") or 60)  # per hour; phone carriers share one address across many people
+AUTH_PER_IP = int(os.environ.get("RT_AUTH_PER_IP", "120") or 120)  # sign-in and sign-up tries per minute per address (per-username guessing stays at 12)
 RESEND_KEY = os.environ.get("RESEND_API_KEY", "").strip()
 RESEND_FROM = os.environ.get("RESEND_FROM", "").strip()
 SUPPORT_TEXT = os.environ.get("RT_SUPPORT_TEXT", "").strip() or "Ask the site admin in the Discord to reset it for you."
@@ -964,10 +969,41 @@ def _i_am_watcher():
     return True
 
 
+def _jobs_separate():
+    """Hosted on Linux: run background jobs in their own process (jobs.py) so they never slow page loads.
+    Set RT_JOBS=inline to run them inside this worker instead, the old way."""
+    if not HOSTED or os.environ.get("RT_JOBS", "").strip().lower() == "inline":
+        return False
+    try:
+        import fcntl  # noqa: F401
+    except ImportError:
+        return False
+    return (ROOT / "jobs.py").exists()
+
+
+def _run_jobs_process():
+    import subprocess
+    import sys as _sys
+    while True:
+        t0 = time.time()
+        try:
+            p = subprocess.Popen([_sys.executable, str(ROOT / "jobs.py")], cwd=str(ROOT))
+            p.wait()
+        except Exception as e:
+            try:
+                F.loop_log("jobs-start", e)
+            except Exception:
+                pass
+        time.sleep(10 if time.time() - t0 > 60 else 60)  # quick exit = another copy holds the lock; wait longer
+
+
 def watcher():
     while not _i_am_watcher():  # another worker has it; take over if that worker dies
         time.sleep(30)
-    _watcher_loop()
+    if _jobs_separate():
+        _run_jobs_process()
+    else:
+        _watcher_loop()
 
 
 @app.on_event("startup")

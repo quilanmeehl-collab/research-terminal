@@ -40,9 +40,9 @@ body.glass .gm,body.glass #sug{backdrop-filter:none;-webkit-backdrop-filter:none
 body.glass .panel{position:relative;border:1px solid rgba(255,255,255,.16);background:linear-gradient(160deg,rgba(255,255,255,.13),rgba(255,255,255,.035) 38%,rgba(255,255,255,.06));box-shadow:inset 0 1px 0 rgba(255,255,255,.45),inset 0 -1px 0 rgba(255,255,255,.06),inset 1px 0 0 rgba(255,255,255,.1),0 24px 60px rgba(0,0,0,.4);overflow:hidden}
 body.glass .panel::before{content:"";position:absolute;inset:0;pointer-events:none;border-radius:inherit;background:linear-gradient(180deg,rgba(255,255,255,.07),transparent 38%)}
 body.glass .kpi{background:linear-gradient(170deg,rgba(255,255,255,.14),rgba(255,255,255,.04));border:1px solid rgba(255,255,255,.14);border-radius:16px;box-shadow:inset 0 1px 0 rgba(255,255,255,.4),0 8px 22px rgba(0,0,0,.25)}
-body.glass header,body.glass nav{background:rgba(12,14,28,.9)!important;border-color:rgba(255,255,255,.12)}
+body.glass header,body.glass nav{background:#0c0e1c!important;border-color:rgba(255,255,255,.12)}
 body.glass #crawl{background:rgba(255,255,255,.04)}body.glass #cmd{background:rgba(255,255,255,.08);box-shadow:inset 0 1px 0 rgba(255,255,255,.3)}
-body.glass nav .gm{background:rgba(22,26,46,.98)!important;border-radius:16px;box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 24px 60px rgba(0,0,0,.5)}body.glass #sug{background:rgba(22,26,46,.98)}
+body.glass nav .gm{background:#161a2e!important;border-radius:16px;box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 24px 60px rgba(0,0,0,.5)}body.glass #sug{background:#161a2e}
 body.glass .stabs{border-bottom:none;gap:6px}body.glass .stab{border-radius:999px;padding:7px 14px;margin-bottom:0;border:1px solid transparent}body.glass .stab.on{background:rgba(255,255,255,.14);border-color:rgba(255,255,255,.22);color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.4)}
 body.glass .btn{background:linear-gradient(180deg,#ffd27a,#ffb02e);box-shadow:inset 0 1px 0 rgba(255,255,255,.6),0 6px 18px rgba(255,176,46,.35);border-radius:999px}
 body.glass .logo{background:linear-gradient(90deg,#fff,#ffc24a);-webkit-background-clip:text;background-clip:text;color:transparent}
@@ -50,7 +50,7 @@ body.aurora{--bg:#060b14;--panel:#0c1422;--panel2:#111c2e;--line:#1b2940;--amber
   background:radial-gradient(1100px 500px at 50% -10%,rgba(62,230,193,.16),transparent 65%),radial-gradient(800px 500px at 100% 0%,rgba(150,110,255,.14),transparent 60%),#060b14;background-attachment:fixed}
 body.aurora .panel{border:1px solid var(--line);box-shadow:0 0 0 1px rgba(62,230,193,.04),0 18px 40px rgba(0,0,0,.35)}body.aurora .kpi{background:linear-gradient(180deg,#111c2e,#0c1422);border:1px solid var(--line)}
 body.aurora .kpi .v{background:linear-gradient(90deg,#3ee6c1,#a48bff);-webkit-background-clip:text;background-clip:text;color:transparent}body.aurora .logo{background:linear-gradient(90deg,#3ee6c1,#a48bff);-webkit-background-clip:text;background-clip:text;color:transparent}
-body.aurora .btn{background:linear-gradient(90deg,#3ee6c1,#8f7bff);color:#04121a}body.aurora .stab.on{border-bottom-color:#3ee6c1;text-shadow:0 0 18px rgba(62,230,193,.6)}body.aurora header{background:rgba(6,11,20,.8);backdrop-filter:blur(14px)}
+body.aurora .btn{background:linear-gradient(90deg,#3ee6c1,#8f7bff);color:#04121a}body.aurora .stab.on{border-bottom-color:#3ee6c1;text-shadow:0 0 18px rgba(62,230,193,.6)}body.aurora header{background:rgba(6,11,20,.8);backdrop-filter:blur(14px)}@media(max-width:820px){body.aurora header{background:#060b14;backdrop-filter:none;-webkit-backdrop-filter:none}}
 @media(max-width:820px){body.glass .panel{backdrop-filter:blur(8px) saturate(150%);-webkit-backdrop-filter:blur(8px) saturate(150%)}@media (pointer:coarse),(max-width:820px){body.glass .panel{backdrop-filter:none;-webkit-backdrop-filter:none;background:rgba(24,28,48,.72)}}body.glass .panel::before{display:none}body.glass,body.aurora{background-attachment:scroll}}
 .csvl{text-align:right;margin:-2px 0 2px}.csvl span{color:var(--dim);font-size:11.5px;cursor:pointer}.csvl span:hover{color:var(--amber)}
 .pal{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:110;display:flex;justify-content:center;align-items:flex-start;padding:10vh 14px 14px}
@@ -80,7 +80,7 @@ header{position:sticky;top:0;z-index:20;background:var(--bg);border-bottom:1px s
 #sug .h{padding:6px 14px;color:var(--dim);font-size:11px;text-transform:uppercase;letter-spacing:.6px}
 #sug .i{padding:8px 14px;cursor:pointer;display:flex;gap:12px;align-items:baseline}#sug .i:hover,#sug .i.on{background:var(--soft)}
 #sug b{color:var(--amber);min-width:70px;font-weight:600}#sug span{color:var(--dim);font-size:13px}#sug em{font-style:normal;color:var(--text)}
-.hintkey{color:var(--dim);font-size:12px;white-space:nowrap}@media(max-width:1280px){.hintkey{display:none}}
+.hintkey{color:var(--dim);font-size:12px;white-space:nowrap}.tw{overflow-x:auto;max-width:100%;padding:0!important}@media(max-width:820px){header{position:relative!important}nav{position:sticky!important;top:0;z-index:60}}@media(max-width:820px){.tw table tr>*:first-child{position:sticky;left:0;z-index:1;background:var(--bg);box-shadow:6px 0 8px -6px rgba(0,0,0,.6)}}@media(max-width:1280px){.hintkey{display:none}}
 .strip{overflow:hidden;border-top:1px solid var(--line);white-space:nowrap}
 .track{display:inline-flex;animation:tape linear infinite;will-change:transform}.strip:hover .track{animation-play-state:paused}
 @keyframes tape{from{transform:translateX(0)}to{transform:translateX(-50%)}}
@@ -418,12 +418,12 @@ function renderBlock(b,charts){
   if(b.type==='table'){
     if(!b.rows||!b.rows.length)return `${title}<div class="dim">Nothing to show.</div>`;
     const cid='t'+(++pid);TB[cid]=b;
-    let h=`${title}${b.rows.length>=4?`<div class="csvl noprint"><span data-csv="${cid}" title="Download this table as a spreadsheet file">Download CSV</span></div>`:''}<table><tr>${b.cols.map((c,i)=>{const gl=c.label&&c.fmt!=='text'&&c.fmt!=='cmd'?glossFor(c.label):'';return `<th class="${LEFT[c.fmt]||i===0?'l':''}"><span${gl?` class="gl" data-gl="${esc(gl)}" title="${esc(gl)}"`:''}>${esc(c.label)}</span></th>`;}).join('')}</tr>`;
+    let h=`${title}${b.rows.length>=4?`<div class="csvl noprint"><span data-csv="${cid}" title="Download this table as a spreadsheet file">Download CSV</span></div>`:''}<div class="tw"><table><tr>${b.cols.map((c,i)=>{const gl=c.label&&c.fmt!=='text'&&c.fmt!=='cmd'?glossFor(c.label):'';return `<th class="${LEFT[c.fmt]||i===0?'l':''}"><span${gl?` class="gl" data-gl="${esc(gl)}" title="${esc(gl)}"`:''}>${esc(c.label)}</span></th>`;}).join('')}</tr>`;
     b.rows.forEach(r=>{h+=`<tr class="${r._cls||''}${r._cmd?' click':''}"${r._cmd?` data-cmd="${esc(r._cmd)}"`:''}>`+b.cols.map((c,i)=>{
       const left=LEFT[c.fmt]||i===0;const pad=i===0&&r._indent?` style="padding-left:${10+r._indent*18}px"`:'';
       const kv=i===0&&c.fmt==='text'&&typeof r[c.k]==='string'&&r[c.k].length<80;const gl=kv?glossFor(r[c.k]):'';
       return `<td class="${left?'l':''}${c.fmt==='text'&&i>0&&String(r[c.k]||'').length>46?' w':''}"${pad}>${gl?`<span class="gl" data-gl="${esc(gl)}" title="${esc(gl)}">${fmt(r[c.k],c.fmt,r)}</span>`:fmt(r[c.k],c.fmt,r)}</td>`;}).join('')+'</tr>';});
-    return h+'</table>';}
+    return h+'</table></div>';}
   return '';}
 function save(){try{localStorage.setItem('rt_ws3',JSON.stringify({ctx,ctxType,split,views:V.map(p=>({fn:p.fn,t:p.t,a:p.a,params:p.params}))}));}catch(e){}}
 async function call(fn,body){

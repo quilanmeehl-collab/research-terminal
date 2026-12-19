@@ -81,7 +81,7 @@ def _note_age(t0, ttl, stale=False):
         box["stale"] = True
 
 
-def cached(key, ttl, f, disk=False):
+def cached(key, ttl, f, disk=False, swr=0):
     """Shared cache: every user asking for the same key within ttl seconds gets one fetch.
     If the source fails, serve the last good value (up to a day old for fast data) and mark the page as stale."""
     now = time.time()
@@ -100,6 +100,10 @@ def cached(key, ttl, f, disk=False):
                 hit = (j["t"], j["v"])
         except Exception:
             pass
+    if swr and hit and now - hit[0] < ttl + swr:
+        # stale-while-refresh: answer at once with the last copy, fetch the new one in the background
+        _refresh_bg(key, f, path)
+        return hit[1]
     kl = getattr(S, "KEYLOCKS", None)
     if kl is not None:
         with S.KEYLOCKS_GUARD:
@@ -126,23 +130,54 @@ def cached(key, ttl, f, disk=False):
                 _note_age(old[0], ttl, stale=True)
                 return old[1]
             raise
-        now = time.time()
-        cap = int(os.environ.get("RT_CACHE_ITEMS", "2500") or 2500)  # per worker; lower = less memory, more refetching
-        if len(S.CACHE) > cap:
-            for k_, _v in sorted(list(S.CACHE.items()), key=lambda kv: kv[1][0])[:cap // 3]:
-                S.CACHE.pop(k_, None)
-        S.CACHE[key] = (now, val)
+        now = _cache_put(key, val, path)
         _note_age(now, ttl)
-        if path is not None:
-            try:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                wjson(path, {"t": now, "v": val})
-            except Exception:
-                pass
         return val
     finally:
         if lk is not None:
             lk.release()
+
+
+def _cache_put(key, val, path=None):
+    now = time.time()
+    cap = int(os.environ.get("RT_CACHE_ITEMS", "2500") or 2500)  # per worker; lower = less memory, more refetching
+    if len(S.CACHE) > cap:
+        for k_, _v in sorted(list(S.CACHE.items()), key=lambda kv: kv[1][0])[:cap // 3]:
+            S.CACHE.pop(k_, None)
+    S.CACHE[key] = (now, val)
+    if path is not None:
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            wjson(path, {"t": now, "v": val})
+        except Exception:
+            pass
+    return now
+
+
+_REFRESHING = set()
+_REFRESHING_LOCK = threading.Lock()
+
+
+def _refresh_bg(key, f, path):
+    with _REFRESHING_LOCK:
+        if key in _REFRESHING:
+            return
+        _REFRESHING.add(key)
+    import contextvars
+
+    def go():
+        try:
+            _cache_put(key, f(), path)
+        except Exception as e:
+            try:
+                loop_log(f"refresh {str(key)[:60]}", e)
+            except Exception:
+                pass
+        finally:
+            with _REFRESHING_LOCK:
+                _REFRESHING.discard(key)
+    ctx = contextvars.copy_context()
+    threading.Thread(target=lambda: ctx.run(go), daemon=True).start()
 
 
 import re as _re
@@ -2793,7 +2828,7 @@ def earnings_date(t):
             return str(ds[0])[:10] if ds else None
         except Exception:
             return None
-    return cached(("earn", t), 6 * 3600, load, disk=True)
+    return cached(("earn", t), 6 * 3600, load, disk=True, swr=3 * 86400)
 
 
 FRED_RELEASES = [  # (words in FRED's release name, what we call it, how much it usually moves markets)
@@ -2876,7 +2911,7 @@ def earn_rows(t):
 def earn_session(t):
     """Before open / After close, from when the company reported in the past (Yahoo times)."""
     try:
-        h = cached(("erndates", t), 6 * 3600, lambda: earn_rows(t), disk=True)
+        h = cached(("erndates", t), 6 * 3600, lambda: earn_rows(t), disk=True, swr=3 * 86400)
     except Exception:
         h = []
     hours = [r[1] for r in (h or []) if r and len(r) > 1 and r[1] is not None][:6]
@@ -2946,14 +2981,14 @@ def cal(t="", a="", show="", **kw):
         d_ = dt.date.fromisoformat(r["date"])
         r["day"] = f"{d_:%a}"
         r["in"] = "today" if d_ == today else f"{(d_ - today).days}d"
-    notes = ["Next 60 days, times in US Eastern. Impact: High (red) moves the whole market, Medium (orange) can, Low (yellow) rarely does. "
-             "Earnings show for the 20 biggest US companies plus anything on your watchlist or in your portfolio (marked Your stock)."]
+    notes = ["Next 60 days, US Eastern time. Red moves the whole market, orange can, yellow rarely does. "
+             "Earnings: the 20 biggest US companies plus your watchlist and portfolio."]
     if show not in ("My earnings", "All earnings") and not fred_key():
         notes.append("GDP, PCE, retail sales and other dates switch on once the site owner adds a free FRED key. CPI, jobs, PPI and JOLTS dates come from the BLS schedule.")
     if missing:
         notes.append("Could not load right now: " + ", ".join(missing) + ".")
     return {"title": "CAL", "sub": "calendar", "tabs": [{"param": "show", "options": opts, "current": show}], "notes": notes, "next": ["WL", "PORT", "FED"],
-            "blocks": [table(rows, [("date", "Date", "date"), ("day", "", "text"), ("time", "Time ET", "text"), ("imp", "Impact", "impact"), ("what", "Event", "text"),
+            "blocks": [table(rows, [("date", "Date", "date"), ("what", "Event", "text"), ("imp", "Impact", "impact"), ("time", "Time ET", "text"), ("day", "", "text"),
                                     ("in", "In", "text"), ("go", "", "cmdbtn")])
                        if rows else {"type": "text", "text": "Nothing scheduled in the next 60 days for this view."}],
             "source": "Earnings dates: Yahoo Finance (can shift, confirm with the company). Fed meetings: federalreserve.gov. Auctions: U.S. Treasury. "
@@ -3763,7 +3798,7 @@ def store_stocks(cols):
 
 @fn("breadth", "Market breadth: how many stocks are rising, above their averages, and making new highs or lows", "BREADTH", ticker=False, group="Markets")
 def breadth(t="", a="", **kw):
-    return cached(("p_breadth",), 1800, _breadth_build, disk=True)
+    return cached(("p_breadth",), 1800, _breadth_build, disk=True, swr=12 * 3600)
 
 
 def _breadth_build():
@@ -3819,14 +3854,14 @@ UVOL_VIEWS = ["Up on big volume", "Down on big volume", "All"]
 @fn("uvol", "Unusual volume: stocks trading far more shares than normal today", "UVOL", ticker=False, group="Markets")
 def uvol(t="", a="", view="", **kw):
     view = view if view in UVOL_VIEWS else UVOL_VIEWS[0]
-    return cached(("p_uvol", view), 1800, lambda: _uvol_build(view), disk=True)
+    return cached(("p_uvol", view), 1800, lambda: _uvol_build(view), disk=True, swr=12 * 3600)
 
 
 def _uvol_build(view):
     cl, vo = store_matrix(60)
     stocks, names = store_stocks(cl.columns)
     last = cl.index[-1]
-    rows = []
+    cand, allr = [], []
     for s_ in stocks:
         c_, v_ = cl[s_], vo[s_]
         if pd.isna(c_.iloc[-1]) or pd.isna(v_.iloc[-1]) or pd.isna(c_.iloc[-2]):
@@ -3835,19 +3870,29 @@ def _uvol_build(view):
         if len(base) < 15 or base.mean() <= 0:
             continue
         px_, ratio = float(c_.iloc[-1]), float(v_.iloc[-1] / base.mean())
+        allr.append(ratio)
         dollar = float((v_.iloc[-21:-1] * c_.iloc[-21:-1]).mean())
-        if px_ < 3 or dollar < 5e6 or ratio < 2:
+        if px_ < 3 or dollar < 5e6:
             continue
-        d1 = (c_.iloc[-1] / c_.iloc[-2] - 1) * 100
+        cand.append((s_, px_, ratio, float(v_.iloc[-1]), float(base.mean()), (c_.iloc[-1] / c_.iloc[-2] - 1) * 100))
+    mkt_x = float(np.median(allr)) if allr else 1.0  # how busy the whole market was (options expiry, index rebalancing)
+    rows = []
+    for s_, px_, ratio, vol_, avg_, d1 in cand:
+        rel = ratio / max(mkt_x, 1.0)
+        if ratio < 2 or rel < 2:
+            continue
         if (view == UVOL_VIEWS[0] and d1 <= 0) or (view == UVOL_VIEWS[1] and d1 >= 0):
             continue
-        rows.append({"t": s_, "name": names.get(s_, ""), "last": px_, "d1": d1, "vol": float(v_.iloc[-1]), "avg": float(base.mean()), "x": ratio, "_cmd": f"{s_} GP 3M"})
-    rows.sort(key=lambda r: -r["x"])
+        rows.append({"t": s_, "name": names.get(s_, ""), "last": px_, "d1": d1, "vol": vol_, "avg": avg_, "x": ratio, "rel": rel, "_cmd": f"{s_} GP 3M"})
+    rows.sort(key=lambda r: -r["rel"])
     return {"title": "UVOL", "sub": "unusual volume", "tabs": [{"param": "view", "options": UVOL_VIEWS, "current": view}],
-            "notes": [f"{len(rows)} stocks traded at least 2 times their normal volume on {last:%b %d}. Big volume means big interest, often news, earnings or a large fund moving in or out. "
-                      "It says something is happening, not which way it goes next. Only stocks over $3 that normally trade $5M+ a day are shown."],
+            "notes": [f"{len(rows)} stocks traded at least 2 times their normal volume on {last:%b %d}, and at least 2 times busier than the market as a whole. "
+                      "Big volume means big interest, often news, earnings or a large fund moving in or out. It says something is happening, not which way it goes next. "
+                      "Only stocks over $3 that normally trade $5M+ a day are shown."]
+                     + ([f"The whole market traded {mkt_x:.1f} times its normal volume that day (option expiry and index rebalancing days do this), so each stock is compared with that."]
+                        if mkt_x >= 1.3 else []),
             "blocks": [table(rows[:75], [("t", "Ticker", "cmd"), ("name", "Name", "text"), ("last", "Last", "num2"), ("d1", "Day", "spct1"),
-                                         ("vol", "Volume", "big"), ("avg", "Normal (20-day)", "big"), ("x", "x normal", "num1")], "Unusual volume")
+                                         ("vol", "Volume", "big"), ("avg", "Normal (20-day)", "big"), ("x", "x normal", "num1"), ("rel", "x the market", "num1")], "Unusual volume")
                        if rows else {"type": "text", "text": "Nothing unusual in this view on the last trading day."}],
             "next": ["BREADTH", "SCR", "IBUY"],
             "source": f"The terminal's end-of-day price store, close of {last:%b %d, %Y}. Volume compared with the 20 trading days before."}
@@ -3903,7 +3948,7 @@ def ftd_latest():
 def sqz(t="", a="", **kw):
     if not has_identity():
         return sec_setup("SQZ", "short squeeze watch")
-    return cached(("p_sqz",), 1800, _sqz_build, disk=True)
+    return cached(("p_sqz",), 1800, _sqz_build, disk=True, swr=24 * 3600)
 
 
 def _sqz_build():
