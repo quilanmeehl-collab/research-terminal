@@ -507,7 +507,55 @@ async def account_action(action: str, request: Request):
     return resp
 
 
-PREF_KEYS = {"look", "start", "chart_add", "compact", "strip", "news", "tz"}
+DISCORD_HOOK = os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
+
+
+@app.post("/api/share/discord")
+async def share_discord(request: Request):
+    """Post a page (picture + link) to the community's Discord channel through a webhook the owner set up."""
+    if not re.match(r"^https://(discord\.com|discordapp\.com)/api/webhooks/\d+/[\w-]+$", DISCORD_HOOK):
+        return JSONResponse({"error": "Sharing to Discord is not switched on for this site yet."}, status_code=400)
+    sess = read_session(request) if HOSTED else None
+    who = (sess or {}).get("n") or "someone"
+    key = (sess or {}).get("u") or "local"
+    if not allow("dshare:" + key, 6, 3600) or not allow("dshare:all", 120, 3600):
+        return JSONResponse({"error": "You have shared a lot in the last hour. Try again a bit later."}, status_code=429)
+    try:
+        d = await request.json()
+    except Exception:
+        d = {}
+    title = re.sub(r"[`*_~|>@#]", "", str(d.get("title", "")))[:90] or "a page"
+    cmd = re.sub(r"[^A-Za-z0-9 .=^&;:/_-]", "", str(d.get("cmd", "")))[:80]
+    note = re.sub(r"@(everyone|here)|<@[!&]?\d+>", "", str(d.get("note", "")))[:200].strip()
+    base = PUBLIC_URL or str(request.base_url).rstrip("/")
+    from urllib.parse import quote
+    link = base + "/?q=" + quote(cmd) if cmd else base
+    content = f"**{re.sub(r'[`*_~|>@]', '', who)[:40]}** shared **{title}**" + (f": {note}" if note else "") + f"\n<{link}>"
+    img = None
+    raw = str(d.get("image", ""))
+    if raw.startswith("data:image/png;base64,") and len(raw) < 3_000_000:
+        try:
+            img = base64.b64decode(raw.split(",", 1)[1])
+        except Exception:
+            img = None
+
+    def post():
+        payload = {"content": content, "username": "Research Terminal", "allowed_mentions": {"parse": []}}
+        if img:
+            r = requests.post(DISCORD_HOOK, data={"payload_json": json.dumps(payload)}, files={"file": ("chart.png", img, "image/png")}, timeout=20)
+        else:
+            r = requests.post(DISCORD_HOOK, json=payload, timeout=20)
+        return r.status_code
+    try:
+        code = await run_in_threadpool(post)
+    except Exception:
+        code = 0
+    if code not in (200, 204):
+        return JSONResponse({"error": "Discord did not accept it. Try again in a minute."}, status_code=502)
+    return {"ok": True}
+
+
+PREF_KEYS = {"look", "start", "chart_add", "compact", "strip", "news", "tz", "beginner"}
 
 
 def _prefs_file(request):
@@ -906,7 +954,7 @@ def preview(q: str = "", w: int = 390, h: int = 780):
                         f'<iframe src="{src}" style="width:{w}px;height:{h}px;border:0;border-radius:18px"></iframe></body>')
 
 
-HOSTED_JS = """<script>window.RT_HOSTED=true;(function(){var f=window.fetch;window.fetch=async function(){var r=await f.apply(this,arguments);
+HOSTED_JS = """<script>window.RT_HOSTED=true;window.RT_DISCORD=__DISCORD__;(function(){var f=window.fetch;window.fetch=async function(){var r=await f.apply(this,arguments);
 if(r.status===401){location.href='/login';}return r;};document.addEventListener('DOMContentLoaded',function(){var a=document.createElement('a');a.href='/auth/logout';
 a.textContent=__NAME__?__NAME__+' \u00b7 sign out':'Use on another device';if(!__NAME__)a.href='/auth/link';a.style.cssText='position:fixed;right:10px;bottom:6px;font:11px system-ui,sans-serif;color:#8a8f98;z-index:60;text-decoration:none;background:rgba(0,0,0,.45);padding:2px 6px;border-radius:4px';
 document.body.appendChild(a);});})();</script>"""
@@ -918,7 +966,7 @@ def index(request: Request):
     if not HOSTED:
         return FileResponse(f, headers={"Cache-Control": "no-store"})
     name = json.dumps((getattr(request.state, "user", None) or {}).get("n", "")).replace("<", "\\u003c")
-    html = f.read_text(encoding="utf-8").replace("<head>", "<head>" + HOSTED_JS.replace("__NAME__", name), 1)
+    html = f.read_text(encoding="utf-8").replace("<head>", "<head>" + HOSTED_JS.replace("__NAME__", name).replace("__DISCORD__", "true" if DISCORD_HOOK else "false"), 1)
     return HTMLResponse(html, headers={"Cache-Control": "no-store"})
 
 

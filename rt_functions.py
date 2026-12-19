@@ -304,15 +304,150 @@ def daily(t, years=5):
         except Exception:
             df = None
         if df is None:
-            df = yft(t).history(period=f"{years}y", interval="1d", auto_adjust=False).rename(columns=str.lower)
-            df = df[["open", "high", "low", "close", "volume"]]
-            df.index = pd.to_datetime(df.index).tz_localize(None)
-            src = "yfinance"
-        df = df.dropna(subset=["close"])
-        if df.empty:
+            try:
+                df = yft(t).history(period=f"{years}y", interval="1d", auto_adjust=False).rename(columns=str.lower)
+                df = df[["open", "high", "low", "close", "volume"]]
+                df.index = pd.to_datetime(df.index).tz_localize(None)
+                src = "yfinance"
+            except Exception:
+                df = None
+        if df is not None:
+            df = df.dropna(subset=["close"])
+        if df is None or df.empty:
+            st = store_daily(t, years)  # Yahoo failed: use our own nightly price store
+            if st is not None and not st.empty:
+                _note_age(time.time() - 86400 * 2, 120, stale=True)
+                return st, "the terminal's own end-of-day price store (Yahoo was not answering)"
             raise ValueError(f"No price data for {t}")
         return df, src
     return cached(("daily", t, years), 120, load)
+
+
+# ------------------------------------------------------------------ end-of-day price store (our own copy, so Yahoo outages do not take the site down)
+STORE_DB = DATA / "prices.sqlite"
+STORE_CORE = ["SPY", "QQQ", "DIA", "IWM", "TLT", "GLD", "SLV", "USO", "UNG", "HYG", "LQD", "EEM", "EFA", "VNQ", "SMH", "XBI", "ARKK", "KRE", "XHB",
+              "AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "TSLA", "AVGO", "BRK-B", "JPM", "V", "MA", "UNH", "XOM", "LLY", "COST", "WMT", "HD",
+              "NFLX", "AMD", "PLTR", "COIN", "MSTR", "INTC", "BA", "DIS", "NKE", "PYPL", "SOFI", "HOOD", "ASTS", "RKLB", "SMCI", "ORCL", "CRM", "ADBE"]
+_STORE = {"busy": False, "last_try": 0.0}
+
+
+def _store_conn():
+    import sqlite3
+    STORE_DB.parent.mkdir(parents=True, exist_ok=True)
+    c = sqlite3.connect(STORE_DB, timeout=30)
+    c.execute("CREATE TABLE IF NOT EXISTS bars (t TEXT, d TEXT, o REAL, h REAL, l REAL, c REAL, v REAL, PRIMARY KEY (t, d))")
+    c.execute("CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT)")
+    return c
+
+
+def store_daily(t, years=5):
+    """Our stored daily bars for one ticker, or None."""
+    if not STORE_DB.exists():
+        return None
+    try:
+        c = _store_conn()
+        since = (dt.date.today() - dt.timedelta(days=int(365.25 * years) + 5)).isoformat()
+        rows = c.execute("SELECT d, o, h, l, c, v FROM bars WHERE t=? AND d>=? ORDER BY d", (t.upper(), since)).fetchall()
+        c.close()
+    except Exception:
+        return None
+    if not rows:
+        return None
+    df = pd.DataFrame(rows, columns=["date", "open", "high", "low", "close", "volume"]).set_index("date")
+    df.index = pd.to_datetime(df.index)
+    return df
+
+
+def store_universe():
+    """What the nightly job saves: core list, market overview, every user's watchlists and portfolio, and the largest companies from the screener."""
+    names = list(STORE_CORE) + [x for v in MKT_GROUPS.values() for x in v] + list(WL_DEFAULT)
+    ud = DATA / "users"
+    for f in list(ud.glob("*/watchlists.json")) if ud.exists() else []:
+        try:
+            names += [x for v in json.loads(f.read_text(encoding="utf-8")).get("lists", {}).values() for x in v]
+        except Exception:
+            pass
+    for f in list(ud.glob("*/portfolio.csv")) if ud.exists() else []:
+        try:
+            names += [str(x).upper().strip() for x in pd.read_csv(f, comment="#")["ticker"].tolist()]
+        except Exception:
+            pass
+    try:
+        if has_identity():
+            big = sorted(screen_base(), key=lambda r: -(r[2] or 0))[:1500]
+            names += [r[0] for r in big]
+    except Exception:
+        pass
+    return [x for x in dict.fromkeys(n.upper() for n in names if n and len(n) <= 12)]
+
+
+def store_update(force=False, batch=40, pause=3.0):
+    """Download recent daily bars for the whole universe in small batches and save them. Runs nightly in the background."""
+    import yfinance as yf
+    c = _store_conn()
+    have = {r[0]: r[1] for r in c.execute("SELECT t, MAX(d) FROM bars GROUP BY t")}
+    uni = store_universe()
+    done, failed = 0, 0
+    for i in range(0, len(uni), batch):
+        chunk = uni[i:i + batch]
+        new = [x for x in chunk if x not in have]
+        for group, period in ((new, "5y"), ([x for x in chunk if x in have], "1mo")):
+            if not group:
+                continue
+            try:
+                df = yf.download(group, period=period, interval="1d", auto_adjust=False, progress=False, threads=True, group_by="ticker")
+            except Exception as e:
+                loop_log("price store", e)
+                failed += len(group)
+                continue
+            rows = []
+            for x in group:
+                try:
+                    sub = df[x] if isinstance(df.columns, pd.MultiIndex) else df
+                    sub = sub.rename(columns=str.lower).dropna(subset=["close"])
+                    for d_, r in sub.iterrows():
+                        rows.append((x, pd.Timestamp(d_).strftime("%Y-%m-%d"), float(r["open"]), float(r["high"]), float(r["low"]), float(r["close"]),
+                                     float(r.get("volume") or 0)))
+                    done += 1
+                except Exception:
+                    failed += 1
+            if rows:
+                c.executemany("INSERT OR REPLACE INTO bars VALUES (?,?,?,?,?,?,?)", rows)
+                c.commit()
+        time.sleep(pause)
+    c.execute("INSERT OR REPLACE INTO meta VALUES ('last_run', ?)", (dt.datetime.now().isoformat(timespec="seconds"),))
+    c.execute("INSERT OR REPLACE INTO meta VALUES ('last_count', ?)", (f"{done} saved, {failed} failed, {len(uni)} in universe",))
+    c.commit()
+    c.close()
+    return done, failed, len(uni)
+
+
+def store_maybe_run():
+    """Once each weekday evening after the close (and once right away if the store is empty)."""
+    if _STORE["busy"] or time.time() - _STORE["last_try"] < 1800:
+        return
+    from zoneinfo import ZoneInfo
+    now = dt.datetime.now(ZoneInfo("America/New_York"))
+    try:
+        c = _store_conn()
+        last = (c.execute("SELECT v FROM meta WHERE k='last_run'").fetchone() or [""])[0]
+        c.close()
+    except Exception:
+        last = ""
+    empty = not last
+    due = now.weekday() < 5 and (now.hour, now.minute) >= (17, 30) and last[:10] != now.date().isoformat()
+    if not (empty or due):
+        return
+    _STORE["busy"], _STORE["last_try"] = True, time.time()
+
+    def go():
+        try:
+            store_update()
+        except Exception as e:
+            loop_log("price store", e)
+        finally:
+            _STORE["busy"] = False
+    threading.Thread(target=go, daemon=True).start()
 
 
 def closes(tickers, period="1y"):
@@ -345,13 +480,27 @@ def closes(tickers, period="1y"):
                     S.CACHE[("c1", t_, period)] = (got, px[t_].dropna())
                     have[t_] = px[t_].dropna()
         except Exception:
-            for t_ in miss:  # source failed: fall back to the last good series if any
+            yrs = {"1mo": 0.2, "3mo": 0.3, "6mo": 0.6, "1y": 1.1, "2y": 2.1, "5y": 5.1}.get(period, 5)
+            for t_ in miss:  # source failed: fall back to the last good series, then to our own price store
                 h = S.CACHE.get(("c1", t_, period))
                 if h and now - h[0] < 6 * 3600:
                     have[t_] = h[1]
                     _note_age(h[0], ttl, stale=True)
+                    continue
+                st = store_daily(t_, yrs)
+                if st is not None and not st.empty:
+                    have[t_] = st["close"]
+                    _note_age(now - 86400 * 2, ttl, stale=True)
             if not have:
                 raise
+        lost = [t_ for t_ in miss if t_ not in have]  # Yahoo can also fail quietly (empty answer, no error)
+        if lost:
+            yrs = {"1mo": 0.2, "3mo": 0.3, "6mo": 0.6, "1y": 1.1, "2y": 2.1, "5y": 5.1}.get(period, 5)
+            for t_ in lost:
+                st = store_daily(t_, yrs)
+                if st is not None and not st.empty:
+                    have[t_] = st["close"]
+                    _note_age(now - 86400 * 2, ttl, stale=True)
     if not have:
         return pd.DataFrame()
     return pd.concat([have[t_].rename(t_) for t_ in tickers if t_ in have], axis=1).dropna(how="all")
@@ -2528,6 +2677,48 @@ def earnings_date(t):
     return cached(("earn", t), 6 * 3600, load)
 
 
+FRED_RELEASES = [  # (words in FRED's release name, what we call it, how much it usually moves markets)
+    ("consumer price index", "CPI inflation", "High"), ("employment situation", "Jobs report (payrolls, unemployment)", "High"),
+    ("gross domestic product", "GDP", "High"), ("personal income and outlays", "PCE inflation and spending", "High"),
+    ("producer price index", "PPI inflation", "Medium"), ("advance monthly sales for retail", "Retail sales", "Medium"),
+    ("job openings and labor turnover", "Job openings (JOLTS)", "Medium"), ("unemployment insurance weekly claims", "Weekly jobless claims", "Low"),
+    ("industrial production", "Industrial production", "Low"), ("new residential construction", "Housing starts", "Low"),
+    ("university of michigan", "Consumer sentiment (Michigan)", "Low"), ("employment cost index", "Employment cost index", "Medium"),
+]
+
+
+def fred_key():
+    rt_config.load_env()
+    return os.environ.get("FRED_API_KEY", "").strip()
+
+
+def econ_dates(days=60):
+    """Upcoming release dates for the big US economic reports, from FRED (needs a free FRED_API_KEY)."""
+    key = fred_key()
+    if not key:
+        return None
+
+    def load():
+        today = dt.date.today()
+        r = requests.get("https://api.stlouisfed.org/fred/releases/dates", timeout=25, params={
+            "api_key": key, "file_type": "json", "realtime_start": today.isoformat(), "realtime_end": (today + dt.timedelta(days=days)).isoformat(),
+            "include_release_dates_with_no_data": "true", "sort_order": "asc", "limit": 1000})
+        r.raise_for_status()
+        out = []
+        for x in r.json().get("release_dates", []):
+            nm = str(x.get("release_name", "")).lower()
+            hit = next((f for f in FRED_RELEASES if f[0] in nm), None)
+            if hit:
+                out.append([x["date"], hit[1], hit[2]])
+        seen, uniq = set(), []
+        for d_, w_, imp in out:
+            if (d_, w_) not in seen:
+                seen.add((d_, w_))
+                uniq.append([d_, w_, imp])
+        return uniq
+    return cached(("fredrel", days), 6 * 3600, load, disk=True)
+
+
 @fn("cal", "Calendar: earnings for your stocks, Fed meetings, data releases, auctions", "CAL", ticker=False, group="Portfolio")
 def cal(t="", a="", show="", **kw):
     opts = ["Everything", "My earnings", "Economy"]
@@ -2547,10 +2738,19 @@ def cal(t="", a="", show="", **kw):
             rows += [{"date": d_, "what": "Fed interest rate decision", "kind": "Fed", "go": "rate path|FED"} for d_ in fomc_dates() if today.isoformat() <= d_ <= end.isoformat()]
         except Exception:
             missing.append("Fed meetings")
+        ed = None
         try:
-            rows += [{"date": d_, "what": w_, "kind": "Data", "go": "economy|ECO"} for d_, w_ in bls_dates() if today.isoformat() <= d_ <= end.isoformat()]
+            ed = econ_dates()
         except Exception:
-            pass  # the BLS schedule blocks most servers; show it only when it loads
+            missing.append("economic release dates")
+        if ed:
+            rows += [{"date": d_, "what": f"{w_}" + (" (big market mover)" if imp == "High" else ""), "kind": "Data", "go": "economy|ECO"}
+                     for d_, w_, imp in ed if today.isoformat() <= d_ <= end.isoformat()]
+        else:
+            try:
+                rows += [{"date": d_, "what": w_, "kind": "Data", "go": "economy|ECO"} for d_, w_ in bls_dates() if today.isoformat() <= d_ <= end.isoformat()]
+            except Exception:
+                pass  # the BLS schedule blocks most servers; show it only when it loads
         try:
             au = auc()
             up = next((b for b in au["blocks"] if b.get("title") == "Coming up"), None)
@@ -2565,12 +2765,15 @@ def cal(t="", a="", show="", **kw):
         r["day"] = f"{d_:%a}"
         r["in"] = "today" if d_ == today else f"{(d_ - today).days}d"
     notes = ["Next 60 days. Earnings come from your watchlist and portfolio, so add tickers there to see them here."]
+    if show != "My earnings" and not fred_key():
+        notes.append("CPI, jobs, GDP and other data dates switch on once the site owner adds a free FRED key.")
     if missing:
         notes.append("Could not load right now: " + ", ".join(missing) + ".")
     return {"title": "CAL", "sub": "calendar", "tabs": [{"param": "show", "options": opts, "current": show}], "notes": notes, "next": ["WL", "PORT", "FED"],
             "blocks": [table(rows, [("date", "Date", "date"), ("day", "", "text"), ("in", "In", "text"), ("kind", "Type", "text"), ("what", "Event", "text"), ("go", "", "cmdbtn")])
                        if rows else {"type": "text", "text": "Nothing scheduled in the next 60 days for this view."}],
-            "source": "Earnings dates: Yahoo Finance (can shift, confirm with the company). Fed meetings: federalreserve.gov. Auctions: U.S. Treasury."}
+            "source": "Earnings dates: Yahoo Finance (can shift, confirm with the company). Fed meetings: federalreserve.gov. Auctions: U.S. Treasury. "
+                      "Economic release dates: FRED, Federal Reserve Bank of St. Louis. This product uses the FRED API but is not endorsed or certified by the Federal Reserve Bank of St. Louis."}
 
 
 # ------------------------------------------------------------------ ERN: earnings reactions and the move options are pricing
@@ -2832,6 +3035,376 @@ def rot(t="", a="", **kw):
             "source": "Sector SPDR ETFs via yfinance, daily closes"}
 
 
+# ------------------------------------------------------------------ IBUY: market-wide insider buying (SEC Form 4, built up in the background)
+INS_DB = DATA / "insiders.sqlite"
+_INS = {"busy": False, "last": 0.0}
+
+
+def _ins_conn():
+    import sqlite3
+    INS_DB.parent.mkdir(parents=True, exist_ok=True)
+    c = sqlite3.connect(INS_DB, timeout=30)
+    c.execute("CREATE TABLE IF NOT EXISTS seen (acc TEXT PRIMARY KEY, filed TEXT)")
+    c.execute("""CREATE TABLE IF NOT EXISTS trades (acc TEXT, filed TEXT, tdate TEXT, ticker TEXT, issuer TEXT, cik INTEGER, owner TEXT, role TEXT,
+                 code TEXT, shares REAL, price REAL, value REAL, after REAL, PRIMARY KEY (acc, tdate, shares, price, code))""")
+    c.execute("CREATE INDEX IF NOT EXISTS t_date ON trades (tdate)")
+    return c
+
+
+def sec_text(url, timeout=45):
+    ua = {"User-Agent": rt_config.edgar_identity(), "Accept-Encoding": "gzip, deflate"}
+    with _SEC_LOCK:
+        wait = 0.13 - (time.time() - _SEC_LAST[0])
+        if wait > 0:
+            time.sleep(wait)
+        _SEC_LAST[0] = time.time()
+    r = requests.get(url, headers=ua, timeout=timeout)
+    if r.status_code == 404:
+        return None
+    r.raise_for_status()
+    return r.text
+
+
+def parse_form4(txt):
+    """Open-market purchases (P) and sales (S) from a Form 4 submission. Returns a list of dicts."""
+    import re
+    import xml.etree.ElementTree as ET
+    m = re.search(r"<ownershipDocument>.*?</ownershipDocument>", txt or "", re.S)
+    if not m:
+        return []
+    try:
+        root = ET.fromstring(m.group(0))
+    except Exception:
+        return []
+    g = lambda el, path: (el.findtext(path) or "").strip() if el is not None else ""
+    iss = root.find("issuer")
+    ticker = g(iss, "issuerTradingSymbol").upper()
+    out_owner, roles = [], []
+    for ow in root.findall("reportingOwner"):
+        out_owner.append(g(ow, "reportingOwnerId/rptOwnerName"))
+        rel = ow.find("reportingOwnerRelationship")
+        if g(rel, "officerTitle"):
+            roles.append(g(rel, "officerTitle"))
+        elif g(rel, "isDirector") in ("1", "true"):
+            roles.append("Director")
+        elif g(rel, "isTenPercentOwner") in ("1", "true"):
+            roles.append("10% owner")
+        elif g(rel, "isOfficer") in ("1", "true"):
+            roles.append("Officer")
+    out = []
+    for tr in root.findall("nonDerivativeTable/nonDerivativeTransaction"):
+        code = g(tr, "transactionCoding/transactionCode")
+        if code not in ("P", "S"):
+            continue
+        sh = num(g(tr, "transactionAmounts/transactionShares/value"))
+        px = num(g(tr, "transactionAmounts/transactionPricePerShare/value"))
+        if not sh or not px:
+            continue
+        out.append({"tdate": g(tr, "transactionDate/value")[:10], "ticker": ticker, "issuer": g(iss, "issuerName"), "cik": int(num(g(iss, "issuerCik")) or 0),
+                    "owner": " / ".join(x for x in out_owner if x)[:120], "role": ", ".join(dict.fromkeys(roles))[:80] or "Insider",
+                    "code": code, "shares": sh, "price": px, "value": sh * px, "after": num(g(tr, "postTransactionAmounts/sharesOwnedFollowingTransaction/value"))})
+    return out
+
+
+def ins_day_index(day):
+    """Form 4 filings listed in the SEC daily index for one day: [(accession, path)]."""
+    q = (day.month - 1) // 3 + 1
+    txt = sec_text(f"https://www.sec.gov/Archives/edgar/daily-index/{day.year}/QTR{q}/form.{day:%Y%m%d}.idx")
+    if not txt:
+        return []
+    out = {}
+    for line in txt.splitlines():
+        if not (line.startswith("4 ") or line.startswith("4/A ")):
+            continue
+        path = line.split()[-1]
+        if path.endswith(".txt"):
+            out[path.rsplit("/", 1)[-1][:-4]] = path
+    return list(out.items())
+
+
+def ins_update(budget=90, days=10):
+    """Read new Form 4 filings for the last few days, within a time budget. Called every few minutes in the background."""
+    if not has_identity():
+        return 0
+    t0, added = time.time(), 0
+    c = _ins_conn()
+    seen = {r[0] for r in c.execute("SELECT acc FROM seen")}
+    today = dt.date.today()
+    for back in range(days):
+        day = today - dt.timedelta(days=back)
+        if day.weekday() >= 5:
+            continue
+        try:
+            items = cached(("f4idx", day.isoformat()), 1800 if back == 0 else 86400 * 7, lambda d=day: ins_day_index(d))
+        except Exception as e:
+            loop_log("insiders index", e)
+            continue
+        for acc, path in items:
+            if acc in seen:
+                continue
+            if time.time() - t0 > budget:
+                c.close()
+                return added
+            try:
+                txt = sec_text("https://www.sec.gov/Archives/" + path)
+                time.sleep(0.2)  # leave room for visitors' SEC requests
+            except Exception as e:
+                loop_log("insiders filing", e)
+                continue
+            for x in parse_form4(txt):
+                c.execute("INSERT OR IGNORE INTO trades VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                          (acc, day.isoformat(), x["tdate"], x["ticker"], x["issuer"], x["cik"], x["owner"], x["role"], x["code"], x["shares"], x["price"], x["value"], x["after"]))
+                added += 1
+            c.execute("INSERT OR IGNORE INTO seen VALUES (?, ?)", (acc, day.isoformat()))
+            seen.add(acc)
+            c.commit()
+    old = (today - dt.timedelta(days=200)).isoformat()
+    c.execute("DELETE FROM trades WHERE filed < ?", (old,))
+    c.execute("DELETE FROM seen WHERE filed < ?", (old,))
+    c.commit()
+    c.close()
+    return added
+
+
+def ins_maybe_run():
+    if _INS["busy"] or time.time() - _INS["last"] < 300 or not has_identity():
+        return
+    _INS["busy"], _INS["last"] = True, time.time()
+
+    def go():
+        try:
+            ins_update()
+        except Exception as e:
+            loop_log("insiders", e)
+        finally:
+            _INS["busy"] = False
+    threading.Thread(target=go, daemon=True).start()
+
+
+IBUY_VIEWS = {"Buys, last 7 days": 7, "Biggest buys, 30 days": 30, "Cluster buys": 30, "CEO and CFO buys": 60, "Biggest sells, 7 days": 7}
+
+
+@fn("ibuy", "Insider buying: every recent open-market purchase by company insiders, across the whole market (SEC Form 4)", "IBUY", ticker=False, group="Markets")
+def ibuy(t="", a="", view="", **kw):
+    if not has_identity():
+        return sec_setup("IBUY", "insider buying")
+    view = next((v for v in IBUY_VIEWS if v.lower() == (view or "").lower()), "Buys, last 7 days")
+    days = IBUY_VIEWS[view]
+    since = (dt.date.today() - dt.timedelta(days=days)).isoformat()
+    if not INS_DB.exists():
+        return {"title": "Insider buying", "notes": ["The terminal is still reading the latest insider filings. Check back in about 15 minutes."], "blocks": []}
+    c = _ins_conn()
+    code = "S" if "sells" in view else "P"
+    rows = c.execute("SELECT tdate, ticker, issuer, owner, role, shares, price, value, after FROM trades WHERE code=? AND tdate>=? AND ticker!='' ORDER BY value DESC",
+                     (code, since)).fetchall()
+    nseen, newest = c.execute("SELECT COUNT(*), MAX(filed) FROM seen").fetchone()
+    c.close()
+    cols = ["date", "t", "co", "who", "role", "shares", "price", "value", "after"]
+    rs = [dict(zip(cols, r)) for r in rows]
+    if view == "CEO and CFO buys":
+        rs = [r for r in rs if any(k in (r["role"] or "").upper() for k in ("CEO", "CHIEF EXECUTIVE", "CFO", "CHIEF FINANCIAL", "PRESIDENT"))]
+    notes = []
+    if view == "Cluster buys":
+        by = {}
+        for r in rs:
+            by.setdefault(r["t"], []).append(r)
+        rs = []
+        for tk, lst in by.items():
+            people = {r["who"] for r in lst}
+            if len(people) >= 2:
+                rs.append({"t": tk, "co": lst[0]["co"], "who": f"{len(people)} insiders", "role": ", ".join(sorted({r["role"] for r in lst}))[:60],
+                           "value": sum(r["value"] for r in lst), "date": max(r["date"] for r in lst), "shares": sum(r["shares"] for r in lst), "price": None, "after": None})
+        rs.sort(key=lambda r: -r["value"])
+        notes.append("Two or more different insiders buying the same stock within 30 days. Research has long found cluster buying to be one of the more meaningful insider signals.")
+    else:
+        rs = [r for r in rs if r["value"] >= 25000]
+    for r in rs:
+        r["_cmd"] = f"{r['t']} INS"
+        r["pct"] = (r["shares"] / (r["after"] - r["shares"]) * 100) if code == "P" and r.get("after") and r["after"] > r["shares"] else None
+    total = sum(r["value"] for r in rs)
+    notes.insert(0, ("Insiders sell for many reasons (taxes, houses, diversifying), so selling says less than buying. " if code == "S" else
+                     "Insiders buy with their own money for one main reason: they think the stock will go up. It is a signal to research, not a guarantee. ") +
+                 f"Showing trades of $25,000 or more. {len(rs)} found.")
+    cols_ = [("date", "Trade date", "date"), ("t", "Ticker", "cmd"), ("co", "Company", "text"), ("who", "Who", "text"), ("role", "Role", "text"),
+             ("value", "Value", "big"), ("price", "Price", "num2"), ("pct", "Stake added %", "num1")]
+    return {"title": "Insider buying", "sub": view.lower(), "tabs": [{"param": "view", "options": list(IBUY_VIEWS), "current": view}],
+            "kpis": [kpi("Trades shown", len(rs), "num0"), kpi("Total value", total, "big"), kpi("Filings read", nseen, "num0"), kpi("Newest filing", newest or "-", "text")],
+            "notes": notes, "blocks": [table(rs[:150], cols_) if rs else {"type": "text", "text": "None in this window yet. The terminal reads new filings every few minutes."}],
+            "source": "SEC Form 4 filings (open-market purchases, code P, and sales, code S), read by the terminal from EDGAR's daily index. Click a row for that company's insider page."}
+
+
+# ------------------------------------------------------------------ WIRE: official news straight from the source (free RSS feeds)
+WIRE_FEEDS = {
+    "Federal Reserve": ["https://www.federalreserve.gov/feeds/press_all.xml"],
+    "SEC": ["https://www.sec.gov/news/pressreleases.rss"],
+    "Economic data (BEA)": ["https://apps.bea.gov/rss/rss.xml"],
+    "CFTC": ["https://www.cftc.gov/RSS/RSSGP/rssgp.xml"],
+}
+
+
+def rss_items(url):
+    """Title, link, date from an RSS or Atom feed. Cached 10 minutes, shared by all users."""
+    import xml.etree.ElementTree as ET
+    from email.utils import parsedate_to_datetime
+
+    def load():
+        hdr = {"User-Agent": rt_config.edgar_identity()} if "sec.gov" in url and has_identity() else BROWSER_UA
+        r = requests.get(url, headers=hdr, timeout=20)
+        r.raise_for_status()
+        root = ET.fromstring(r.content)
+        out = []
+        for it in root.iter():
+            tag = it.tag.split("}")[-1]
+            if tag not in ("item", "entry"):
+                continue
+            get = lambda n: next((c for c in it if c.tag.split("}")[-1] == n), None)
+            title = (get("title").text or "").strip() if get("title") is not None else ""
+            ln = get("link")
+            link = (ln.text or ln.get("href") or "").strip() if ln is not None else ""
+            dn = get("pubDate") if get("pubDate") is not None else get("updated") if get("updated") is not None else get("published")
+            when = ""
+            if dn is not None and dn.text:
+                try:
+                    when = parsedate_to_datetime(dn.text.strip()).astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M")
+                except Exception:
+                    when = dn.text.strip()[:16]
+            if title and link:
+                out.append({"title": " ".join(title.split()), "url": link, "when": when})
+        return out[:40]
+    return cached(("rss", url), 600, load)
+
+
+@fn("wire", "Official news wire: press releases straight from the Fed, SEC, the government's economic data office and the CFTC", "WIRE · WIRE FED · WIRE SEC", ticker=False, group="Macro")
+def wire(t="", a="", src="", **kw):
+    names = ["All"] + list(WIRE_FEEDS)
+    ar = " ".join(args(a)).lower()
+    if not src and ar:
+        src = next((n for n in names if ar in n.lower()), "")
+    src = next((n for n in names if n.lower() == (src or "").lower()), "All")
+    items, failed = [], []
+    for name, urls in WIRE_FEEDS.items():
+        if src != "All" and name != src:
+            continue
+        for u in urls:
+            try:
+                items += [{**x, "from": name} for x in rss_items(u)]
+            except Exception:
+                failed.append(name)
+    items.sort(key=lambda x: x["when"], reverse=True)
+    links = [{"title": x["title"], "url": x["url"], "meta": f"{x['from']} · {x['when'].replace('T', ' ')} UTC" if x["when"] else x["from"]} for x in items[:80]]
+    notes = ["Straight from the source, no headlines rewritten by anyone. Fed statements, SEC rule changes and enforcement, and new GDP, income and trade data land here first."]
+    if failed:
+        notes.append("Not answering right now: " + ", ".join(dict.fromkeys(failed)) + ".")
+    return {"title": "News wire", "sub": src.lower(), "tabs": [{"param": "src", "options": names, "current": src}], "notes": notes,
+            "blocks": [{"type": "links", "title": f"Latest ({len(links)})", "items": links} if links else {"type": "text", "text": "Nothing came back from these sources just now."}],
+            "source": "Official RSS feeds of the Federal Reserve, SEC, Bureau of Economic Analysis and CFTC. Refreshed every 10 minutes."}
+
+
+# ------------------------------------------------------------------ FOLLOW: market accounts on X (official embeds, free)
+FOLLOW_DEFAULT = ["KobeissiLetter", "unusual_whales", "WatcherGuru", "BRICSinfo"]
+FOLLOW_ABOUT = {"kobeissiletter": "Macro and market commentary", "unusual_whales": "Options flow, politics and market news",
+                "watcherguru": "Fast market, crypto and world headlines", "bricsinfo": "News on BRICS countries, trade and currencies"}
+
+
+FOLLOW_BSKY = {"unusual_whales": "unusualwhales.bsky.social", "watcherguru": "watcher.guru", "bricsinfo": "bricsinfo.bsky.social"}
+
+
+def bsky_feed(handle, n=15):
+    """Public posts from a Bluesky account (free, open API, no key). Cached 2 minutes and shared by all users."""
+    def load():
+        r = requests.get("https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed",
+                         params={"actor": handle, "limit": n, "filter": "posts_no_replies"}, timeout=15)
+        r.raise_for_status()
+        out = []
+        for it in r.json().get("feed", []):
+            pst = it.get("post", {})
+            rec = pst.get("record", {})
+            if it.get("reason"):  # skip reposts of other people
+                continue
+            rkey = str(pst.get("uri", "")).rsplit("/", 1)[-1]
+            out.append({"when": rec.get("createdAt", "")[:19], "text": (rec.get("text") or "").strip(), "who": handle,
+                        "name": (pst.get("author") or {}).get("displayName") or handle, "url": f"https://bsky.app/profile/{handle}/post/{rkey}"})
+        return out
+    return cached(("bsky", handle, n), 120, load)
+
+
+def follow_file():
+    return udir() / "following.json"
+
+
+def follow_load():
+    try:
+        v = json.loads(follow_file().read_text(encoding="utf-8"))
+        return v if isinstance(v, list) else list(FOLLOW_DEFAULT)
+    except Exception:
+        return list(FOLLOW_DEFAULT)
+
+
+@fn("follow", "Following: posts from market accounts on X, like The Kobeissi Letter and Unusual Whales. Add your own.",
+    "FOLLOW · FOLLOW ADD handle · FOLLOW DEL handle · FOLLOW RESET", ticker=False, group="Markets")
+def follow(t="", a="", **kw):
+    import re
+    raw = str(a or "").split()
+    cmd_ = raw[0].upper() if raw else ""
+    lst = follow_load()
+    msg = ""
+    if cmd_ in ("ADD", "DEL", "RESET"):
+        if cmd_ == "RESET":
+            lst = list(FOLLOW_DEFAULT)
+            msg = "Back to the starting list."
+        for h in raw[1:]:
+            h = h.strip().lstrip("@").split("/")[-1].split("?")[0]
+            if not (re.fullmatch(r"[A-Za-z0-9_]{1,15}", h) or re.fullmatch(r"[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63}){1,4}", h)):
+                raise ValueError(f"{h} is not an account name. For X use the part after the @ (KobeissiLetter); for Bluesky use the full handle (watcher.guru).")
+            have = [x.lower() for x in lst]
+            if cmd_ == "ADD" and h.lower() not in have:
+                if len(lst) >= 12:
+                    raise ValueError("You can follow up to 12 accounts here. Remove one first.")
+                lst.append(h)
+                msg = f"Added @{h}."
+            if cmd_ == "DEL" and h.lower() in have:
+                lst = [x for x in lst if x.lower() != h.lower()]
+                msg = f"Removed @{h}."
+        follow_file().write_text(json.dumps(lst), encoding="utf-8")
+    isb = lambda h: "." in h
+    rows = [{"h": f"@{h}", "about": FOLLOW_ABOUT.get(h.lower(), ""), "where": "Bluesky, live" if isb(h) else "X + live feed" if h.lower() in FOLLOW_BSKY else "X",
+             "open": (f"Open on Bluesky|https://bsky.app/profile/{h}" if isb(h) else f"Open on X|https://x.com/{h}"), "del": f"remove|FOLLOW DEL {h}"} for h in lst]
+    posts, stale = [], []
+    for h in lst:
+        b = h if isb(h) else FOLLOW_BSKY.get(h.lower())
+        if not b:
+            continue
+        try:
+            got = bsky_feed(b)
+            if got and got[0]["when"] < (dt.datetime.utcnow() - dt.timedelta(days=14)).isoformat():
+                stale.append(h)
+                continue
+            posts += [{**x, "x": h} for x in got]
+        except Exception:
+            continue
+    posts.sort(key=lambda x: x["when"], reverse=True)
+    for r_ in rows:
+        if r_["h"][1:] in stale:
+            r_["where"] = "X"
+    items = [{"title": x["text"][:280] or "(post)", "url": x["url"],
+              "meta": f"@{x['x']} · {x['when'].replace('T', ' ')[:16]} UTC · posted on Bluesky"} for x in posts[:40]]
+    xonly = [h for h in lst if (not isb(h) and h.lower() not in FOLLOW_BSKY) or (h in stale and not isb(h))]
+    notes = ([msg] if msg else []) + ["Posts are the accounts' own words and opinions, not checked facts."]
+    if xonly:
+        notes.append("Accounts that only post on X (" + ", ".join("@" + h for h in xonly) + ") show through X's own embed below. "
+                     "X only shows these to people signed in to X, so if a column is blank, tap Open on X.")
+    blocks = []
+    if items:
+        blocks.append({"type": "links", "title": "Latest posts (live, from the accounts' Bluesky pages)", "items": items})
+    if xonly:
+        blocks.append({"type": "xembed", "handles": xonly})
+    return {"title": "Following", "sub": f"{len(lst)} accounts", "notes": notes,
+            "blocks": blocks + [
+                       form("FOLLOW ADD {handle}", [("handle", "Add an account: X name (KobeissiLetter) or Bluesky handle (watcher.guru)", "")], "Add"),
+                       table(rows, [("h", "Account", "text"), ("about", "About", "text"), ("where", "Shown", "text"), ("open", "", "link"), ("del", "", "cmdbtn")])],
+            "next": ["FOLLOW RESET"], "source": "Live posts through Bluesky's public API (refreshed every 2 minutes). X posts through X's official embed. Each post links to the original."}
+
+
 # ------------------------------------------------------------------ WORLD: GDELT world news monitor (free, no key, 1 request per 5 s per server)
 GDELT_TOPICS = {
     "Markets": '("stock market" OR "wall street" OR "S&P 500" OR nasdaq)',
@@ -2953,6 +3526,10 @@ def risk(t="", a="", sym="", stop="", dollars="", **kw):
 
 # ------------------------------------------------------------------ WHATSNEW: release notes shown once after an update
 CHANGELOG = [
+    ["0.12.0", "2026-12-19", [("Economic calendar", "CPI, jobs, GDP, PCE and other big reports are now on the Calendar, with the market movers marked.", "CAL"),
+                             ("News wire", "Press releases straight from the Fed, SEC, the economic data office and the CFTC, newest first.", "WIRE"),
+                             ("Insider buying", "Every recent open-market purchase by company insiders across the whole market, plus cluster buys and CEO buys.", "IBUY"),
+                             ("Following", "Posts from The Kobeissi Letter, Unusual Whales, Watcher Guru and BRICS News in one place. Add your own accounts.", "FOLLOW")]],
     ["0.11.0", "2026-12-19", [("Smoother charts", "Price charts now zoom and move like TradingView: scroll or pinch to zoom, drag or swipe to move, double-click or double-tap to reset.", "AAPL GP"),
                               ("Faster Liquid glass", "The glow that followed your mouse is gone, so the Liquid glass look no longer slows down.", "")]],
     ["0.10.0", "2026-12-18", [("Settings", "Your look, start page, default chart add-on, phone alerts, digest, account and data, all in one place. Top right, the gear.", "SETTINGS"),
@@ -3031,6 +3608,42 @@ def track(name, err=None):
                     pass
     except Exception:
         pass
+
+
+@fn("store", "Price store status for the site owner", "STORE · STORE RUN", ticker=False, hidden=True)
+def store_page(t="", a="", **kw):
+    admins = {x.strip() for x in os.environ.get("RT_ADMIN", "").split(",") if x.strip()}
+    if uid() and uid() not in admins:
+        raise ValueError("This page is for the site owner.")
+    ar = args(a)
+    note = []
+    if ar and ar[0] == "RUN":
+        if _STORE["busy"]:
+            note.append("Already running.")
+        else:
+            _STORE["busy"], _STORE["last_try"] = True, time.time()
+
+            def go():
+                try:
+                    store_update(batch=int(ar[1]) if len(ar) > 1 and ar[1].isdigit() else 40)
+                except Exception as e:
+                    loop_log("price store", e)
+                finally:
+                    _STORE["busy"] = False
+            threading.Thread(target=go, daemon=True).start()
+            note.append("Started. It runs in the background; refresh this page in a few minutes.")
+    info = {"last_run": "never", "last_count": ""}
+    tick, bars, newest = 0, 0, ""
+    if STORE_DB.exists():
+        c = _store_conn()
+        info.update({k: v for k, v in c.execute("SELECT k, v FROM meta")})
+        tick, bars, newest = c.execute("SELECT COUNT(DISTINCT t), COUNT(*), MAX(d) FROM bars").fetchone()
+        c.close()
+    size = STORE_DB.stat().st_size / 1e6 if STORE_DB.exists() else 0
+    return {"title": "Price store", "sub": "running" if _STORE["busy"] else "idle", "notes": note + [f"Last run: {info['last_run']} ({info.get('last_count', '')})."],
+            "kpis": [kpi("Tickers stored", tick, "num0"), kpi("Daily bars", bars, "num0"), kpi("Newest bar", newest or "-", "text"), kpi("Size MB", size, "num1"),
+                     kpi("Universe now", len(store_universe()), "num0")],
+            "next": ["STORE RUN"], "source": "Saved each weekday after 5:30 PM Eastern by the background worker on the hosted site."}
 
 
 @fn("stats", "Usage stats for the site owner", "STATS", ticker=False, hidden=True)
@@ -3655,6 +4268,8 @@ def warm():
 def check_alerts_once():
     if os.environ.get("RT_MODE", "").strip().lower() == "hosted":
         warm()
+        store_maybe_run()
+        ins_maybe_run()
     users = [None]
     ud = DATA / "users"
     if ud.exists():

@@ -138,6 +138,10 @@ tr:last-child td{border-bottom:none}
 .form input{background:var(--bg);border:1px solid var(--line);border-radius:8px;color:var(--text);font:inherit;padding:8px 10px;outline:none;text-transform:none}
 .form input:focus{border-color:var(--amber)}
 .btn{background:var(--amber);color:#000;border:none;border-radius:8px;padding:9px 16px;font:inherit;font-weight:650;cursor:pointer;white-space:nowrap}.btn:hover{filter:brightness(1.1)}
+.gl{text-decoration:underline dotted;text-underline-offset:3px;cursor:help}.kx{font-size:11px;color:var(--dim);margin-top:6px;line-height:1.35}
+#glpop{position:fixed;z-index:90;max-width:300px;background:var(--panel2);border:1px solid var(--amber);border-radius:8px;padding:10px 12px;font-size:13px;line-height:1.45;color:var(--text);box-shadow:0 10px 30px rgba(0,0,0,.4);display:none}
+.xgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:14px;margin-bottom:16px}.xcol{border:1px solid var(--line);border-radius:var(--r);padding:8px;background:var(--panel2);min-height:200px;overflow:hidden}
+.xh{display:flex;justify-content:space-between;align-items:center;padding:2px 4px 8px;font-size:13px}.xh a{color:var(--amber);text-decoration:none;font-size:12px}
 .lwleg{position:absolute;left:8px;top:4px;z-index:3;font-size:12px;pointer-events:none;line-height:1.5;max-width:calc(100% - 80px)}.lwhint{font-size:11px;margin-top:4px}
 .fresh{font-size:11px;color:var(--dim);margin-left:10px;white-space:nowrap;cursor:help}.fresh .dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px;vertical-align:1px;background:var(--dim)}
 .fresh.live .dot{background:var(--up);box-shadow:0 0 6px var(--up)}.fresh.live{color:var(--up)}.fresh.old .dot{background:var(--amber)}.fresh.stale{color:var(--dn)}.fresh.stale .dot{background:var(--dn)}
@@ -201,7 +205,7 @@ let FN={},ctx='',ctxType='',hist=[],hi=-1,V=[],split=false,pid=0,sel=-1,sugItems
 const EQ=[['DES','Overview'],['GP','Chart'],['FA','Financials'],['DCF','Valuation'],['RV','Peers'],['EE','Estimates'],['ERN','Earnings'],['N','News'],['OMON','Options'],['GEX','Gamma'],['FLOW','Flow']];
 const EQ_MORE=[['VOL','Volatility'],['SEAS','Seasonality'],['INS','Insiders'],['HDS','Holders'],['CF','Filings'],['TXT','Annual report'],['NOTE','Notes']];
 const NONEQ=[['GP','Chart'],['N','News'],['OMON','Options'],['GEX','Gamma'],['FLOW','Flow'],['VOL','Volatility'],['SEAS','Seasonality'],['NOTE','Notes']];let moreOpen=false;
-const NAV=[['Markets'],['MKT','Market overview'],['SCR','Find ideas'],['SCREEN','Stock screener'],['SRCH','Search filings'],['ROT','Sector rotation'],['Macro'],['ECO','Economy'],['YCRV','Interest rates'],['FED','Fed rate path'],['ODDS','Prediction odds'],['COT','Futures positioning'],['AUC','Treasury auctions'],['My stuff'],['PORT','My portfolio'],['WL','Watchlist'],['ALRT','Alerts'],['CAL','Calendar'],['FEED','Latest filings'],['Tools'],['COMP','Compare stocks'],['CORR','Correlation'],['RISK','Position size'],['BOND','Bond calculator'],['OPT','Option calculator'],['Help'],['HELP','How to use this'],['SETTINGS','Settings'],['WHATSNEW',"What's new"],['SUPPORT','Send feedback']];
+const NAV=[['Markets'],['MKT','Market overview'],['SCR','Find ideas'],['SCREEN','Stock screener'],['SRCH','Search filings'],['IBUY','Insider buying'],['ROT','Sector rotation'],['FOLLOW','Following on X'],['Macro'],['ECO','Economy'],['YCRV','Interest rates'],['FED','Fed rate path'],['ODDS','Prediction odds'],['COT','Futures positioning'],['AUC','Treasury auctions'],['WIRE','News wire'],['My stuff'],['PORT','My portfolio'],['WL','Watchlist'],['ALRT','Alerts'],['CAL','Calendar'],['FEED','Latest filings'],['Tools'],['COMP','Compare stocks'],['CORR','Correlation'],['RISK','Position size'],['BOND','Bond calculator'],['OPT','Option calculator'],['Help'],['HELP','How to use this'],['SETTINGS','Settings'],['WHATSNEW',"What's new"],['SUPPORT','Send feedback']];
 const NAME={};EQ.concat(EQ_MORE,NAV.filter(x=>x[1])).forEach(([c,n])=>NAME[c]=n);
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const nf=(v,d)=>Number(v).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
@@ -212,7 +216,7 @@ function fmt(v,f,row){
   if(v===null||v===undefined||v==='')return '<span class="dim">-</span>';
   if(f==='text')return esc(v);if(f==='cmd')return `<span class="cmd">${esc(v)}</span>`;
   if(f==='cmdbtn'){const [l,c]=String(v).split('|');return `<span class="mini" data-run="${esc(c)}">${esc(l)}</span>`;}
-  if(f==='link')return `<a href="${esc(v)}" target="_blank" rel="noopener">open</a>`;
+  if(f==='link'){const i=String(v).indexOf('|');const l=i>0?String(v).slice(0,i):'open',u=i>0?String(v).slice(i+1):String(v);return /^https?:\/\//.test(u)?`<a href="${esc(u)}" target="_blank" rel="noopener">${esc(l)}</a>`:esc(l);}
   if(f==='date')return esc(String(v).slice(0,10));
   if(typeof v!=='number'){const n=Number(v);if(isNaN(n))return esc(v);v=n;}
   if(f==='big')return big(v);if(f==='money')return '$'+nf(v,2);
@@ -234,12 +238,81 @@ function recolor(o){if(!THEME)return o;let j=JSON.stringify(o);
   if(PAPER)j=j.replace(/#e8e6e1/gi,'#111111').replace(/#8f8a80/gi,'#8a8a8a').replace(/#5a554c/gi,'#bdbdbd').replace(/#3ddc84/gi,'#0a8a48').replace(/#ff5f56/gi,'#c2331f').replace(/#444/g,'#bbb');
   const acc=css('--amber');if(THEME==='graphite')j=j.replace(/#e8e6e1/gi,'#77777a');
   return JSON.parse(j.replace(/#ffb000/gi,acc));}
+const GLOSS=[
+[/^PEG/i,'P/E divided by the expected yearly profit growth. Around 1 is often called fair for a growing company; below 1 can mean cheap for its growth.'],
+[/enterprise value/i,'The price to buy the whole company: market cap plus debt minus cash.'],
+[/EV\/Rev/i,'Enterprise value divided by yearly sales.'],
+[/price\/sales/i,'Price divided by yearly sales per share. Useful for companies that are not profitable yet.'],
+[/price\/book/i,'Price divided by net assets per share. Below 1 means the market values the company at less than its accounting net worth.'],
+[/^ROA/i,'Yearly profit divided by everything the company owns. Shows how well it uses its assets.'],
+[/^EBITDA/i,'Earnings before interest, taxes, depreciation and amortization: a rough measure of operating cash profit.'],
+[/earnings growth|EPS growth/i,'How much profit per share grew compared with the year before.'],
+[/^EPS/i,'Earnings per share: yearly profit divided by the number of shares.'],
+[/debt\/equity|debt to equity/i,'Debt divided by shareholders\' money. Above 2 means the company leans heavily on borrowing.'],
+[/current ratio/i,'Short-term assets divided by short-term bills. Below 1 can mean a cash squeeze.'],
+[/payout ratio/i,'Share of profit paid out as dividends. Above 80 to 100% can be hard to sustain.'],
+[/^P\/E|^PE\b|price.?to.?earn/i,'Price divided by yearly profit per share. How many years of today\'s profit you pay for. Lower can mean cheaper, but fast growers usually have a high P/E.'],
+[/EV\/EBITDA/i,'Company value (shares plus debt minus cash) divided by operating profit before depreciation. Used to compare companies with different debt. Lower usually means cheaper.'],
+[/P\/S|price.?to.?sales/i,'Price divided by yearly sales per share. Useful for companies that are not profitable yet.'],
+[/P\/B|price.?to.?book/i,'Price divided by net assets per share. Below 1 means the market values the company at less than its accounting net worth.'],
+[/market cap/i,'Total value of all the company\'s shares: share price times number of shares.'],
+[/FCF yield/i,'Free cash flow divided by market value. Like an interest rate the business earns for shareholders. Higher is better.'],
+[/FCF|free cash/i,'Free cash flow: cash the business brings in after paying for running it and investing in it. The cash that can go to buybacks, dividends or paying down debt.'],
+[/net margin/i,'Profit as a percent of sales. 10% means the company keeps 10 cents of every dollar of sales.'],
+[/operating margin/i,'Profit from the core business, before interest and tax, as a percent of sales.'],
+[/gross margin/i,'Sales minus the direct cost of what was sold, as a percent of sales. Shows pricing power.'],
+[/rev(enue)? growth|sales growth/i,'How much sales grew compared with the year before.'],
+[/return on equity|ROE/i,'Yearly profit divided by shareholders\' money in the business. Above 15% is usually strong.'],
+[/dividend yield|^yield$/i,'Yearly dividend divided by the share price.'],
+[/beta/i,'How much the stock tends to move when the market moves. 1 means with the market, 2 means about twice as much, under 1 means calmer.'],
+[/short % of float|short interest/i,'Share of tradable shares that are sold short (bets the price falls). Above 20% is high and can lead to a short squeeze if the price rises.'],
+[/days to cover/i,'How many days of normal trading it would take short sellers to buy back their shares. Higher means a squeeze could be sharper.'],
+[/float/i,'Shares that can actually trade, leaving out shares locked up by insiders.'],
+[/held by insiders/i,'Percent of shares owned by executives, directors and big founders.'],
+[/held by institutions/i,'Percent of shares owned by funds, banks and other big investors.'],
+[/RSI/i,'Relative Strength Index, 0 to 100. Above 70 is often called overbought, below 30 oversold. A gauge of recent momentum, not a buy or sell signal by itself.'],
+[/vs (50|200)d avg|50d avg|200d avg/i,'How far the price is above or below its average over the last 50 or 200 trading days. The 200-day is a common line between an uptrend and a downtrend.'],
+[/max drawdown|lowest point/i,'The biggest fall from a high point to a later low. Shows how painful the worst stretch was.'],
+[/volatility|realized vol/i,'How much the price has been swinging, as a yearly percent. Higher means bigger daily moves both ways.'],
+[/ATM IV|implied vol|^IV/i,'Implied volatility: how big a yearly move options traders are pricing in. Higher means options are expensive and traders expect big moves.'],
+[/implied minus realized/i,'Options pricing compared with how much the stock actually moves. Positive means options look expensive compared with real moves.'],
+[/skew/i,'How much more traders pay for downside protection (puts) than upside bets (calls). Higher means more fear of a drop.'],
+[/implied move|move options are pricing|move implied/i,'The size of the up or down move options are pricing in for that date, worked out from the at-the-money straddle price.'],
+[/average past move|biggest past move|last reaction/i,'How much the stock moved on past earnings days, up or down.'],
+[/beat rate/i,'How often the company reported profit above what analysts expected.'],
+[/gamma flip/i,'The price where dealers\' hedging switches. Above it they tend to calm moves down; below it they tend to make moves bigger.'],
+[/call wall/i,'The strike above the price with the most call gamma. It often acts like a ceiling that is hard to break in the short term.'],
+[/put wall/i,'The strike below the price with the most put gamma. It often acts like a floor in the short term.'],
+[/net gamma/i,'Roughly how many dollars of stock dealers would buy or sell for each 1% move. Positive tends to calm the market, negative tends to make it swing more.'],
+[/put\/call/i,'Puts divided by calls. Above 1 means more puts (protection or bearish bets) than calls. Very high readings often show fear.'],
+[/open interest/i,'How many option contracts are still open, not yet closed or expired.'],
+[/^delta/i,'How much an option\'s price moves for a $1 move in the stock.'],[/^gamma$/i,'How fast an option\'s delta changes as the stock moves.'],
+[/theta/i,'How much value an option loses each day from time passing.'],[/vega/i,'How much an option\'s price changes for a 1 point change in implied volatility.'],
+[/WACC|discount rate/i,'The yearly return investors demand from the company, used to turn future cash into today\'s value. Higher means a lower fair value.'],
+[/terminal growth/i,'How fast cash flow is assumed to grow forever after the forecast years. Usually set near long-run inflation, 2 to 3%.'],
+[/fair value/i,'What the share would be worth if your growth and discount-rate inputs turn out right. Only as good as the inputs.'],
+[/upside/i,'How far the fair value or analyst target is above today\'s price.'],
+[/duration/i,'How much a bond\'s price changes when interest rates move. A duration of 7 means roughly a 7% price drop if rates rise 1 point.'],
+[/convexity/i,'How duration itself changes as rates move. Higher convexity is good for the bond owner.'],
+[/2s10s|3m10y|5s30s/i,'The gap between two Treasury yields. When short-term yields are higher than long-term (a negative number) the curve is inverted, which has often come before recessions.'],
+[/10Y|2Y|30Y/i,'The yield on that US Treasury bond: what the government pays to borrow for that long. It drives mortgage rates and how stocks are valued.'],
+[/fed funds/i,'The Federal Reserve\'s main interest rate, what banks charge each other overnight. It sets the tone for every other rate.'],
+[/quarter.point|priced/i,'How many quarter-point rate cuts (or hikes) futures traders expect by that date.'],
+[/speculators net|spec (longs|shorts)/i,'How many futures contracts hedge funds and other speculators hold long minus short, from the government\'s weekly report.'],
+[/commercials net/i,'Positions of businesses that use the commodity (producers and users), who mostly hedge.'],
+[/leading|weakening|improving|lagging/i,'Sector rotation phases. Improving: behind the market but catching up. Leading: ahead and gaining. Weakening: ahead but losing steam. Lagging: behind and losing.'],
+[/P&L|total change/i,'Profit and loss: how much you have made or lost.'],
+[/risk per contract|total risk|stop as %/i,'How much you lose if the price reaches your stop.'],
+[/^revenue|^sales$|revenue \(TTM\)/i,'Money the company took in from customers before any costs.'],
+];
+function glossFor(label){for(const [re,t] of GLOSS)if(re.test(label))return t;return '';}
+function xLoad(){if(window.twttr&&twttr.widgets){twttr.widgets.load();return;}if(document.getElementById('xwjs'))return;const sc=document.createElement('script');sc.id='xwjs';sc.async=true;sc.src='https://platform.twitter.com/widgets.js';document.head.appendChild(sc);}
 function lwTime(x){return x.length>10?Math.floor(Date.parse(x.replace(' ','T')+':00Z')/1000):x;}
 function lwChart(id,b){const LW=window.LightweightCharts,el=$(id),tr=recolor(b.traces),lay=b.layout||{};
   const touch=matchMedia('(pointer: coarse)').matches;const intra=(tr[0].x[0]||'').length>10;
   const ch=LW.createChart(el,{autoSize:true,layout:{background:{type:'solid',color:'transparent'},textColor:css('--dim'),fontFamily:'Segoe UI,Arial,sans-serif',fontSize:12,panes:{separatorColor:css('--line')}},
-    grid:{vertLines:{color:css('--grid')},horzLines:{color:css('--grid')}},rightPriceScale:{borderColor:css('--line'),mode:(lay.yaxis||{}).type==='log'?1:0},
-    timeScale:{borderColor:css('--line'),timeVisible:intra,secondsVisible:false,rightOffset:4},crosshair:{mode:0},
+    grid:{vertLines:{color:css('--grid')},horzLines:{color:css('--grid')}},rightPriceScale:{borderColor:css('--line'),mode:(lay.yaxis||{}).type==='log'?1:0,scaleMargins:{top:.06,bottom:.26}},
+    timeScale:{borderColor:css('--line'),timeVisible:intra,secondsVisible:false,rightOffset:3,fixLeftEdge:true,fixRightEdge:true,lockVisibleTimeRangeOnResize:true},crosshair:{mode:0},
     handleScroll:{mouseWheel:true,pressedMouseMove:true,horzTouchDrag:true,vertTouchDrag:false},handleScale:{mouseWheel:true,pinch:true,axisPressedMouseMove:true,axisDoubleClickReset:true}});
   const lineStyle=d=>d==='dot'?1:d==='dash'?2:0;let main=null,lower=false;const leg=$(id+'_l');const legSeries=[];
   const pts=(t,ys)=>t.x.map((x,i)=>ys[i]==null||isNaN(ys[i])?{time:lwTime(x)}:{time:lwTime(x),value:+ys[i]});
@@ -247,7 +320,7 @@ function lwChart(id,b){const LW=window.LightweightCharts,el=$(id),tr=recolor(b.t
     if(t.type==='candlestick'){main=ch.addSeries(LW.CandlestickSeries,{upColor:css('--up'),downColor:css('--dn'),borderVisible:false,wickUpColor:css('--up'),wickDownColor:css('--dn')},0);
       main.setData(t.x.map((x,i)=>t.close[i]==null?{time:lwTime(x)}:{time:lwTime(x),open:t.open[i],high:t.high[i],low:t.low[i],close:t.close[i]}));legSeries.push([t.name,main,'ohlc']);return;}
     if(t.type==='bar'&&t.yaxis==='y2'){const s_=ch.addSeries(LW.HistogramSeries,{priceScaleId:'vol',priceFormat:{type:'volume'},lastValueVisible:false,priceLineVisible:false},0);
-      s_.priceScale().applyOptions({scaleMargins:{top:.82,bottom:0}});const cols=(t.marker||{}).color;
+      s_.priceScale().applyOptions({scaleMargins:{top:.8,bottom:0}});const cols=(t.marker||{}).color;
       s_.setData(t.x.map((x,i)=>t.y[i]==null?{time:lwTime(x)}:{time:lwTime(x),value:+t.y[i],color:Array.isArray(cols)?cols[i]:undefined}));return;}
     if(t.type==='bar'){const s_=ch.addSeries(LW.HistogramSeries,{lastValueVisible:false,priceLineVisible:false},pane);const cols=(t.marker||{}).color;
       s_.setData(t.x.map((x,i)=>t.y[i]==null?{time:lwTime(x)}:{time:lwTime(x),value:+t.y[i],color:Array.isArray(cols)?cols[i]:undefined}));legSeries.push([t.name,s_,'v']);return;}
@@ -278,15 +351,18 @@ function renderBlock(b,charts){
   if(b.type==='chart'){const id='c'+(++pid);charts.push([id,b]);if(b.kind==='price'&&window.LightweightCharts)return `${title}<div class="lwwrap" style="position:relative"><div class="lwleg" id="${id}_l"></div><div id="${id}" style="height:${(b.h||320)+60}px"></div><div class="lwhint dim">${matchMedia('(pointer: coarse)').matches?'Pinch to zoom, swipe sideways to move, double-tap to reset.':'Scroll to zoom, drag to move, drag the price axis to stretch it, double-click to reset.'}</div></div>`;return `${title}<div id="${id}" style="height:${b.h||320}px"></div>`;}
   if(b.type==='text')return `${title}<div class="txt${b.mono?' mono':''}">${esc(b.text)}</div>`;
   if(b.type==='embed')return `${title}<div style="display:flex;flex-wrap:wrap;gap:10px;margin:6px 0 14px">${b.items.filter(i=>String(i.src).startsWith('https://embed.polymarket.com/')).map(i=>`<iframe title="${esc(i.title||'')}" src="${esc(i.src)}" width="400" height="300" frameborder="0" scrolling="no" loading="lazy" referrerpolicy="no-referrer" style="max-width:100%;border-radius:10px"></iframe>`).join('')}</div>`;
+  if(b.type==='xembed'){if(!b.handles.length)return '<div class="note">You are not following anyone yet. Add an account below.</div>';
+    setTimeout(xLoad,50);return `<div class="xgrid">${b.handles.map(h=>`<div class="xcol"><div class="xh"><b>@${esc(h)}</b><a href="https://x.com/${encodeURIComponent(h)}" target="_blank" rel="noopener">Open on X</a></div><a class="twitter-timeline" data-theme="${PAPER?'light':'dark'}" data-height="560" data-dnt="true" data-chrome="noheader nofooter transparent" href="https://twitter.com/${encodeURIComponent(h)}?ref_src=twsrc%5Etfw">Loading posts from @${esc(h)}...</a></div>`).join('')}</div>`;}
   if(b.type==='links')return title+b.items.map(i=>`<div class="lnk"><a href="${esc(i.url)}" target="_blank" rel="noopener">${esc(i.title)}</a><div class="m">${esc(i.meta||'')}</div>${i.text?`<div class="x">${esc(i.text)}</div>`:''}</div>`).join('');
   if(b.type==='form')return `<form class="form" data-cmd="${esc(b.cmd)}">${b.fields.map(f=>`<label>${esc(f.label)}<input name="${esc(f.k)}" value="${esc(f.v||'')}" autocomplete="off"></label>`).join('')}<button class="btn" type="submit">${esc(b.button||'Go')}</button></form>`;
   if(b.type==='table'){
     if(!b.rows||!b.rows.length)return `${title}<div class="dim">Nothing to show.</div>`;
     const cid='t'+(++pid);TB[cid]=b;
-    let h=`${title}${b.rows.length>=4?`<div class="csvl noprint"><span data-csv="${cid}" title="Download this table as a spreadsheet file">Download CSV</span></div>`:''}<table><tr>${b.cols.map((c,i)=>`<th class="${LEFT[c.fmt]||i===0?'l':''}">${esc(c.label)}</th>`).join('')}</tr>`;
+    let h=`${title}${b.rows.length>=4?`<div class="csvl noprint"><span data-csv="${cid}" title="Download this table as a spreadsheet file">Download CSV</span></div>`:''}<table><tr>${b.cols.map((c,i)=>{const gl=c.label&&c.fmt!=='text'&&c.fmt!=='cmd'?glossFor(c.label):'';return `<th class="${LEFT[c.fmt]||i===0?'l':''}"><span${gl?` class="gl" data-gl="${esc(gl)}" title="${esc(gl)}"`:''}>${esc(c.label)}</span></th>`;}).join('')}</tr>`;
     b.rows.forEach(r=>{h+=`<tr class="${r._cls||''}${r._cmd?' click':''}"${r._cmd?` data-cmd="${esc(r._cmd)}"`:''}>`+b.cols.map((c,i)=>{
       const left=LEFT[c.fmt]||i===0;const pad=i===0&&r._indent?` style="padding-left:${10+r._indent*18}px"`:'';
-      return `<td class="${left?'l':''}${c.fmt==='text'&&i>0&&String(r[c.k]||'').length>46?' w':''}"${pad}>${fmt(r[c.k],c.fmt,r)}</td>`;}).join('')+'</tr>';});
+      const kv=i===0&&b.cols.length<=3&&typeof r[c.k]==='string'&&r[c.k].length<34;const gl=kv?glossFor(r[c.k]):'';
+      return `<td class="${left?'l':''}${c.fmt==='text'&&i>0&&String(r[c.k]||'').length>46?' w':''}"${pad}>${gl?`<span class="gl" data-gl="${esc(gl)}" title="${esc(gl)}">${fmt(r[c.k],c.fmt,r)}</span>`:fmt(r[c.k],c.fmt,r)}</td>`;}).join('')+'</tr>';});
     return h+'</table>';}
   return '';}
 function save(){try{localStorage.setItem('rt_ws3',JSON.stringify({ctx,ctxType,split,views:V.map(p=>({fn:p.fn,t:p.t,a:p.a,params:p.params}))}));}catch(e){}}
@@ -312,8 +388,8 @@ function tabsBar(){const cur=V.length?V[V.length-1].fn:'';const list=(ctxType&&c
   document.querySelectorAll('nav .i').forEach(i=>i.classList.toggle('on',i.dataset.f===cur));document.querySelectorAll('nav .grp').forEach(g=>g.classList.toggle('has',!!g.querySelector('.i.on')));}
 function setCtx(t){if(t&&t!==ctx){ctx=t;ctxType='';$('s_nm').textContent=t;$('s_tk').textContent='';$('s_px').textContent='';$('s_ch').textContent='';header();}}
 function mk(p){const el=document.createElement('div');el.className='panel';p.el=el;
-  el.innerHTML=`<div class="ptitle"><div><span class="t"></span><span class="sub"></span><span class="fresh" style="display:none"></span></div><div class="btns"><span data-a="s" title="Copy a link to this page">Share</span><span data-a="r">Refresh</span><span data-a="x">Close</span></div></div><div class="pbody"><span class="dim">Loading...</span></div>`;
-  el.querySelector('.btns').onclick=e=>{const a=e.target.dataset.a;if(a==='r')load(p);if(a==='x')closeView(p);
+  el.innerHTML=`<div class="ptitle"><div><span class="t"></span><span class="sub"></span><span class="fresh" style="display:none"></span></div><div class="btns">${window.RT_DISCORD?'<span data-a="d" title="Post this page to the Discord server">Discord</span>':''}<span data-a="s" title="Copy a link to this page">Share</span><span data-a="r">Refresh</span><span data-a="x">Close</span></div></div><div class="pbody"><span class="dim">Loading...</span></div>`;
+  el.querySelector('.btns').onclick=e=>{const a=e.target.dataset.a;if(a==='r')load(p);if(a==='x')closeView(p);if(a==='d')shareDiscord(p,e.target);
     if(a==='s'){const cmd=p.fn==='HELP'?'HELP':((p.t?p.t+' ':'')+p.fn+(p.a?' '+p.a:''));const u=location.origin+'/?q='+encodeURIComponent(cmd);const sp=e.target;const done=m=>{sp.textContent=m;setTimeout(()=>sp.textContent='Share',1600);};
       (navigator.clipboard?navigator.clipboard.writeText(u):Promise.reject()).then(()=>done('Link copied'),()=>{prompt('Copy this link',u);});}};
   el.addEventListener('mousedown',()=>{if(split&&V.indexOf(p)===0&&V.length===2){/* clicking left pane keeps right as target */}});
@@ -333,7 +409,9 @@ async function load(p){
   p.el.querySelector('.t').textContent=title(p,d);{const n_=(NAME[p.fn]||'').toLowerCase(),s_=(d.sub||'');p.el.querySelector('.sub').textContent=(s_.toLowerCase()===n_||n_.includes(s_.toLowerCase()))?'':s_;}
   const charts=[];let h='';
   if(d.tabs&&d.tabs.length)h+=`<div class="tabsrow">${d.tabs.map(t=>`<div class="tabs">${t.options.map(o=>`<span class="tab${o===t.current?' on':''}" data-p="${esc(t.param)}" data-v="${esc(o)}">${esc(LABEL[o]||o)}</span>`).join('')}</div>`).join('')}</div>`;
-  const K=d.kpis&&d.kpis.length?`<div class="kpis">${d.kpis.map(k=>`<div class="kpi"><div class="k">${esc(k.k)}</div><div class="v">${fmt(k.v,k.fmt||'num2')}</div></div>`).join('')}</div>`:'';
+  const BEG=PREFS.beginner==='on';
+  const K=d.kpis&&d.kpis.length?`<div class="kpis">${d.kpis.map(k=>{const gl=glossFor(k.k);return `<div class="kpi"><div class="k${gl?' gl':''}"${gl?` data-gl="${esc(gl)}" title="${esc(gl)}"`:''}>${esc(k.k)}</div><div class="v">${fmt(k.v,k.fmt||'num2')}</div>${BEG&&gl?`<div class="kx">${esc(gl)}</div>`:''}</div>`;}).join('')}</div>`:'';
+  if(BEG&&FN[p.fn])h+=`<div class="note beg"><b>What this page is for:</b> ${esc(FN[p.fn].desc)}</div>`;
   if(!d.kpis_after)h+=K;
   (d.notes||[]).forEach(n=>h+=`<div class="note">${esc(n)}</div>`);
   (d.blocks||[]).forEach((b,i)=>{h+=renderBlock(b,charts);if(d.kpis_after&&i===0)h+=K;});
@@ -412,6 +490,8 @@ function help(){const p={fn:'HELP',t:'',a:'',params:{}};mk(p);views.querySelecto
   ${row('Find ideas','Ready-made lists such as top gainers, most active and most-shorted stocks.','SCR')}
   ${row('Stock screener','Filter every US-listed company on sales growth, margins and cash. Six ready views, or build your own and give it a name to keep it as a tab.','SCREEN')}
   ${row('Search filings','Find any word or phrase inside SEC filings, for all companies or one.','SRCH going concern')}
+  ${row('Insider buying','Every recent open-market purchase by company insiders across the market, plus cluster buys and CEO buys.','IBUY')}
+  ${row('Following on X','Posts from The Kobeissi Letter, Unusual Whales, Watcher Guru and BRICS News. Add your own accounts.','FOLLOW')}
   ${row('Sector rotation','Which sectors are beating the S&amp;P 500 and which are turning up or rolling over.','ROT')}
   <tr><th class="l" colspan="3">Macro</th></tr>
   ${row('Economy','Fed interest rate, inflation and jobs numbers.','ECO')}
@@ -419,6 +499,7 @@ function help(){const p={fn:'HELP',t:'',a:'',params:{}};mk(p);views.querySelecto
   ${row('Fed rate path','What futures are pricing for Fed cuts or hikes, month by month.','FED')}
   ${row('Prediction odds','Live prediction-market odds on the Fed, the economy and markets.','ODDS')}
   ${row('Futures positioning','Who is long and short NQ, ES, gold, oil, Treasuries and more, from the weekly CFTC report.','COT')}
+  ${row('News wire','Press releases straight from the Fed, SEC, the government economic data office and the CFTC.','WIRE')}
   ${row('Treasury auctions','Upcoming auctions and how much demand the last ones saw.','AUC')}
   <tr><th class="l" colspan="3">My stuff</th></tr>
   ${row('My portfolio','Your holdings, profit and loss, and risk. Add positions right on the page.','PORT')}
@@ -437,7 +518,7 @@ function help(){const p={fn:'HELP',t:'',a:'',params:{}};mk(p);views.querySelecto
 
   <h2>Typing shortcuts (optional)</h2>
   <div>You never have to type codes, but they are faster. Type a ticker and a code, then Enter. Once a company is open, the code alone works.</div>
-  <table style="margin-top:6px">${[['AAPL DES','Overview'],['AAPL GP 5Y','5-year chart'],['AAPL GP 6M MACD','6-month chart with MACD'],['AAPL GP 1Y VS QQQ','AAPL against QQQ on one chart'],['ROT','Sector rotation'],['AAPL FA','Financials'],['META DCF 9 12 2.5','Fair value with 9% WACC, 12% growth, 2.5% long-run growth'],['SPY GEX','Gamma levels for SPY'],['AAPL ERN','Earnings moves'],['RISK MNQ 25 200','Contracts for a 25-point stop and $200 of risk'],['AAPL MSFT NVDA COMP','Compare three stocks'],
+  <table style="margin-top:6px">${[['AAPL DES','Overview'],['AAPL GP 5Y','5-year chart'],['AAPL GP 6M MACD','6-month chart with MACD'],['AAPL GP 1Y VS QQQ','AAPL against QQQ on one chart'],['ROT','Sector rotation'],['FOLLOW','Following on X'],['AAPL FA','Financials'],['META DCF 9 12 2.5','Fair value with 9% WACC, 12% growth, 2.5% long-run growth'],['SPY GEX','Gamma levels for SPY'],['AAPL ERN','Earnings moves'],['RISK MNQ 25 200','Contracts for a 25-point stop and $200 of risk'],['AAPL MSFT NVDA COMP','Compare three stocks'],
     ['AAPL RV MSFT GOOGL','Peers of your choosing'],['AAPL ALRT 300','Alert me when Apple crosses 300'],['AAPL NOTE strong quarter','Save a note'],['NQ=F','Nasdaq futures chart'],['HOME','Back to the home screen'],['/HELP','This guide']]
     .map(([c,e])=>`<tr><td><kbd>${c}</kbd></td><td>${e}</td></tr>`).join('')}</table>
 
@@ -488,6 +569,12 @@ function fresh(p){const el=p.el&&p.el.querySelector('.fresh');if(!el)return;if(!
   else if(s_<180){cls='live';txt='Live · '+age;}else{cls='old';txt='Delayed · '+age;}
   el.className='fresh '+cls;el.innerHTML='<span class="dot"></span>'+esc(txt);el.style.display='';
   el.title='When this page last got fresh data. Prices come from Yahoo: US stocks are close to real time, futures and some indexes can lag 10 to 15 minutes. Tap Refresh to update.';}
+async function panelImage(p){try{if(p.lw&&p.lw[0])return p.lw[0].takeScreenshot().toDataURL('image/png');
+  const g=p.el.querySelector('.js-plotly-plot');if(g)return await Plotly.toImage(g,{format:'png',width:1100,height:Math.max(360,g.offsetHeight)});}catch(e){}return '';}
+async function shareDiscord(p,btn){const note=prompt('Post this to the Discord server. Add a short comment (optional):','');if(note===null)return;
+  btn.textContent='Posting...';const cmd=p.fn==='HELP'?'HELP':((p.t?p.t+' ':'')+p.fn+(p.a?' '+p.a:''));
+  let d={};try{const r=await fetch('/api/share/discord',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({title:p.el.querySelector('.t').textContent,cmd,note,image:await panelImage(p)})});d=await r.json().catch(()=>({}));}catch(e){d={error:'Could not reach the server.'};}
+  btn.textContent=d.ok?'Posted':'Not posted';if(d.error)alert(d.error);setTimeout(()=>btn.textContent='Discord',2000);}
 function settings(){const p={fn:'SETTINGS',t:'',a:'',params:{}};mk(p);views.querySelector('.home')?.remove();V.forEach(x=>x.el.remove());V=[p];split=false;views.classList.remove('split');views.appendChild(p.el);
   p.el.querySelector('.t').textContent='Settings';p.el.querySelector('.sub').textContent='';p.el.querySelector('[data-a="r"]').style.display='none';
   const opt=(list,cur)=>list.map(([v,n])=>`<option value="${esc(v)}"${v===cur?' selected':''}>${esc(n)}</option>`).join('');
@@ -499,6 +586,7 @@ function settings(){const p={fn:'SETTINGS',t:'',a:'',params:{}};mk(p);views.quer
   <div class="row"><span>Look</span><select id="s_look">${opt(Object.entries(LOOKS).map(([k,v])=>[k,v[0]]),LOOK)}</select></div>
   <div class="row"><span>When I open the terminal</span><select id="s_start">${opt(starts,PREFS.start||'last')}</select></div>
   <div class="row"><span>Charts open with</span><select id="s_add">${opt(adds,PREFS.chart_add||'')}</select></div>
+  <div class="row"><span>Beginner mode</span><select id="s_beg">${opt([['off','Off'],['on','On: explain every number and page']],PREFS.beginner||'off')}</select><span class="dim">Tip: tap or hover any underlined label for its meaning.</span></div>
   <div class="row"><span>Moving price strip</span><select id="s_strip">${opt([['on','Show'],['off','Hide']],PREFS.strip||'on')}</select></div>
   <div class="row"><span>Headline crawl</span><select id="s_news">${opt([['on','Show'],['off','Hide']],PREFS.news||'on')}</select></div>
   <div class="msg" id="s_m1"></div>
@@ -519,6 +607,7 @@ function settings(){const p={fn:'SETTINGS',t:'',a:'',params:{}};mk(p);views.quer
   $('s_look').onchange=e=>{$('look').value=e.target.value;$('look').onchange({target:e.target});m1.textContent='Saved.';};
   $('s_start').onchange=e=>{savePref({start:e.target.value});m1.textContent='Saved. This is what opens next time.';};
   $('s_add').onchange=e=>{savePref({chart_add:e.target.value});m1.textContent='Saved. New charts open with this.';};
+  $('s_beg').onchange=e=>{savePref({beginner:e.target.value});m1.textContent=e.target.value==='on'?'Beginner mode on. Pages now explain themselves.':'Beginner mode off.';};
   $('s_strip').onchange=e=>{savePref({strip:e.target.value});m1.textContent='Saved.';if(e.target.value!=='off')tick();};
   $('s_news').onchange=e=>{savePref({news:e.target.value});newsKey='';m1.textContent='Saved.';if(e.target.value!=='off')tick();};
   const say=(el,d)=>{el.textContent=d.error?d.error.replace(/^(ValueError|RuntimeError): /,''):((d.notes||[])[0]||'Done.');};
@@ -573,6 +662,9 @@ function crawl(n){const el=$('crawl');if(!n||!n.length){el.style.display='none';
 $('strip').onclick=e=>{const q=e.target.closest('.q');if(q&&q.dataset.t)run(q.dataset.t+' GP');};
 async function tick(){try{const d=await call('tape',{});if(d.quotes)strip(d.quotes);crawl(d.news);}catch(e){if(!tapeKey)$('strip').innerHTML='<div class="q dim">prices unavailable, retrying</div>';setTimeout(tick,8000);}header();}
 document.addEventListener('click',e=>{
+  const gq=e.target.closest('.gl');const pop=$('glpop')||(()=>{const d=document.createElement('div');d.id='glpop';document.body.appendChild(d);return d;})();
+  if(gq){const r_=gq.getBoundingClientRect();pop.textContent=gq.dataset.gl;pop.style.display='block';pop.style.left=Math.max(8,Math.min(innerWidth-310,r_.left))+'px';pop.style.top=(r_.bottom+6)+'px';e.stopPropagation();return;}
+  pop.style.display='none';
   const r=e.target.closest('[data-run]');if(r){run(r.dataset.run);return;}
   const st=e.target.closest('.stab');if(st){if(st.dataset.split)return toggleSplit();if(st.dataset.more){moreOpen=!moreOpen;return tabsBar();}return run((ctx?ctx+' ':'')+st.dataset.f);}
   const ni=e.target.closest('nav .i');if(ni){return run(ni.dataset.f==='COMP'&&ctx?`${ctx} SPY COMP`:ni.dataset.f);}
