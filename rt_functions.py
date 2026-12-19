@@ -129,14 +129,14 @@ def cached(key, ttl, f, disk=False):
         now = time.time()
         cap = int(os.environ.get("RT_CACHE_ITEMS", "2500") or 2500)  # per worker; lower = less memory, more refetching
         if len(S.CACHE) > cap:
-            for k_ in sorted(S.CACHE, key=lambda k__: S.CACHE[k__][0])[:cap // 3]:
+            for k_, _v in sorted(list(S.CACHE.items()), key=lambda kv: kv[1][0])[:cap // 3]:
                 S.CACHE.pop(k_, None)
         S.CACHE[key] = (now, val)
         _note_age(now, ttl)
         if path is not None:
             try:
                 path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(json.dumps({"t": now, "v": val}), encoding="utf-8")
+                wjson(path, {"t": now, "v": val})
             except Exception:
                 pass
         return val
@@ -145,10 +145,44 @@ def cached(key, ttl, f, disk=False):
             lk.release()
 
 
+import re as _re
+TICKER_RE = _re.compile(r"[A-Z0-9.\-^=&/]{1,20}")
+
+
+def wjson(path, obj, **kw):
+    """Write JSON so another worker never reads a half-written file."""
+    path = pathlib.Path(path)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    tmp.write_text(json.dumps(obj, **kw), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+import contextlib as _ctx
+
+
+@_ctx.contextmanager
+def ulock(name="alerts"):
+    """Lock one user's file across all workers (no effect on other users)."""
+    try:
+        import fcntl
+    except ImportError:  # Windows PC: one process, the shared lock is enough
+        with S.LOCK:
+            yield
+        return
+    with open(udir() / f".{name}.lock", "a") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fh, fcntl.LOCK_UN)
+
+
 def T(t):
     t = (t or "").upper().strip()
     if not t:
         raise ValueError("Type a ticker first, for example AAPL DES")
+    if not TICKER_RE.fullmatch(t):
+        raise ValueError("That does not look like a ticker. Use letters and numbers, for example AAPL or BRK-B.")
     return t
 
 
@@ -266,7 +300,7 @@ def info(t):
             pass
     elif d:
         try:
-            path.write_text(json.dumps(d), encoding="utf-8")
+            wjson(path, d)
         except Exception:
             pass
     S.CACHE[key] = (now, d, ttl)
@@ -625,7 +659,7 @@ def gp(t="", a="", period="", view="CANDLE", add="", vs="", **kw):
     shapes_gp = []
     if add == "EARNINGS" and not intra:
         try:
-            ed = cached(("erndates", t), 6 * 3600, lambda: [[pd.Timestamp(ts).strftime("%Y-%m-%d"), 0, None, None, None] for ts in yft(t).get_earnings_dates(limit=20).index])
+            ed = cached(("erndates_gp", t), 6 * 3600, lambda: [[pd.Timestamp(ts).strftime("%Y-%m-%d"), 0, None, None, None] for ts in yft(t).get_earnings_dates(limit=20).index])
         except Exception:
             ed = []
         shown = [e[0] for e in ed if x[0] <= e[0] <= x[-1]]
@@ -716,7 +750,8 @@ def comp(t="", a="", period="", tickers="", **kw):
                      "ytd": ytd(full), "y1": ret(full, 252), "vol": float(dr.std() * math.sqrt(252) * 100) if len(dr) > 20 else None,
                      "dd": float((full.tail(252) / full.tail(252).cummax() - 1).min() * 100), "_cmd": f"{nm} DES"})
     rows.sort(key=lambda r: -(r["p"] or -1e9))
-    corr = px[names].pct_change().tail(252).corr().round(2) if len(names) <= 8 else None
+    okn = [n_ for n_ in names if n_ in px.columns and not px[n_].dropna().empty]
+    corr = px[okn].pct_change().tail(252).corr().round(2) if 2 <= len(okn) <= 8 else None
     blocks = [form("{tickers} COMP", [("tickers", "Tickers to compare (separated by spaces)", " ".join(names))], "Compare"),
               chart(traces, {"showlegend": True, "legend": {"orientation": "h", "y": 1.08}, "yaxis": {"title": "start = 100"}}, 420),
               table(rows, [("t", "Ticker", "cmd"), ("last", "Last", "num2"), ("p", period, "spct1"), ("m1", "1M", "spct1"), ("m3", "3M", "spct1"),
@@ -768,8 +803,8 @@ def wls_load():
 
 
 def wls_save(d):
-    wls_file().write_text(json.dumps(d), encoding="utf-8")
-    wl_file().write_text(json.dumps(d["lists"][d["active"]]), encoding="utf-8")
+    wjson(wls_file(), d)
+    wjson(wl_file(), d["lists"][d["active"]])
 
 
 def wl_load():
@@ -1490,6 +1525,10 @@ def note(t="", a="", text="", **kw):
     t = T(t)
     p = notes_dir() / (("".join(ch for ch in t if ch.isalnum() or ch in "-_.^=")) + ".md")
     add = (text or kw.get("raw") or "").strip()
+    if len(add) > 2000:
+        raise ValueError("Notes can be up to 2,000 characters at a time.")
+    if add and p.exists() and p.stat().st_size > 200_000:
+        raise ValueError("This note is full (200 KB). Start a new one on another ticker or trim it.")
     if add:
         with p.open("a", encoding="utf-8") as f:
             f.write(f"- {dt.datetime.now():%Y-%m-%d %H:%M}  {add}\n")
@@ -2226,7 +2265,7 @@ def port(t="", a="", **kw):
         return {"title": "PORT", "sub": "my portfolio", "blocks": [pform, {"type": "text", "text": "No positions yet. Add your first one above: ticker, number of shares, and what you paid per share."}], "source": ""}
     names = pf["ticker"].tolist()
     px = closes(names, "2y").ffill()
-    bad = [n_ for n_ in names if n_ not in px.columns or px[n_].dropna().empty]
+    bad = [n_ for n_ in names if n_ not in px.columns or px[n_].dropna().size < 2]
     if bad:
         pf = pf[~pf["ticker"].isin(bad)]
         names = pf["ticker"].tolist()
@@ -2395,7 +2434,7 @@ def support(t="", a="", text="", **kw):
             out["notes"].append("A short form just opened in your browser with your text filled in. Press Send feedback there to finish.")
             blocks.append({"type": "links", "items": [{"title": "Form did not open? Click here", "url": full, "meta": "Opens the feedback form"}]})
         else:
-            out["notes"].append("Saved on this PC (data\\support\\sent.md). No feedback form is connected to this copy.")
+            out["notes"].append("Saved. The site owner reads these." if os.environ.get("RT_MODE") == "hosted" else "Saved on this PC (data\\support\\sent.md). No feedback form is connected to this copy.")
     blocks.append({"type": "text", "text": "Only what you type in the form is sent. Nothing about your portfolio, notes or settings is included."})
     if repo:
         blocks.append({"type": "links", "items": [{"title": "Prefer GitHub? Open an issue", "url": f"https://github.com/{repo}/issues/new", "meta": repo}]})
@@ -2748,9 +2787,31 @@ def econ_dates(days=60):
     return cached(("fredrel2", days), 6 * 3600, load, disk=True)
 
 
+def earn_rows(t):
+    df = yft(t).get_earnings_dates(limit=20)
+    out = []
+    for ts, row in df.iterrows():
+        ts = pd.Timestamp(ts)
+        out.append([ts.strftime("%Y-%m-%d"), int(ts.hour), num(row.get("EPS Estimate")), num(row.get("Reported EPS")), num(row.get("Surprise(%)"))])
+    return out
+
+
+def earn_session(t):
+    """Before open / After close, from when the company reported in the past (Yahoo times)."""
+    try:
+        h = cached(("erndates", t), 6 * 3600, lambda: earn_rows(t), disk=True)
+    except Exception:
+        h = []
+    hours = [r[1] for r in (h or []) if r and len(r) > 1 and r[1] is not None][:6]
+    if not hours:
+        return "Time TBA"
+    late = sum(1 for x in hours if x >= 13)
+    return "After close" if late * 2 >= len(hours) else "Before open"
+
+
 @fn("cal", "Calendar: earnings for your stocks, Fed meetings, data releases, auctions", "CAL", ticker=False, group="Portfolio")
 def cal(t="", a="", show="", **kw):
-    opts = ["Everything", "High impact only", "My earnings", "Economy"]
+    opts = ["Everything", "High impact + your earnings", "My earnings", "Economy"]
     show = show if show in opts else "Everything"
     today = dt.date.today()
     end = today + dt.timedelta(days=60)
@@ -2761,7 +2822,7 @@ def cal(t="", a="", show="", **kw):
         with ThreadPoolExecutor(4) as ex:
             for n_, d_ in zip(names, ex.map(earnings_date, names)):
                 if d_ and today.isoformat() <= d_ <= end.isoformat():
-                    rows.append({"date": d_, "what": f"{n_} earnings", "kind": "Earnings", "imp": "Your stock", "time": "", "go": f"open|{n_} ERN"})
+                    rows.append({"date": d_, "what": f"{n_} earnings", "kind": "Earnings", "imp": "Your stock", "time": earn_session(n_), "go": f"open|{n_} ERN"})
     if show != "My earnings":
         try:
             rows += [{"date": d_, "what": "Fed interest rate decision", "kind": "Fed", "imp": "High", "time": "2:00 PM", "go": "rate path|FED"}
@@ -2794,7 +2855,7 @@ def cal(t="", a="", show="", **kw):
         except Exception:
             missing.append("Treasury auctions")
     rank = {"High": 0, "Medium": 1, "Your stock": 1, "Low": 2}
-    if show == "High impact only":
+    if show == "High impact + your earnings":
         rows = [r for r in rows if r.get("imp") in ("High", "Your stock")]
     rows = sorted(rows, key=lambda r: (r["date"], rank.get(r.get("imp"), 3), r.get("time", "")))
     for r in rows:
@@ -2833,15 +2894,8 @@ def _naive_index(df):
 def ern(t="", a="", **kw):
     t = T(t)
 
-    def load():
-        df = yft(t).get_earnings_dates(limit=20)
-        out = []
-        for ts, row in df.iterrows():
-            ts = pd.Timestamp(ts)
-            out.append([ts.strftime("%Y-%m-%d"), int(ts.hour), num(row.get("EPS Estimate")), num(row.get("Reported EPS")), num(row.get("Surprise(%)"))])
-        return out
     try:
-        ed = cached(("erndates", t), 6 * 3600, load)
+        ed = cached(("erndates", t), 6 * 3600, lambda: earn_rows(t), disk=True)
     except Exception:
         ed = []
     if not ed:
@@ -3095,7 +3149,7 @@ def _ins_conn():
 def sec_text(url, timeout=45):
     ua = {"User-Agent": rt_config.edgar_identity(), "Accept-Encoding": "gzip, deflate"}
     with _SEC_LOCK:
-        wait = 0.13 - (time.time() - _SEC_LAST[0])
+        wait = 0.4 - (time.time() - _SEC_LAST[0])
         if wait > 0:
             time.sleep(wait)
         _SEC_LAST[0] = time.time()
@@ -3424,7 +3478,7 @@ def follow(t="", a="", **kw):
             if cmd_ == "DEL" and h.lower() in have:
                 lst = [x for x in lst if x.lower() != h.lower()]
                 msg = f"Removed @{h}."
-        follow_file().write_text(json.dumps(lst), encoding="utf-8")
+        wjson(follow_file(), lst)
     isb = lambda h: "." in h
     rows = [{"h": f"@{h}", "about": FOLLOW_ABOUT.get(h.lower(), ""), "where": "Bluesky, live" if isb(h) else "X + live feed" if h.lower() in FOLLOW_BSKY else "X",
              "open": (f"Open on Bluesky|https://bsky.app/profile/{h}" if isb(h) else f"Open on X|https://x.com/{h}"), "del": f"remove|FOLLOW DEL {h}"} for h in lst]
@@ -3585,7 +3639,12 @@ def risk(t="", a="", sym="", stop="", dollars="", **kw):
 
 # ------------------------------------------------------------------ WHATSNEW: release notes shown once after an update
 CHANGELOG = [
-    ["0.12.3", "2026-12-19", [("Calendar impact levels", "Every event is tagged High, Medium or Low impact with its time, like ForexFactory. Try the High impact only filter.", "CAL"),
+    ["0.12.5", "2026-12-19", [("Stock screener works again", "The screener page was showing an error. It is fixed, saved screens included.", "SCREEN"),
+                              ("Safer shared links", "Links people share only open pages now. A link can never change your portfolio, watchlist, notes or alerts.", ""),
+                              ("Easier chart zoom", "On a computer, scroll to zoom and drag to move around on every chart, like TradingView. Double-click to reset.", "NVDA GEX"),
+                              ("Earnings times on the calendar", "Earnings rows now say before the open or after the close.", "CAL"),
+                              ("Liquid glass fixes for phones", "Menus open properly on iPhone, and chart popups are readable.", "")]],
+    ["0.12.3", "2026-12-19", [("Calendar impact levels", "Every event is tagged High, Medium or Low impact with its time, like ForexFactory. Try the High impact + your earnings filter.", "CAL"),
                               ("Explanations everywhere", "Tap or hover any line on the financial statements to see what it means.", "AAPL FA"),
                               ("Smoother Liquid glass", "The glass look is much lighter on your graphics now, and phones skip the blur.", "")]],
     ["0.12.0", "2026-12-19", [("Economic calendar", "CPI, jobs, GDP, PCE and other big reports are now on the Calendar, with the market movers marked.", "CAL"),
@@ -3651,7 +3710,7 @@ def track(name, err=None):
                 o["users"] = sorted(set(o["users"]) | set(v["users"]))
             for d_ in sorted(old)[:-60]:
                 old.pop(d_)
-            f.write_text(json.dumps(old), encoding="utf-8")
+            wjson(f, old)
             st["days"] = {}
         if err is not None and not isinstance(err, (ValueError, RuntimeError)):
             lf = ROOT / "logs" / "errors.log"
@@ -3743,7 +3802,7 @@ _SEC_LOCK, _SEC_LAST = _th.Lock(), [0.0]
 def sec_get(url, params=None, timeout=45, ok404=False):
     ua = {"User-Agent": rt_config.edgar_identity(), "Accept-Encoding": "gzip, deflate"}
     with _SEC_LOCK:  # stay well under the SEC's 10 requests a second
-        wait = 0.13 - (time.time() - _SEC_LAST[0])
+        wait = 0.4 - (time.time() - _SEC_LAST[0])
         if wait > 0:
             time.sleep(wait)
         _SEC_LAST[0] = time.time()
@@ -3882,7 +3941,6 @@ SCR_VIEWS = {"Fast growers": ("Sales up 25% to 300%, at least $250M in sales (bi
              "Turnarounds": ("Lost money last year, profitable this year, $100M+ sales, biggest first (one-off gains over 60% of sales left out)", lambda r: r["rev"] >= 1e8 and r["turn"] and (r["nm"] or 0) <= 60, "rev")}
 
 
-@fn("screen", "Stock screener: filter every US-listed company on growth, margins and cash", "SCREEN · SCREEN CUSTOM minSales$M minGrowth% minMargin% minFCF%", ticker=False, group="Markets")
 def scr_saved_file():
     return udir() / "screens.json"
 
@@ -3895,6 +3953,7 @@ def scr_saved():
         return {}
 
 
+@fn("screen", "Stock screener: filter every US-listed company on growth, margins and cash", "SCREEN · SCREEN CUSTOM minSales$M minGrowth% minMargin% minFCF%", ticker=False, group="Markets")
 def screen(t="", a="", view="", **kw):
     if not has_identity():
         return sec_setup("SCREEN", "stock screener")
@@ -3904,7 +3963,7 @@ def screen(t="", a="", view="", **kw):
     if ar and ar[0] == "DROP" and len(ar) > 1:
         nm = "-".join(ar[1:])
         if saved.pop(nm, None) is not None:
-            scr_saved_file().write_text(json.dumps(saved), encoding="utf-8")
+            wjson(scr_saved_file(), saved)
             msg = f"Deleted your screen {nm}."
         ar, view = [], ""
     if ar and ar[0] == "CUSTOM" and len(ar) > 5 and (not view or view.upper() in ("CUSTOM", "-".join(ar[5:])[:20])):
@@ -3914,7 +3973,7 @@ def screen(t="", a="", view="", **kw):
             if len(saved) >= 10 and nm not in saved:
                 raise ValueError("You can save up to 10 screens. Delete one first with SCREEN DROP name.")
             saved[nm] = vals
-            scr_saved_file().write_text(json.dumps(saved), encoding="utf-8")
+            wjson(scr_saved_file(), saved)
             msg = f"Saved as {nm}. It is now a tab at the top of this page."
             view = nm
             ar = ["CUSTOM"] + ar[1:5]
@@ -4064,7 +4123,7 @@ def falerts_load():
 
 
 def falerts_save(d):
-    falerts_file().write_text(json.dumps(d), encoding="utf-8")
+    wjson(falerts_file(), d)
 
 
 def check_filing_alerts_user():
@@ -4183,7 +4242,7 @@ def load_alerts():
 
 
 def save_alerts(a):
-    alerts_file().write_text(json.dumps(a, indent=1), encoding="utf-8")
+    wjson(alerts_file(), a, indent=1)
 
 
 def notify(title, msg, tags="chart_with_upwards_trend"):
@@ -4227,7 +4286,7 @@ def digest_load():
 
 
 def digest_save(d):
-    digest_file().write_text(json.dumps(d), encoding="utf-8")
+    wjson(digest_file(), d)
 
 
 def now_ct():
@@ -4357,16 +4416,19 @@ def check_alerts_once():
 
 
 def _check_alerts_user():
-    with S.LOCK:
+    px = {}
+    for t_ in {al["ticker"] for al in load_alerts() if al.get("active")}:  # prices first, outside the lock
+        try:
+            px[t_] = cached(("lastpx", t_), 30, lambda t_=t_: last_price(t_))
+        except Exception:
+            pass
+    with ulock():
         alerts = load_alerts()
         changed = False
         for al in alerts:
-            if not al.get("active"):
+            if not al.get("active") or al["ticker"] not in px:
                 continue
-            try:
-                p = cached(("lastpx", al["ticker"]), 30, lambda t_=al["ticker"]: last_price(t_))
-            except Exception:
-                continue
+            p = px[al["ticker"]]
             al["last"], al["checked"], changed = p, dt.datetime.now().isoformat(timespec="seconds"), True
             if (p >= al["level"]) if al["op"] == "above" else (p <= al["level"]):
                 try:
@@ -4387,14 +4449,14 @@ def alrt(t="", a="", **kw):
         notify("Research terminal", "Test alert. Price levels will arrive like this.", "white_check_mark")
         msg.append("Test notification sent.")
     elif ar and ar[0] == "DEL" and len(ar) > 1:
-        with S.LOCK:
+        with ulock():
             al = load_alerts()
             i = int(num(ar[1]) or 0)
             if 1 <= i <= len(al):
                 al.pop(i - 1)
                 save_alerts(al)
     elif ar and ar[0] == "CLEAR":
-        with S.LOCK:
+        with ulock():
             save_alerts([x for x in load_alerts() if x.get("active")])
     elif t and ar:
         lv, op = ar[0], ""
@@ -4407,8 +4469,10 @@ def alrt(t="", a="", **kw):
             raise ValueError("Usage: AAPL ALRT 300   or   AAPL ALRT <280")
         p = last_price(t)
         op = op or ("above" if level >= p else "below")
-        with S.LOCK:
+        with ulock():
             al = load_alerts()
+            if sum(1 for x in al if x.get("active")) >= 25:
+                raise ValueError("You can watch up to 25 price levels. Remove one with ALRT DEL number.")
             al.append({"ticker": t, "op": op, "level": level, "active": True, "last": p, "created": dt.datetime.now().isoformat(timespec="seconds")})
             save_alerts(al)
         msg.append(f"Watching {t} for a move {op} {level:g} (now {p:.2f}).")

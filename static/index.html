@@ -36,13 +36,13 @@ body.spot .panel{border:none}body.spot .pbody{padding:22px}body.spot .ptitle{pad
 /* ---- Liquid glass and Aurora looks ---- */
 body.glass{--bg:#070912;--panel:rgba(255,255,255,.055);--panel2:rgba(255,255,255,.09);--line:rgba(255,255,255,.14);--amber:#ffc24a;--text:#f4f6fb;--dim:#a3abc0;--body:#dfe4f0;--soft:rgba(255,194,74,.14);--softline:rgba(255,194,74,.3);--softtext:#ffe2a6;--grid:rgba(255,255,255,.07);--chart:rgba(0,0,0,0);--r:20px;
   background:radial-gradient(900px 600px at 12% -5%,#3b2a7a 0%,transparent 60%),radial-gradient(800px 600px at 95% 10%,#0e5a6b 0%,transparent 60%),#070912;background-attachment:fixed}
-body.glass .gm,body.glass #sug{backdrop-filter:blur(18px) saturate(170%);-webkit-backdrop-filter:blur(18px) saturate(170%)}
+body.glass .gm,body.glass #sug{backdrop-filter:none;-webkit-backdrop-filter:none}@media(max-width:820px){body.glass header,body.glass nav{background:#0c0e1c!important}}
 body.glass .panel{position:relative;border:1px solid rgba(255,255,255,.16);background:linear-gradient(160deg,rgba(255,255,255,.13),rgba(255,255,255,.035) 38%,rgba(255,255,255,.06));box-shadow:inset 0 1px 0 rgba(255,255,255,.45),inset 0 -1px 0 rgba(255,255,255,.06),inset 1px 0 0 rgba(255,255,255,.1),0 24px 60px rgba(0,0,0,.4);overflow:hidden}
 body.glass .panel::before{content:"";position:absolute;inset:0;pointer-events:none;border-radius:inherit;background:linear-gradient(180deg,rgba(255,255,255,.07),transparent 38%)}
 body.glass .kpi{background:linear-gradient(170deg,rgba(255,255,255,.14),rgba(255,255,255,.04));border:1px solid rgba(255,255,255,.14);border-radius:16px;box-shadow:inset 0 1px 0 rgba(255,255,255,.4),0 8px 22px rgba(0,0,0,.25)}
 body.glass header,body.glass nav{background:rgba(12,14,28,.9)!important;border-color:rgba(255,255,255,.12)}
 body.glass #crawl{background:rgba(255,255,255,.04)}body.glass #cmd{background:rgba(255,255,255,.08);box-shadow:inset 0 1px 0 rgba(255,255,255,.3)}
-body.glass nav .gm{background:rgba(22,26,46,.72)!important;border-radius:16px;box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 24px 60px rgba(0,0,0,.5)}body.glass #sug{background:rgba(22,26,46,.8)}
+body.glass nav .gm{background:rgba(22,26,46,.98)!important;border-radius:16px;box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 24px 60px rgba(0,0,0,.5)}body.glass #sug{background:rgba(22,26,46,.98)}
 body.glass .stabs{border-bottom:none;gap:6px}body.glass .stab{border-radius:999px;padding:7px 14px;margin-bottom:0;border:1px solid transparent}body.glass .stab.on{background:rgba(255,255,255,.14);border-color:rgba(255,255,255,.22);color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.4)}
 body.glass .btn{background:linear-gradient(180deg,#ffd27a,#ffb02e);box-shadow:inset 0 1px 0 rgba(255,255,255,.6),0 6px 18px rgba(255,176,46,.35);border-radius:999px}
 body.glass .logo{background:linear-gradient(90deg,#fff,#ffc24a);-webkit-background-clip:text;background-clip:text;color:transparent}
@@ -392,7 +392,7 @@ function lwChart(id,b){const LW=window.LightweightCharts,el=$(id),tr=recolor(b.t
   return ch;}
 function layout(u,h){const AX={gridcolor:css('--grid'),linecolor:css('--line'),zerolinecolor:css('--line')};
   const L={paper_bgcolor:css('--chart')||css('--panel'),plot_bgcolor:css('--chart')||css('--panel'),font:{color:css('--text'),family:'Segoe UI,Arial,sans-serif',size:12},margin:{l:56,r:18,t:10,b:34},
-    xaxis:{...AX},yaxis:{...AX},showlegend:false,height:h,hoverlabel:{bgcolor:css('--panel2'),bordercolor:css('--amber'),font:{color:css('--text')}}};
+    xaxis:{...AX},yaxis:{...AX},showlegend:false,height:h,hoverlabel:{bgcolor:/rgba/.test(css('--panel2'))?'#161a2a':css('--panel2'),bordercolor:css('--amber'),font:{color:css('--text')}}};
   for(const k in (u||{})){if(/^[xy]axis/.test(k))L[k]={...AX,...(L[k]||{}),...u[k]};else if(k==='margin'||k==='legend')L[k]={...(L[k]||{}),...u[k]};else L[k]=u[k];}
   if(window.innerWidth<700){L.showlegend=false;L.margin={...L.margin,l:42,r:8};}
   return L;}
@@ -405,7 +405,7 @@ function renderBlock(b,charts){
   if(b.type==='embed')return `${title}<div style="display:flex;flex-wrap:wrap;gap:10px;margin:6px 0 14px">${b.items.filter(i=>String(i.src).startsWith('https://embed.polymarket.com/')).map(i=>`<iframe title="${esc(i.title||'')}" src="${esc(i.src)}" width="400" height="300" frameborder="0" scrolling="no" loading="lazy" referrerpolicy="no-referrer" style="max-width:100%;border-radius:10px"></iframe>`).join('')}</div>`;
   if(b.type==='xembed'){if(!b.handles.length)return '<div class="note">You are not following anyone yet. Add an account below.</div>';
     setTimeout(xLoad,50);return `<div class="xgrid">${b.handles.map(h=>`<div class="xcol"><div class="xh"><b>@${esc(h)}</b><a href="https://x.com/${encodeURIComponent(h)}" target="_blank" rel="noopener">Open on X</a></div><a class="twitter-timeline" data-theme="${PAPER?'light':'dark'}" data-height="560" data-dnt="true" data-chrome="noheader nofooter transparent" href="https://twitter.com/${encodeURIComponent(h)}?ref_src=twsrc%5Etfw">Loading posts from @${esc(h)}...</a></div>`).join('')}</div>`;}
-  if(b.type==='links')return title+b.items.map(i=>`<div class="lnk"><a href="${esc(i.url)}" target="_blank" rel="noopener">${esc(i.title)}</a><div class="m">${esc(i.meta||'')}</div>${i.text?`<div class="x">${esc(i.text)}</div>`:''}</div>`).join('');
+  if(b.type==='links')return title+b.items.map(i=>`<div class="lnk"><a href="${/^https?:\/\//i.test(i.url||'')?esc(i.url):'#'}" target="_blank" rel="noopener">${esc(i.title)}</a><div class="m">${esc(i.meta||'')}</div>${i.text?`<div class="x">${esc(i.text)}</div>`:''}</div>`).join('');
   if(b.type==='form')return `<form class="form" data-cmd="${esc(b.cmd)}">${b.fields.map(f=>`<label>${esc(f.label)}<input name="${esc(f.k)}" value="${esc(f.v||'')}" autocomplete="off"></label>`).join('')}<button class="btn" type="submit">${esc(b.button||'Go')}</button></form>`;
   if(b.type==='table'){
     if(!b.rows||!b.rows.length)return `${title}<div class="dim">Nothing to show.</div>`;
@@ -442,7 +442,7 @@ function setCtx(t){if(t&&t!==ctx){ctx=t;ctxType='';$('s_nm').textContent=t;$('s_
 function mk(p){const el=document.createElement('div');el.className='panel';p.el=el;
   el.innerHTML=`<div class="ptitle"><div><span class="t"></span><span class="sub"></span><span class="fresh" style="display:none"></span></div><div class="btns">${window.RT_DISCORD?'<span data-a="d" title="Post this page to the Discord server">Discord</span>':''}<span data-a="s" title="Copy a link to this page">Share</span><span data-a="r">Refresh</span><span data-a="x">Close</span></div></div><div class="pbody"><span class="dim">Loading...</span></div>`;
   el.querySelector('.btns').onclick=e=>{const a=e.target.dataset.a;if(a==='r')load(p);if(a==='x')closeView(p);if(a==='d')shareDiscord(p,e.target);
-    if(a==='s'){const cmd=p.fn==='HELP'?'HELP':((p.t?p.t+' ':'')+p.fn+(p.a?' '+p.a:''));const u=location.origin+'/?q='+encodeURIComponent(cmd);const sp=e.target;const done=m=>{sp.textContent=m;setTimeout(()=>sp.textContent='Share',1600);};
+    if(a==='s'){const cmd=p.fn==='HELP'?'HELP':safeCmd((p.t?p.t+' ':'')+p.fn+(p.a?' '+p.a:''));const u=location.origin+'/?q='+encodeURIComponent(cmd);const sp=e.target;const done=m=>{sp.textContent=m;setTimeout(()=>sp.textContent='Share',1600);};
       (navigator.clipboard?navigator.clipboard.writeText(u):Promise.reject()).then(()=>done('Link copied'),()=>{prompt('Copy this link',u);});}};
   el.addEventListener('mousedown',()=>{if(split&&V.indexOf(p)===0&&V.length===2){/* clicking left pane keeps right as target */}});
   return el;}
@@ -475,9 +475,10 @@ async function load(p){
   charts.forEach(([id,b])=>{if(b.kind==='price'&&window.LightweightCharts){try{p.lw.push(lwChart(id,b));return;}catch(e){console.log('lw failed',e);}}
     let L=layout(recolor(b.layout),b.h||320);
     if(touch){L={...L,dragmode:false,xaxis:{...(L.xaxis||{}),fixedrange:true},yaxis:{...(L.yaxis||{}),fixedrange:true}};if(L.yaxis2)L.yaxis2={...L.yaxis2,fixedrange:true};if(L.yaxis3)L.yaxis3={...L.yaxis3,fixedrange:true};}
-    Plotly.newPlot(id,recolor(b.traces),L,{displayModeBar:false,responsive:true,scrollZoom:false,doubleClick:touch?false:'reset+autosize'});});
+    if(!touch&&!L.dragmode)L.dragmode='pan';
+    Plotly.newPlot(id,recolor(b.traces),L,{displayModeBar:false,responsive:true,scrollZoom:!touch,doubleClick:touch?false:'reset+autosize'});});
   if(d.quotes)tick();
-  p.raw='';if(['NOTE','WL','ALRT'].includes(p.fn))p.a='';
+  p.raw='';if(['NOTE','WL','ALRT','PORT','FOLLOW','SUPPORT','STORE'].includes(p.fn))p.a='';
   tabsBar();save();}
 const LABEL={IS:'Income statement',BS:'Balance sheet',CF:'Cash flow',ANNUAL:'Yearly',QUARTERLY:'Quarterly',SEC:'Source: SEC',YAHOO:'Source: Yahoo',CANDLE:'Candles',AVERAGES:'50/200-day avg',BANDS:'Bollinger bands',VWAP:'VWAP',MACD:'MACD',EARNINGS:'Earnings dates',LINE:'Line',LOG:'Log scale',
   BUS:'Business',RISK:'Risk factors',MDA:'Management discussion',GAINERS:'Top gainers',LOSERS:'Top losers',ACTIVE:'Most active',VALUE:'Cheap large caps',GARP:'Growth at a fair price',
@@ -503,7 +504,7 @@ function home(){V.forEach(x=>x.el.remove());V=[];views.classList.remove('split')
   views.innerHTML=`<div class="home" style="grid-column:1/-1">${cards.map(c=>`<div class="card" data-run="${c[0]}"><b>${c[1]}</b><span>${c[2]}</span></div>`).join('')}</div>`;
   const p={fn:'MKT',t:'',a:'',params:{},raw:'',home:true};mk(p);views.appendChild(p.el);V=[p];load(p);tabsBar();}
 function help(){const p={fn:'HELP',t:'',a:'',params:{}};mk(p);views.querySelector('.home')?.remove();V.forEach(x=>x.el.remove());V=[p];split=false;views.classList.remove('split');views.appendChild(p.el);
-  const T_=ctx||'AAPL';const row=(a,b,c)=>`<tr><td>${a}</td><td>${b}</td><td class="try" data-run="${esc(c)}">try it</td></tr>`;
+  const T_=/^[A-Z0-9.^=&\/-]{1,20}$/.test(ctx||'')?ctx:'AAPL';const row=(a,b,c)=>`<tr><td>${a}</td><td>${b}</td><td class="try" data-run="${esc(c)}">try it</td></tr>`;
   const g=(a,b)=>`<tr><td>${a}</td><td>${b}</td></tr>`;
   p.el.querySelector('.pbody').innerHTML=`<div class="guide">
   <div class="noprint" style="float:right"><button class="btn" onclick="window.print()">Save as PDF / Print</button></div>
@@ -624,7 +625,7 @@ function fresh(p){const el=p.el&&p.el.querySelector('.fresh');if(!el)return;if(!
 async function panelImage(p){try{if(p.lw&&p.lw[0])return p.lw[0].takeScreenshot().toDataURL('image/png');
   const g=p.el.querySelector('.js-plotly-plot');if(g)return await Plotly.toImage(g,{format:'png',width:1100,height:Math.max(360,g.offsetHeight)});}catch(e){}return '';}
 async function shareDiscord(p,btn){const note=prompt('Post this to the Discord server. Add a short comment (optional):','');if(note===null)return;
-  btn.textContent='Posting...';const cmd=p.fn==='HELP'?'HELP':((p.t?p.t+' ':'')+p.fn+(p.a?' '+p.a:''));
+  btn.textContent='Posting...';const cmd=p.fn==='HELP'?'HELP':safeCmd((p.t?p.t+' ':'')+p.fn+(p.a?' '+p.a:''));
   let d={};try{const r=await fetch('/api/share/discord',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({title:p.el.querySelector('.t').textContent,cmd,note,image:await panelImage(p)})});d=await r.json().catch(()=>({}));}catch(e){d={error:'Could not reach the server.'};}
   btn.textContent=d.ok?'Posted':'Not posted';if(d.error)alert(d.error);setTimeout(()=>btn.textContent='Discord',2000);}
 function settings(){const p={fn:'SETTINGS',t:'',a:'',params:{}};mk(p);views.querySelector('.home')?.remove();V.forEach(x=>x.el.remove());V=[p];split=false;views.classList.remove('split');views.appendChild(p.el);
@@ -648,7 +649,7 @@ function settings(){const p={fn:'SETTINGS',t:'',a:'',params:{}};mk(p);views.quer
   <div class="msg" id="s_m2"></div>
   <div id="s_acct"></div>
   <h2>My data</h2>
-  <div class="row"><span>Download everything</span><a class="btn" href="/api/export" style="text-decoration:none">Download my data (.zip)</a><span class="dim">Watchlists, portfolio, notes, alerts, saved screens, settings.</span></div>
+  <div class="row"><span>Download everything</span><a class="btn" href="/api/export" download style="text-decoration:none">Download my data (.zip)</a><span class="dim">Watchlists, portfolio, notes, alerts, saved screens, settings.</span></div>
   <div class="row"><span>Start over</span><span class="tab" data-run="WL RESET">Reset main watchlist</span><span class="tab" data-run="PORT CLEAR">Clear portfolio</span></div>
   <h2>About</h2>
   <div class="row"><span>Data</span><span class="dim" style="flex:1">Prices: Yahoo (US stocks near real time, futures can lag 10 to 15 minutes). Company data: SEC filings. Rates: US Treasury and New York Fed. Odds: Polymarket. Everything is free data and can be wrong, so check anything important at the source.</span></div>
@@ -690,11 +691,13 @@ async function acctSection(){const box=$('s_acct');if(!box||!window.RT_HOSTED)re
   $('a_rc').onclick=()=>post('recovery',{});
   $('a_out').onclick=()=>post('signout_all',{});
   $('a_dels').onclick=()=>{if($('a_del').value.trim().toUpperCase()!=='DELETE'){m.textContent='Type DELETE in the box first. This cannot be undone.';return;}post('delete',{confirm:'DELETE'});};}
+const WRITE_FNS=['NOTE','SUPPORT','ALRT','PORT','WL','FOLLOW','STORE'];
+function safeCmd(c){const tk=String(c||'').trim().toUpperCase().split(/\s+/).filter(Boolean);const i=tk.findIndex(x=>WRITE_FNS.includes(x));const keep=i>=0?tk.slice(0,i+1):tk;const l=keep.join(' ');return /\b(ADD|DEL|CLEAR|RESET|DROP|NEW|USE|TEST|DIGEST|FDEL|NAME|RUN|ON|OFF)\b/.test(l)?'':l;}
 function run(line){
   const raw=line.trim().replace(/^\//,'');if(!raw)return;const tk=raw.toUpperCase().split(/\s+/);
   if(tk[0]==='HELP'||tk[0]==='?'||tk[0]==='MANUAL'||tk[0]==='GUIDE')return help();if(tk[0]==='HOME'||tk[0]==='CLS')return home();if(tk[0]==='SETTINGS'||tk[0]==='SET'||tk[0]==='PREFS')return settings();
   let fi=tk.findIndex(x=>FN[x]);
-  if(fi===0&&tk.length>1&&FN[tk[1]]&&FN[tk[1]].ticker)fi=1;
+  if(fi===0&&tk.length>1&&FN[tk[1]]&&(FN[tk[1]].ticker||FN[tk[0]].ticker))fi=1;
   if(fi===-1)return open('DES',raw);
   const f=tk[fi],before=tk.slice(0,fi),rest=tk.slice(fi+1);
   let t=before[0]||(FN[f].ticker?ctx:'');let a=rest.join(' ');
@@ -712,7 +715,7 @@ function crawl(n){const el=$('crawl');if(!n||!n.length){el.style.display='none';
   const key=n.map(x=>x.title).join('|');if(key===newsKey)return;newsKey=key;
   roll(el,n.map(x=>`<div class="q"><span class="tg${x.tag==='MACRO'?' m':''}"${x.tag==='MACRO'?'':` data-run="${esc(x.tag)} N"`}>${esc(x.tag)}</span><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title)}</a><span class="ago">${ago(x.when)}</span></div>`).join(''),45);}
 $('strip').onclick=e=>{const q=e.target.closest('.q');if(q&&q.dataset.t)run(q.dataset.t+' GP');};
-async function tick(){try{const d=await call('tape',{});if(d.quotes)strip(d.quotes);crawl(d.news);}catch(e){if(!tapeKey)$('strip').innerHTML='<div class="q dim">prices unavailable, retrying</div>';setTimeout(tick,8000);}header();}
+async function tick(){try{const d=await call('tape',{});if(d.quotes)strip(d.quotes);crawl(d.news);}catch(e){if(!tapeKey)$('strip').innerHTML='<div class="q dim">prices unavailable, retrying</div>';if(!window._tickRetry)window._tickRetry=setTimeout(()=>{window._tickRetry=null;tick();},8000);}header();}
 document.addEventListener('click',e=>{
   const gq=e.target.closest('.gl');const pop=$('glpop')||(()=>{const d=document.createElement('div');d.id='glpop';document.body.appendChild(d);return d;})();
   if(gq){const r_=gq.getBoundingClientRect();pop.textContent=gq.dataset.gl;pop.style.display='block';pop.style.left=Math.max(8,Math.min(innerWidth-310,r_.left))+'px';pop.style.top=(r_.bottom+6)+'px';e.stopPropagation();return;}
@@ -766,14 +769,14 @@ cmd.addEventListener('keydown',e=>{const items=[...sug.querySelectorAll('.i')];c
 document.addEventListener('keydown',e=>{const tag=document.activeElement.tagName;if(e.key==='/'&&tag!=='INPUT'&&tag!=='TEXTAREA'){e.preventDefault();cmd.focus();cmd.select();}});
 $('logo').onclick=home;
 $('look').innerHTML=Object.entries(LOOKS).map(([k,v])=>`<option value="${k}"${k===LOOK?' selected':''}>Look: ${v[0]}</option>`).join('');
-$('look').onchange=e=>{LOOK=e.target.value;try{localStorage.setItem('rt_look',LOOK);}catch(_){}savePref({look:LOOK});applyLook();if(split)views.classList.add('split');V.forEach(p=>{if(p.fn!=='HELP')load(p);});tabsBar();resize();};
+$('look').onchange=e=>{LOOK=e.target.value;try{localStorage.setItem('rt_look',LOOK);}catch(_){}savePref({look:LOOK});applyLook();if(split)views.classList.add('split');V.forEach(p=>{if(p.fn==='SETTINGS')settings();else if(p.fn!=='HELP')load(p);});tabsBar();resize();};
 (async()=>{
   let ok_=false;for(let i=0;i<3&&!ok_;i++){try{const d=await (await fetch('/api/fn/_help')).json();d.funcs.forEach(f=>FN[f.name]=f);ok_=true;}catch(e){await new Promise(z=>setTimeout(z,1500*(i+1)));}}if(!ok_){views.innerHTML=window.RT_HOSTED?'<div class="err">Could not reach the server. It may be restarting. Reload the page in a few seconds.</div>':'<div class="err">Cannot reach the terminal. Start it with start_terminal.bat, then reload this page.</div>';return;}
   {let g='';NAV.forEach(x=>{if(x.length===1){g+=(g?'</div></div>':'')+`<div class="grp"><div class="gh">${x[0]}<span class="car"> \u25BE</span></div><div class="gm">`;}else g+=`<div class="i" data-f="${x[0]}">${x[1]}<small>${x[0]}</small></div>`;});$('nav').innerHTML=g+'</div></div>';}
   await loadPrefs();
   const q=new URLSearchParams(location.search).get('q');
   let ws=null;try{ws=JSON.parse(localStorage.getItem('rt_ws3')||'null');}catch(e){}
-  if(q){const parts=q.split(';');if(parts.length>1){split=true;views.classList.add('split');}parts.forEach(run);}
+  if(q){const parts=q.split(';').slice(0,2).map(c=>[c,safeCmd(c)]);if(parts.length>1){split=true;views.classList.add('split');}parts.forEach(([c,sc])=>{if(sc===c.trim().toUpperCase().replace(/\s+/g,' '))run(c);else{if(sc)run(sc);cmd.value=c.slice(0,120);}});history.replaceState(null,'',location.pathname);}
   else if(PREFS.start&&PREFS.start!=='last'){if(PREFS.start==='HOME')home();else run(PREFS.start);}
   else if(ws&&ws.views&&ws.views.length){ctxType=ws.ctxType||'';if(ws.ctx)setCtx(ws.ctx);if(ws.split&&ws.views.length===2){split=true;views.classList.add('split');}
     ws.views.forEach(p=>{if(FN[p.fn])open(p.fn,p.t,p.a,p.params);});}

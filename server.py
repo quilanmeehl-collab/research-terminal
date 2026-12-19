@@ -55,7 +55,9 @@ def read_session(request):
         d = json.loads(base64.urlsafe_b64decode(body.encode()))
         if d["e"] < time.time() or not re.fullmatch(r"[a-z0-9]{2,40}", d["u"]):
             return None
-        if LOGIN_MODE == "local" and d["u"].startswith("u"):
+        if LOGIN_MODE == "local" and not d["u"].startswith("u"):
+            return None  # cookie from another sign-in mode
+        if LOGIN_MODE == "local":
             sv = _sess_versions().get(d["u"])
             if sv is None or int(d.get("v", 0)) != sv:  # account deleted, or password changed since this cookie was made
                 return None
@@ -103,6 +105,13 @@ async def gate(request: Request, call_next):
     if not HOSTED:
         return await call_next(request)
     path = request.url.path
+    if request.method == "POST":
+        try:
+            cl = int(request.headers.get("content-length") or 0)
+        except ValueError:
+            cl = 0
+        if cl > (4_000_000 if path == "/api/share/discord" else 64_000):
+            return JSONResponse({"error": "That is too much text to send at once."}, status_code=413)
     sess = read_session(request)
     fresh = None
     if sess is None and OPEN_LOGIN and request.method == "GET" and not path.startswith("/api/") and not path.startswith(OPEN_PATHS):
@@ -116,9 +125,11 @@ async def gate(request: Request, call_next):
     if sess and path.startswith("/api/fn/"):
         if request.method != "POST" and not path.endswith("/_help"):
             return JSONResponse({"error": "Use POST."}, status_code=405)
-        ip = request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (request.client.host if request.client else "?")
+        ip = _client_ip(request)
         if not allow(sess["u"]) or (OPEN_LOGIN and not allow("ip:" + ip[:60], RATE * 3)):
             return JSONResponse({"error": "ValueError: Slow down a little. Too many requests in the last minute, try again shortly."})
+    elif sess and path.startswith(("/api/prefs", "/api/export", "/auth/account")) and not allow("x:" + sess["u"], 40):
+        return JSONResponse({"error": "Slow down a little and try again in a minute."}, status_code=429)
     resp = await call_next(request)
     resp.headers.setdefault("X-Content-Type-Options", "nosniff")
     resp.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
@@ -128,6 +139,26 @@ async def gate(request: Request, call_next):
     return resp
 
 
+WRITE_FNS = {"NOTE", "SUPPORT", "ALRT", "PORT", "WL", "FOLLOW", "STORE"}
+WRITE_WORDS = re.compile(r"\b(ADD|DEL|CLEAR|RESET|DROP|NEW|USE|TEST|DIGEST|FDEL|NAME|RUN|ON|OFF)\b")
+
+
+def safe_cmd(cmd):
+    """A shared link must only open pages, never change someone's data. Keep the safe part."""
+    out = []
+    for part in str(cmd).split(";"):
+        tk = part.upper().split()
+        keep = []
+        for x in tk:
+            keep.append(x)
+            if x in WRITE_FNS:
+                break
+        line = " ".join(keep)
+        if line and not WRITE_WORDS.search(line):
+            out.append(line)
+    return ";".join(out)[:80]
+
+
 def link_code(uid):
     return uid + "-" + hmac.new(_key(), b"link:" + uid.encode(), hashlib.sha256).hexdigest()[:24]
 
@@ -135,7 +166,7 @@ def link_code(uid):
 @app.get("/auth/link")
 def auth_link(request: Request):
     sess = read_session(request) if HOSTED else None
-    if not sess:
+    if not sess or not OPEN_LOGIN:
         return RedirectResponse("/", status_code=303)
     url = (PUBLIC_URL or str(request.base_url).rstrip("/")) + "/auth/k/" + link_code(sess["u"])
     body = ('<p>Your portfolio, watchlist, notes and alerts are saved to this browser. To use the same account on your phone or another computer, open this private link there:</p>'
@@ -146,7 +177,7 @@ def auth_link(request: Request):
 @app.get("/auth/k/{code}")
 def auth_key(code: str):
     uid, _, sig = code.rpartition("-")
-    if not HOSTED or not re.fullmatch(r"[a-z0-9]{2,40}", uid or "") or not hmac.compare_digest(code, link_code(uid)) or not (ROOT / "data" / "users" / uid).exists():
+    if not HOSTED or not OPEN_LOGIN or not re.fullmatch(r"[a-z0-9]{2,40}", uid or "") or not hmac.compare_digest(code, link_code(uid)) or not (ROOT / "data" / "users" / uid).exists():
         return RedirectResponse("/", status_code=303)
     r = RedirectResponse("/", status_code=303)
     r.set_cookie(COOKIE, make_session(uid, ""), max_age=MAX_AGE, httponly=True, samesite="lax", secure=PUBLIC_URL.startswith("https"))
@@ -276,8 +307,15 @@ def _norm_code(c):
     return re.sub(r"[^A-Z0-9]", "", str(c).upper())
 
 
+IP_HEADERS = [h.strip().lower() for h in (os.environ.get("RT_IP_HEADER", "") or "x-vercel-forwarded-for,x-real-ip,x-forwarded-for").split(",") if h.strip()]
+
+
 def _client_ip(request):
-    return (request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (request.client.host if request.client else "?"))[:60]
+    for h in IP_HEADERS:
+        v = request.headers.get(h, "").split(",")[0].strip()
+        if v:
+            return v[:60]
+    return (request.client.host if request.client else "?")[:60]
 
 
 @app.post("/auth/local/{action}")
@@ -301,6 +339,12 @@ async def auth_local(action: str, request: Request):
         return JSONResponse({"error": "Password needs at least 8 characters."}, status_code=400)
 
     def work():
+        if action == "signin":
+            with ACC_LOCK:
+                u = _accounts().get(name)
+            if not u or not _check(pw, u["salt"], u["pw"]):
+                return {"error": "Wrong username or password."}, 401
+            return {"ok": True, "uid": u["uid"], "v": int(u.get("sv", 0))}, 200
         with ACC_LOCK:
             acc = _accounts()
             u = acc.get(name)
@@ -309,7 +353,7 @@ async def auth_local(action: str, request: Request):
                     return {"error": "That username is taken."}, 409
                 if len(acc) >= MAX_ACCOUNTS:
                     return {"error": "The terminal is full right now. Ask in the Discord when new spots open."}, 403
-                if not allow("signup:" + ip, 6, 3600) or not allow("signup:all", SIGNUPS_PER_HOUR, 3600):
+                if not allow("signup:" + ip, SIGNUPS_PER_IP, 3600) or not allow("signup:all", SIGNUPS_PER_HOUR, 3600):
                     return {"error": "Too many new accounts right now. Try again in a little while."}, 429
                 code, salt = _new_code(), secrets.token_hex(16)
                 u = {"uid": "u" + secrets.token_hex(10), "salt": salt, "pw": _hash(pw, salt), "rc": _hash(_norm_code(code), salt), "created": dt.datetime.now().isoformat(timespec="seconds")}
@@ -350,7 +394,8 @@ async def auth_local(action: str, request: Request):
 
 
 MAX_ACCOUNTS = int(os.environ.get("RT_MAX_ACCOUNTS", "10000") or 10000)
-SIGNUPS_PER_HOUR = int(os.environ.get("RT_SIGNUPS_PER_HOUR", "300") or 300)
+SIGNUPS_PER_HOUR = int(os.environ.get("RT_SIGNUPS_PER_HOUR", "1000") or 1000)
+SIGNUPS_PER_IP = int(os.environ.get("RT_SIGNUPS_PER_IP", "30") or 30)
 RESEND_KEY = os.environ.get("RESEND_API_KEY", "").strip()
 RESEND_FROM = os.environ.get("RESEND_FROM", "").strip()
 SUPPORT_TEXT = os.environ.get("RT_SUPPORT_TEXT", "").strip() or "Ask the site admin in the Discord to reset it for you."
@@ -526,7 +571,10 @@ async def share_discord(request: Request):
         d = {}
     title = re.sub(r"[`*_~|>@#]", "", str(d.get("title", "")))[:90] or "a page"
     cmd = re.sub(r"[^A-Za-z0-9 .=^&;:/_-]", "", str(d.get("cmd", "")))[:80]
-    note = re.sub(r"@(everyone|here)|<@[!&]?\d+>", "", str(d.get("note", "")))[:200].strip()
+    cmd = safe_cmd(cmd)
+    note = re.sub(r"@(everyone|here)|<@[!&]?\d+>", "", str(d.get("note", "")))
+    note = re.sub(r"(https?://|www\.)\S*|[\[\]()<>`]|discord\.gg/\S*", "", note, flags=re.I)[:200].strip()
+    title = re.sub(r"(https?://|www\.)\S*|[\[\]()<>]", "", title, flags=re.I)[:90] or "a page"
     base = PUBLIC_URL or str(request.base_url).rstrip("/")
     from urllib.parse import quote
     link = base + "/?q=" + quote(cmd) if cmd else base
@@ -867,8 +915,14 @@ def reload_functions(request: Request):
 
 
 @app.get("/api/_status")
-def status():
-    return {"openbb_ready": S.OBB["ready"], "openbb_enabled": S.OBB["enabled"], "cache_items": len(S.CACHE)}
+def status(request: Request):
+    out = {"openbb_ready": S.OBB["ready"], "openbb_enabled": S.OBB["enabled"], "cache_items": len(S.CACHE)}
+    sess = getattr(request.state, "user", None) or {}
+    if sess.get("u") in ADMINS:  # owner only: which visitor address the server sees, for the sign-up limits
+        out["client_ip"] = _client_ip(request)
+        out["ip_headers"] = {h: request.headers.get(h) for h in ("x-vercel-forwarded-for", "x-real-ip", "x-forwarded-for", "fly-client-ip", "tailscale-funnel-request")}
+        out["peer"] = request.client.host if request.client else None
+    return out
 
 
 def _watcher_loop():
