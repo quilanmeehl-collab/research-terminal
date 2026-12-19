@@ -139,8 +139,8 @@ async def gate(request: Request, call_next):
     return resp
 
 
-WRITE_FNS = {"NOTE", "SUPPORT", "ALRT", "PORT", "WL", "FOLLOW", "STORE"}
-WRITE_WORDS = re.compile(r"\b(ADD|DEL|CLEAR|RESET|DROP|NEW|USE|TEST|DIGEST|FDEL|NAME|RUN|ON|OFF)\b")
+WRITE_FNS = {"NOTE", "SUPPORT", "ALRT", "PORT", "WL", "FOLLOW", "STORE", "PAPER"}
+WRITE_WORDS = re.compile(r"\b(ADD|DEL|CLEAR|RESET|DROP|NEW|USE|TEST|DIGEST|FDEL|NAME|RUN|ON|OFF|BUY|SELL|CANCEL|CONFIRM|HIDE|POST|LIKE|SHARE|UNSHARE|COPY|ANSWER)\b")
 
 
 def safe_cmd(cmd):
@@ -608,7 +608,7 @@ async def share_discord(request: Request):
     return {"ok": True}
 
 
-PREF_KEYS = {"look", "start", "chart_add", "compact", "strip", "news", "tz", "beginner"}
+PREF_KEYS = {"look", "layout", "start", "chart_add", "compact", "strip", "news", "tz", "beginner"}
 
 
 def _prefs_file(request):

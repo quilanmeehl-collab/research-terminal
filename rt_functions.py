@@ -4769,7 +4769,9 @@ def f13_update(budget=90):
             done += 1
         except Exception as e:
             loop_log(f"13f {key}", e)
-    if done:
+    # Also rebuild when the summary no longer matches the fund list (a fund added, removed or its SEC number corrected)
+    summ = _f13_json("_summary.json") or []
+    if done or {int(x["cik"]) for x in summ if str(x.get("cik") or "").isdigit()} != {int(f[3]) for f in F13_FUNDS if (F13_DIR / f"{f[3]}.json").exists()}:
         f13_rebuild()
     return done
 
@@ -5320,8 +5322,948 @@ def research_jobs():
 
 
 
+# ------------------------------------------------------------------ PAPER: paper trading with $100,000 of pretend money, plus a leaderboard
+PAPER_START = 100000.0
+PAPER_MAX_POS = 50
+PAPER_MAX_OPEN = 20
+PAPER_MIN_TRADES = 3  # trades before someone shows on the leaderboard
+PAPER_HOLIDAYS = {  # NYSE full-day closures
+    "2026-01-01", "2026-01-19", "2026-02-16", "2026-04-03", "2026-05-25", "2026-06-19", "2026-07-03", "2026-09-07", "2026-11-26", "2026-12-25",
+    "2027-01-01", "2027-01-18", "2027-02-15", "2027-03-26", "2027-05-31", "2027-06-18", "2027-07-05", "2027-09-06", "2027-11-25", "2027-12-24"}
+PAPER_EARLY = {"2026-11-27", "2026-12-24", "2027-11-26"}  # closes at 1:00 pm Eastern
+NAME_RE = re.compile(r"^[A-Za-z0-9_]{3,20}$")
+
+
+def et_now():
+    from zoneinfo import ZoneInfo
+    return dt.datetime.now(ZoneInfo("America/New_York"))
+
+
+def market_open(now=None):
+    """Regular US session: 9:30 to 4:00 pm Eastern on trading days (1:00 pm on early-close days)."""
+    now = now or et_now()
+    d = now.date().isoformat()
+    if now.weekday() >= 5 or d in PAPER_HOLIDAYS:
+        return False
+    close = (13, 0) if d in PAPER_EARLY else (16, 0)
+    return (9, 30) <= (now.hour, now.minute) < close
+
+
+def next_open_text(now=None):
+    now = now or et_now()
+    d = now.date()
+    if market_open(now):
+        return "now"
+    for i in range(0, 10):
+        day = (now + dt.timedelta(days=i)).date()
+        if day.weekday() < 5 and day.isoformat() not in PAPER_HOLIDAYS and (i > 0 or (now.hour, now.minute) < (9, 30)):
+            d = day
+            break
+    return ("today" if d == now.date() else f"{d:%A %b} {d.day}") + " at 9:30 am Eastern"
+
+
+def glock_path(name):
+    return DATA / f".{name}.lock"
+
+
+@_ctx.contextmanager
+def glock(name):
+    """A site-wide lock (all workers), for files shared by every user."""
+    try:
+        import fcntl
+    except ImportError:
+        with S.LOCK:
+            yield
+        return
+    with open(glock_path(name), "a") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fh, fcntl.LOCK_UN)
+
+
+def paper_file(u=None):
+    return (DATA / "users" / u / "paper.json") if u else (udir() / "paper.json")
+
+
+def paper_new():
+    return {"cash": PAPER_START, "start": PAPER_START, "created": dt.datetime.now().isoformat(timespec="seconds"), "pos": {}, "orders": [], "trades": [],
+            "hist": [], "resets": 0, "next_id": 1}
+
+
+def paper_read(u=None):
+    f = paper_file(u)
+    try:
+        return json.loads(f.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+
+
+def paper_ok_ticker(t):
+    """US stocks and ETFs only: no crypto, futures, currencies, indexes or foreign listings."""
+    if not t or any(c in t for c in "^=/&") or re.search(r"-(USD|USDT|EUR|GBP|BTC|ETH)$", t) or re.search(r"\.[A-Z]{1,3}$", t):
+        return False
+    return bool(re.match(r"^[A-Z]{1,5}(-[A-Z])?$", t))
+
+
+def paper_price(t):
+    return cached(("lastpx", t), 30, lambda: last_price(t))
+
+
+def paper_value(p, px=None):
+    px = px or {}
+    pos_v = sum(v["sh"] * (px.get(t_) or v["cost"]) for t_, v in p["pos"].items())
+    return p["cash"] + pos_v
+
+
+def paper_reserved(p):
+    """Cash set aside for open buy orders, so you cannot spend it twice."""
+    return sum(o["sh"] * (o.get("limit") or o.get("ref") or 0) for o in p["orders"] if o["side"] == "BUY")
+
+
+def paper_fill(p, o, price):
+    """Apply one fill. Returns an error string if it cannot fill (not enough cash or shares)."""
+    t_, sh = o["t"], o["sh"]
+    if o["side"] == "BUY":
+        cost = sh * price
+        others = paper_reserved({"orders": [x for x in p["orders"] if x is not o]})
+        if cost > p["cash"] - others + 1e-6:
+            return f"Not enough cash: {sh:g} {t_} at {price:,.2f} costs {cost:,.2f}, you have {p['cash'] - others:,.2f} free."
+        if t_ not in p["pos"] and len(p["pos"]) >= PAPER_MAX_POS:
+            return f"You can hold up to {PAPER_MAX_POS} different stocks."
+        cur = p["pos"].get(t_, {"sh": 0, "cost": 0.0})
+        tot = cur["sh"] + sh
+        p["pos"][t_] = {"sh": tot, "cost": (cur["sh"] * cur["cost"] + cost) / tot}
+        p["cash"] -= cost
+    else:
+        cur = p["pos"].get(t_)
+        if not cur or cur["sh"] < sh:
+            return f"You only own {cur['sh'] if cur else 0:g} {t_}."
+        p["cash"] += sh * price
+        realized = (price - cur["cost"]) * sh
+        cur["sh"] -= sh
+        if cur["sh"] <= 0:
+            p["pos"].pop(t_)
+        o["realized"] = realized
+    p["trades"].append({"ts": dt.datetime.now().isoformat(timespec="seconds"), "side": o["side"], "t": t_, "sh": sh, "px": price,
+                        "value": sh * price, "type": "Limit" if o.get("limit") else "Market", "realized": o.get("realized")})
+    p["trades"] = p["trades"][-500:]
+    return ""
+
+
+def paper_try_orders(p, px, now=None):
+    """Fill queued market orders and any limit orders whose price was reached. Only during market hours."""
+    if not market_open(now):
+        return []
+    done, keep = [], []
+    for o in p["orders"]:
+        price = px.get(o["t"])
+        if not price:
+            keep.append(o)
+            continue
+        hit = o.get("limit") is None or (price <= o["limit"] if o["side"] == "BUY" else price >= o["limit"])
+        if not hit:
+            keep.append(o)
+            continue
+        err = paper_fill(p, o, price)
+        if err:
+            o["status"] = "Canceled: " + err
+        done.append(o)
+    p["orders"] = [o for o in p["orders"] if o not in done]
+    return done
+
+
+def paper_names():
+    f = DATA / "paper_names.json"
+    try:
+        return json.loads(f.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+@fn("paper", "Paper trading: practice with $100,000 of pretend money", "PAPER · PAPER BUY AAPL 10 · PAPER BUY AAPL 10 180 (limit) · PAPER SELL AAPL ALL · PAPER CANCEL 3 · PAPER NAME yourname",
+    ticker=False, group="Portfolio")
+def paper(t="", a="", view="", raw="", **kw):
+    if hosted() and not uid():
+        raise ValueError("Sign in to paper trade.")
+    ar = args(a)
+    msg = ""
+    if ar and ar[0] in ("BUY", "SELL", "CANCEL", "RESET", "NAME"):
+        msg = paper_cmd(ar, raw)
+    p = paper_read() or paper_new()
+    held = list(p["pos"])
+    px = {}
+    for t_ in set(held) | {o["t"] for o in p["orders"]}:
+        try:
+            px[t_] = paper_price(t_)
+        except Exception:
+            pass
+    if p["orders"] and market_open():
+        with ulock("paper"):
+            p = paper_read() or p
+            filled = paper_try_orders(p, px)
+            if filled:
+                wjson(paper_file(), p)
+                msg = (msg + " " if msg else "") + " ".join(
+                    (f"Filled: {o['side'].lower()} {o['sh']:g} {o['t']} at {px[o['t']]:,.2f}." if not o.get("status") else f"Order {o['id']} {o['status']}") for o in filled)
+    val = paper_value(p, px)
+    ret = (val / p["start"] - 1) * 100
+    day = 0.0
+    rows = []
+    for t_, v in sorted(p["pos"].items(), key=lambda kv: -(kv[1]["sh"] * (px.get(kv[0]) or kv[1]["cost"]))):
+        price = px.get(t_)
+        mv = v["sh"] * (price or v["cost"])
+        rows.append({"t": t_, "sh": v["sh"], "cost": v["cost"], "px": price, "mv": mv, "w": mv / val * 100 if val else None,
+                     "pnl": (price - v["cost"]) * v["sh"] if price else None, "pnlp": (price / v["cost"] - 1) * 100 if price and v["cost"] else None,
+                     "_cmd": f"{t_} GP", "sell": f"sell all|PAPER SELL {t_} ALL"})
+    names = paper_names()
+    me = next((n_ for n_, u_ in names.items() if u_ == (uid() or "local")), None)
+    k = [kpi("Account value", val, "money"), kpi("Return since start", ret, "spct1"), kpi("Cash", p["cash"], "money"),
+         kpi("Invested", val - p["cash"], "money"), kpi("Trades", len(p["trades"]), "num0")]
+    rank = None
+    board = _paper_board_read()
+    if me and board:
+        rank = next((i + 1 for i, r in enumerate(board.get("rows", [])) if r["name"] == me), None)
+    if rank:
+        k.append(kpi("Leaderboard rank", f"#{rank} of {len(board['rows'])}", "text"))
+    is_open = market_open()
+    notes = []
+    if msg:
+        notes.append(msg)
+    notes.append(("The market is open: market orders fill right away at the current price." if is_open else
+                  f"The market is closed. Orders you place now fill when it opens ({next_open_text()}), at the price then.")
+                 + " Prices can be a few minutes behind. No fees, no shorting, no borrowing.")
+    if not p["trades"]:
+        notes.append("New here? You have $100,000 of pretend money. Buy a stock below, watch how it does, and see how you rank against everyone else. "
+                     "Nothing here is real money and nothing is advice.")
+    buy = form("PAPER BUY {ticker} {shares} {limit}", [("ticker", "Ticker", ""), ("shares", "Shares", ""), ("limit", "Limit price (optional)", "")], "Buy", "Buy")
+    sell = form("PAPER SELL {ticker} {shares} {limit}", [("ticker", "Ticker", ""), ("shares", "Shares or ALL", ""), ("limit", "Limit price (optional)", "")], "Sell", "Sell")
+    blocks = [grid(buy, sell)]
+    blocks.append(table(rows, [("t", "Ticker", "cmd"), ("sh", "Shares", "num0"), ("cost", "Avg cost", "num2"), ("px", "Price", "num2"), ("mv", "Value", "money"),
+                               ("w", "Weight %", "num1"), ("pnl", "P&L", "smoney"), ("pnlp", "P&L %", "spct1"), ("sell", "", "cmdbtn")], "Holdings")
+                  if rows else {"type": "text", "title": "Holdings", "text": "No stocks yet. All $100,000 is cash."})
+    if p["orders"]:
+        orows = [{"id": o["id"], "side": o["side"].title(), "t": o["t"], "sh": o["sh"], "type": f"Limit {o['limit']:,.2f}" if o.get("limit") else "Market (at the open)",
+                  "px": px.get(o["t"]), "ts": o["ts"][:16].replace("T", " "), "x": f"cancel|PAPER CANCEL {o['id']}"} for o in p["orders"]]
+        blocks.append(table(orows, [("id", "#", "num0"), ("side", "Side", "text"), ("t", "Ticker", "text"), ("sh", "Shares", "num0"), ("type", "Order", "text"),
+                                    ("px", "Price now", "num2"), ("ts", "Placed", "text"), ("x", "", "cmdbtn")], "Open orders"))
+    if p["trades"]:
+        trows = [{"ts": x["ts"][:16].replace("T", " "), "side": x["side"].title(), "t": x["t"], "sh": x["sh"], "px": x["px"], "value": x["value"], "r": x.get("realized")}
+                 for x in reversed(p["trades"][-50:])]
+        blocks.append(table(trows, [("ts", "When", "text"), ("side", "Side", "text"), ("t", "Ticker", "text"), ("sh", "Shares", "num0"), ("px", "Price", "num2"),
+                                    ("value", "Value", "money"), ("r", "Gain on sale", "smoney")], "Trade history"))
+    if len(p.get("hist", [])) >= 2:
+        h_ = p["hist"]
+        blocks.append(chart([{"x": [x[0] for x in h_], "y": [x[1] for x in h_], "type": "scatter", "mode": "lines", "name": "Account value"}],
+                            {"yaxis": {"tickprefix": "$"}}, 260, "Account value, end of each day"))
+    if me:
+        blocks.append({"type": "text", "title": "Leaderboard", "text": f"You show on the leaderboard as {me}"
+                       + ("" if len(p["trades"]) >= PAPER_MIN_TRADES else f" once you have made {PAPER_MIN_TRADES} trades") + ". Type PAPER NAME OFF to leave it."})
+    else:
+        blocks.append(form("PAPER NAME {name}", [("name", "Leaderboard name (3 to 20 letters, numbers or _)", "")], "Join the leaderboard", "Leaderboard"))
+    blocks.append({"type": "text", "title": "Start over", "text": "Want a clean slate? Type PAPER RESET CONFIRM. It puts you back to $100,000 and clears your trades. "
+                   "Your leaderboard return starts again from zero."})
+    return {"title": "PAPER", "sub": "paper trading", "kpis": k, "notes": notes, "blocks": blocks, "next": ["LEADERS", "PORT", "SCREEN"],
+            "source": "Prices from Yahoo Finance, may be delayed. Pretend money only. Not advice."}
+
+
+def paper_cmd(ar, raw=""):
+    """Place, cancel or reset. Every change happens under this user's lock."""
+    op = ar[0]
+    if op == "NAME":
+        return paper_set_name(ar[1] if len(ar) > 1 else "", raw)
+    with ulock("paper"):
+        p = paper_read() or paper_new()
+        if op == "RESET":
+            if len(ar) < 2 or ar[1] != "CONFIRM":
+                return "To start over type PAPER RESET CONFIRM. This clears your trades and puts you back to $100,000."
+            n = p.get("resets", 0) + 1
+            p = paper_new()
+            p["resets"] = n
+            wjson(paper_file(), p)
+            return "Reset done. You have $100,000 again."
+        if op == "CANCEL":
+            oid = num(ar[1]) if len(ar) > 1 else None
+            before = len(p["orders"])
+            p["orders"] = [o for o in p["orders"] if not (ar[1:2] == ["ALL"] or o["id"] == oid)]
+            if len(p["orders"]) == before:
+                return "No open order with that number."
+            wjson(paper_file(), p)
+            return f"Canceled {before - len(p['orders'])} order(s)."
+        # BUY / SELL
+        if len(ar) < 3:
+            raise ValueError("Usage: PAPER BUY AAPL 10  (add a price at the end for a limit order, e.g. PAPER BUY AAPL 10 180)")
+        t_ = ar[1]
+        if not paper_ok_ticker(t_):
+            raise ValueError(f"{t_}: paper trading covers US stocks and ETFs only (no crypto, futures, currencies or indexes).")
+        if op == "SELL" and ar[2] == "ALL":
+            pending = sum(o["sh"] for o in p["orders"] if o["side"] == "SELL" and o["t"] == t_)
+            sh = p["pos"].get(t_, {}).get("sh", 0) - pending
+        else:
+            sh = num(ar[2])
+        if not sh or sh <= 0 or sh != int(sh):
+            raise ValueError("Shares must be a whole number above zero." if op == "BUY" or ar[2] != "ALL" else f"You do not own any {t_} that is not already in a sell order.")
+        sh = int(sh)
+        lim = num(ar[3]) if len(ar) > 3 and ar[3] != "-" else None
+        if lim is not None and lim <= 0:
+            raise ValueError("A limit price must be above zero.")
+        now = time.time()
+        recent = p.get("last_cmd") or {}
+        sig = f"{op} {t_} {sh} {lim}"
+        if recent.get("sig") == sig and now - recent.get("at", 0) < 10:
+            return "That order was already received (ignored the repeat)."
+        try:
+            price = paper_price(t_)
+        except Exception:
+            price = None
+        if not price:
+            raise ValueError(f"Could not get a price for {t_}. Check the ticker.")
+        if price < 1:
+            raise ValueError(f"{t_} trades under $1. Paper trading is limited to stocks at $1 or more.")
+        if lim is not None and not (0.2 * price <= lim <= 5 * price):
+            raise ValueError(f"That limit price is far from today's {price:,.2f}. Check the number.")
+        if len(p["orders"]) >= PAPER_MAX_OPEN:
+            raise ValueError(f"You can have up to {PAPER_MAX_OPEN} open orders. Cancel one first.")
+        if op == "SELL":
+            pending = sum(o["sh"] for o in p["orders"] if o["side"] == "SELL" and o["t"] == t_)
+            have = p["pos"].get(t_, {}).get("sh", 0)
+            if sh > have - pending:
+                raise ValueError(f"You own {have:g} {t_}" + (f" and {pending:g} are already in sell orders." if pending else ".") + " No shorting here.")
+        o = {"id": p.get("next_id", 1), "side": op, "t": t_, "sh": sh, "limit": lim, "ref": price, "ts": dt.datetime.now().isoformat(timespec="seconds")}
+        p["next_id"] = o["id"] + 1
+        p["last_cmd"] = {"sig": sig, "at": now}
+        if op == "BUY":
+            need = sh * (lim or price)
+            free = p["cash"] - paper_reserved(p)
+            if need > free + 1e-6:
+                raise ValueError(f"Not enough cash: {sh:g} {t_} at about {lim or price:,.2f} is {need:,.2f}, you have {free:,.2f} free.")
+        hit = lim is None or (price <= lim if op == "BUY" else price >= lim)
+        if market_open() and hit:
+            err = paper_fill(p, o, price)
+            if err:
+                raise ValueError(err)
+            wjson(paper_file(), p)
+            return f"Done: {'bought' if op == 'BUY' else 'sold'} {sh:g} {t_} at {price:,.2f}."
+        p["orders"].append(o)
+        wjson(paper_file(), p)
+        if lim is None:
+            return f"Order {o['id']} placed: {op.lower()} {sh:g} {t_}. The market is closed, so it fills at the open ({next_open_text()})."
+        return f"Order {o['id']} placed: {op.lower()} {sh:g} {t_} if the price reaches {lim:,.2f} (now {price:,.2f}). It stays open until it fills or you cancel it."
+
+
+def paper_set_name(name, raw=""):
+    raw_parts = str(raw or "").split()
+    shown = raw_parts[1] if len(raw_parts) > 1 and raw_parts[0].upper() == "NAME" and raw_parts[1].upper() == name else name  # keep the case the user typed
+    me = uid() or "local"
+    with glock("paper_names"):
+        names = paper_names()
+        mine = [n_ for n_, u_ in names.items() if u_ == me]
+        if name in ("OFF", ""):
+            for n_ in mine:
+                names.pop(n_)
+            wjson(DATA / "paper_names.json", names)
+            return "You left the leaderboard." if mine else "You were not on the leaderboard."
+        if not NAME_RE.match(shown):
+            raise ValueError("Leaderboard names are 3 to 20 letters, numbers or _ (no spaces).")
+        taken = {n_.lower(): u_ for n_, u_ in names.items()}
+        if taken.get(shown.lower()) not in (None, me):
+            raise ValueError(f"{shown} is taken. Pick another name.")
+        hidden = set((_f13_json_path(DATA / "paper_hidden.json") or []))
+        if shown.lower() in hidden:
+            raise ValueError("That name is not allowed. Pick another name.")
+        for n_ in mine:
+            names.pop(n_)
+        names[shown] = me
+        wjson(DATA / "paper_names.json", names)
+    return f"You are on the leaderboard as {shown}."
+
+
+def _f13_json_path(f):
+    try:
+        return json.loads(pathlib.Path(f).read_text(encoding="utf-8"))
+    except Exception:
+        return None
+
+
+def _paper_board_read():
+    return _f13_json_path(DATA / "paper_board.json")
+
+
+def paper_board_rebuild():
+    """Value every named account at current prices and rank by return. Run in the background every few minutes."""
+    names = paper_names()
+    accts = []
+    for n_, u_ in names.items():
+        p = _f13_json_path(DATA / "paper.json") if u_ == "local" else paper_read(u_)
+        if p and len(p.get("trades", [])) >= PAPER_MIN_TRADES:
+            accts.append((n_, p))
+    tick = sorted({t_ for _, p in accts for t_ in p["pos"]})
+    px = {}
+    if tick:
+        try:
+            c = closes(tick, "5d")
+            px = {t_: float(c[t_].dropna().iloc[-1]) for t_ in tick if t_ in c.columns and c[t_].dropna().size}
+        except Exception as e:
+            loop_log("paper board prices", e)
+    rows = []
+    for n_, p in accts:
+        val = paper_value(p, px)
+        top = max(p["pos"].items(), key=lambda kv: kv[1]["sh"] * (px.get(kv[0]) or kv[1]["cost"]), default=(None, None))[0]
+        rows.append({"name": n_, "ret": (val / p["start"] - 1) * 100, "val": val, "n": len(p["pos"]), "trades": len(p["trades"]),
+                     "top": top or "cash", "since": p["created"][:10], "resets": p.get("resets", 0)})
+    rows.sort(key=lambda r: -r["ret"])
+    wjson(DATA / "paper_board.json", {"at": dt.datetime.now().isoformat(timespec="seconds"), "rows": rows})
+    return len(rows)
+
+
+@fn("leaders", "Paper trading leaderboard: who is up the most with their $100,000", "LEADERS", ticker=False, group="Portfolio")
+def leaders(t="", a="", **kw):
+    ar = args(a)
+    if ar[:1] == ["HIDE"] and len(ar) > 1:
+        admins = {x.strip() for x in os.environ.get("RT_ADMIN", "").split(",") if x.strip()}
+        if hosted() and uid() not in admins:
+            raise ValueError("Only the site owner can hide a name.")
+        with glock("paper_names"):
+            names = paper_names()
+            gone = [n_ for n_ in names if n_.lower() == ar[1].lower()]
+            for n_ in gone:
+                names.pop(n_)
+            wjson(DATA / "paper_names.json", names)
+            hid = set(_f13_json_path(DATA / "paper_hidden.json") or [])
+            hid.add(ar[1].lower())
+            wjson(DATA / "paper_hidden.json", sorted(hid))
+        paper_board_rebuild()
+    b = _paper_board_read()
+    if not b or time.time() - dt.datetime.fromisoformat(b["at"]).timestamp() > 900:
+        try:
+            paper_board_rebuild()
+            b = _paper_board_read()
+        except Exception as e:
+            loop_log("paper board", e)
+    rows = (b or {}).get("rows", [])
+    me = next((n_ for n_, u_ in paper_names().items() if u_ == (uid() or "local")), None)
+    out = []
+    for i, r in enumerate(rows[:100]):
+        out.append({**r, "rank": i + 1, "_cls": "total" if r["name"] == me else ""})
+    notes = [f"Everyone starts with $100,000 of pretend money. Ranked by return since they started (or last reset). You appear after {PAPER_MIN_TRADES} trades "
+             "once you pick a name on the PAPER page. Updated every few minutes."]
+    if b:
+        notes.append(f"Last update {b['at'][11:16]} server time, {len(rows)} traders.")
+    k = [kpi("Traders", len(rows), "num0")]
+    if rows:
+        k += [kpi("Best return", rows[0]["ret"], "spct1"), kpi("Median return", float(np.median([r["ret"] for r in rows])), "spct1"),
+              kpi("Beating zero", sum(1 for r in rows if r["ret"] > 0) / len(rows) * 100, "pct1")]
+    blocks = [table(out, [("rank", "#", "num0"), ("name", "Trader", "text"), ("ret", "Return", "spct1"), ("val", "Account value", "money"), ("n", "Stocks", "num0"),
+                          ("trades", "Trades", "num0"), ("top", "Biggest holding", "text"), ("since", "Started", "text")], "Top 100")
+              if out else {"type": "text", "text": "Nobody on the board yet. Be the first: open PAPER, make a few trades and pick a name."}]
+    return {"title": "LEADERS", "sub": "paper trading leaderboard", "kpis": k, "notes": notes, "blocks": blocks, "next": ["PAPER"],
+            "source": "Pretend money only. Values use the latest prices from Yahoo Finance. Not advice."}
+
+
+def paper_jobs():
+    """Background: fill orders for everyone, save each account's value after the close, refresh the leaderboard."""
+    ud = DATA / "users"
+    users = [p_.name for p_ in ud.iterdir() if (p_ / "paper.json").exists()] if ud.exists() else []
+    if (DATA / "paper.json").exists():
+        users.append(None)
+    is_open = market_open()
+    now = et_now()
+    snap = now.weekday() < 5 and now.date().isoformat() not in PAPER_HOLIDAYS and (now.hour, now.minute) >= (16, 15)
+    for u in users:
+        tok = S.USER.set(u)
+        try:
+            p = paper_read()
+            if not p:
+                continue
+            want_fill = is_open and p["orders"]
+            want_snap = snap and (not p.get("hist") or p["hist"][-1][0] != now.date().isoformat())
+            if not (want_fill or want_snap):
+                continue
+            tick = set(p["pos"]) | {o["t"] for o in p["orders"]}
+            px = {}
+            for t_ in tick:
+                try:
+                    px[t_] = paper_price(t_)
+                except Exception:
+                    pass
+            with ulock("paper"):
+                p = paper_read()
+                if want_fill:
+                    paper_try_orders(p, px)
+                if want_snap:
+                    p.setdefault("hist", []).append([now.date().isoformat(), round(paper_value(p, px), 2)])
+                    p["hist"] = p["hist"][-400:]
+                wjson(paper_file(), p)
+        except Exception as e:
+            loop_log(f"paper user={u or 'local'}", e)
+        finally:
+            S.USER.reset(tok)
+    if time.time() - S.CACHE.get(("paper_board_tick",), (0, 0))[0] > 300:
+        S.CACHE[("paper_board_tick",)] = (time.time(), 0)
+        try:
+            paper_board_rebuild()
+        except Exception as e:
+            loop_log("paper board", e)
+
+
+# ------------------------------------------------------------------ 0.17 community: LEARN (learning paths), LISTS (shared watchlists), IDEAS (idea posts)
+def my_name():
+    me = uid() or "local"
+    return next((n_ for n_, u_ in paper_names().items() if u_ == me), None)
+
+
+def is_owner():
+    admins = {x.strip() for x in os.environ.get("RT_ADMIN", "").split(",") if x.strip()}
+    return (not hosted()) or (uid() in admins)
+
+
+def name_form(cmd, why):
+    return form(cmd + " NAME {name}", [("name", "Public name (3 to 20 letters, numbers or _)", "")], "Save name", why)
+
+
+def _gread(name, default):
+    try:
+        return json.loads((DATA / name).read_text(encoding="utf-8"))
+    except Exception:
+        return default
+
+
+# ---------- LEARN
+LEARN_PATHS = [
+    ("A", "Investing basics", "What you are actually buying, and how to not get wiped out."),
+    ("B", "Reading a company", "The handful of numbers that tell you if a business is any good."),
+    ("C", "Markets and the economy", "Rates, the Fed, inflation and earnings season, and why they move stocks."),
+    ("D", "Practice trading", "Orders, position size and judging your own calls, using pretend money."),
+]
+LESSONS = [
+    ("A1", "What a stock is",
+     "A share is a small piece of ownership in a company. If a company has 1 billion shares and you own 1,000, you own one millionth of it, including a slice of its future profits.\n\n"
+     "The price moves because buyers and sellers keep agreeing on new prices, mostly based on what they expect the company to earn later, not what it earns today.\n\n"
+     "Market cap is the price of one share times the number of shares. It tells you what the whole company is worth to the market, which is why a $50 stock can be a bigger company than a $500 stock.",
+     "AAPL DES", "Open Apple's overview and find its market cap.",
+     "What is market cap?", ["Share price times the number of shares", "The company's yearly sales", "The highest price the stock ever hit"], 0),
+    ("A2", "Index funds and the S&P 500",
+     "The S&P 500 is a list of about 500 of the largest US companies, weighted by size, so the biggest companies move it the most. When people say \"the market\", they usually mean this.\n\n"
+     "An index fund like SPY or IVV simply owns everything in the index. Over long periods most professional fund managers have done worse than the S&P 500 after fees (S&P's SPIVA reports track this).\n\n"
+     "That is why a good habit is to compare every idea, and your whole portfolio, with just owning the index.",
+     "SPY ETF", "Look inside SPY and see how much its top 10 companies make up.",
+     "Why compare your portfolio with the S&P 500?", ["It shows whether your picks beat simply owning the market", "Because the S&P 500 never goes down", "Because index funds pay higher dividends"], 0),
+    ("A3", "Not putting all your eggs in one basket",
+     "If one stock is half your portfolio, one bad earnings report can sink everything. Spreading money across different companies and industries lowers that risk.\n\n"
+     "But owning 10 stocks that all move together (say, 10 chip makers) is not much safer than owning one. What matters is how differently they move.\n\n"
+     "The Report card tab on PORT checks how much of your money sits in your top 3 holdings and how closely they move together.",
+     "PORT", "Open your portfolio and look at the Report card tab.",
+     "Which portfolio is most spread out?", ["10 stocks from 10 different industries", "10 different chip stocks", "One stock you know really well"], 0),
+    ("A4", "Losses are harder to undo than gains",
+     "A drop and a rise of the same size do not cancel out. If a stock falls 50%, it has to rise 100% to get back to where it started. A 20% drop needs a 25% gain.\n\n"
+     "That is why big losses matter so much, and why many investors care about the worst drop (drawdown) as much as the return.\n\n"
+     "Look at any chart and find the biggest fall from a high. Ask yourself whether you would have held through it.",
+     "QQQ GP", "Open the Nasdaq 100 chart and find its biggest drop in the last year.",
+     "A stock falls 50%. How much does it need to rise to get back to even?", ["100%", "50%", "75%"], 0),
+    ("B1", "Sales, profit and margins",
+     "Revenue (sales) is all the money coming in. Net income (profit) is what is left after every cost, interest and tax.\n\n"
+     "Margin is profit divided by revenue. A 25% net margin means the company keeps 25 cents of every dollar it sells. Higher margins usually mean a stronger business that is harder to copy.\n\n"
+     "Watch the trend: margins that rise over several years are a good sign; margins that shrink often mean competition is biting.",
+     "NVDA FA", "Open Nvidia's financials and compare revenue with net income.",
+     "Net margin is...", ["Net income divided by revenue", "Revenue minus debt", "The share price divided by sales"], 0),
+    ("B2", "The P/E ratio",
+     "P/E is the share price divided by a year of profit per share. A P/E of 20 means you pay $20 for every $1 the company earns in a year.\n\n"
+     "Trailing P/E uses the last 12 months of actual profit. Forward P/E uses analysts' guesses for next year. A forward P/E far below the trailing one means profits are expected to grow fast.\n\n"
+     "A low P/E is not automatically cheap: the profits might be about to fall. A high P/E is not automatically expensive if profits grow quickly.",
+     "NVDA SCORE", "Open Nvidia's scorecard and find its P/E and forward P/E.",
+     "A stock trades at $100 and earned $5 a share last year. What is its P/E?", ["20", "5", "500"], 0),
+    ("B3", "Free cash flow",
+     "Profit on paper is not the same as cash in the bank. Free cash flow is the cash a business makes from operations minus what it spends on equipment and buildings.\n\n"
+     "It is the money a company can use to pay dividends, buy back shares, pay off debt or grow, so many investors trust it more than reported profit.\n\n"
+     "If profit keeps rising but free cash flow does not, find out why.",
+     "AAPL SCORE", "Open Apple's scorecard and read the free cash flow check.",
+     "Free cash flow is...", ["Cash from operations minus spending on equipment", "Total sales for the year", "Cash the company borrowed"], 0),
+    ("B4", "What a DCF can and cannot tell you",
+     "A discounted cash flow (DCF) adds up all the cash a company should make in the future, then shrinks future dollars back to today's value, because a dollar later is worth less than a dollar now.\n\n"
+     "The answer depends heavily on your guesses for growth and the discount rate. Small changes can swing the value a lot, so treat it as a way to test assumptions, not a precise price.\n\n"
+     "The most useful trick: ask what growth today's price already assumes. The DCF page tells you.",
+     "NVDA DCF", "Open Nvidia's DCF and read what growth the price implies.",
+     "Why do two people get very different DCF values for the same stock?", ["They used different growth and discount rate guesses", "One of them used the wrong ticker", "DCF only works for banks"], 0),
+    ("C1", "Interest rates and the yield curve",
+     "Treasury yields are what the US government pays to borrow for different lengths of time. Normally longer loans pay more.\n\n"
+     "When short-term yields are higher than long-term ones, the curve is called inverted. That has happened before most US recessions, though the timing has varied a lot and it has given false alarms.\n\n"
+     "Higher rates also make future profits worth less today, which tends to hit fast-growing stocks hardest.",
+     "YCRV", "Open the yield curve and compare the 2-year with the 10-year yield.",
+     "An inverted yield curve means...", ["Short-term yields are above long-term yields", "All yields are zero", "Stocks must fall the next day"], 0),
+    ("C2", "The Fed",
+     "The Federal Reserve sets a target for short-term interest rates (the fed funds rate). It raises rates to cool inflation and cuts them to support jobs and growth.\n\n"
+     "Markets react to what the Fed does compared with what people expected. A rate cut that everyone saw coming may barely move stocks.\n\n"
+     "The FED page shows the path of rate changes the market is currently pricing in.",
+     "FED", "Open the Fed page and see how many cuts or hikes the market expects.",
+     "Why might stocks not move when the Fed cuts rates?", ["The cut was already expected", "Rate cuts never affect stocks", "The Fed does not set any rates"], 0),
+    ("C3", "Inflation",
+     "Inflation is how fast prices rise. The CPI report measures it monthly for consumers. The Fed aims for about 2% a year, measured by a similar index called PCE.\n\n"
+     "High inflation usually means higher interest rates for longer, which can weigh on stocks and bonds.\n\n"
+     "Inflation reports are some of the biggest scheduled market movers. The calendar marks them in red.",
+     "ECO", "Open the economy page and find the latest inflation number.",
+     "What yearly inflation rate does the Fed aim for?", ["About 2%", "About 0%", "About 10%"], 0),
+    ("C4", "Earnings season",
+     "US companies report results every quarter. What moves the stock is how the results and the outlook compare with what analysts expected, not whether the numbers were good in general.\n\n"
+     "That is why a company can beat on profit and still fall: maybe its forecast for next quarter disappointed.\n\n"
+     "The calendar shows upcoming earnings for the biggest companies plus anything on your watchlist or in your portfolio.",
+     "CAL", "Open the calendar and find the next big earnings report.",
+     "A company reports record profit but the stock falls. What is the most likely reason?", ["Results or the forecast were below what people expected", "Record profits are always bad news", "The market was closed"], 0),
+    ("D1", "Market orders and limit orders",
+     "A market order buys or sells right away at the current price. It always fills during market hours, but you do not control the exact price.\n\n"
+     "A limit order only fills at your price or better. It protects you from paying too much, but it may never fill if the price does not reach your number.\n\n"
+     "Try both on the paper trading page with pretend money.",
+     "PAPER", "Open paper trading and place a small limit order.",
+     "You place a limit buy at $90 while the stock is at $95. What happens?", ["It waits and only fills if the price drops to $90 or lower", "It buys right away at $95", "It buys right away at $90"], 0),
+    ("D2", "How big should a position be?",
+     "Decide first how much you are willing to lose on one idea, often 1% or less of your account, and where you would admit you were wrong (your stop).\n\n"
+     "Then size the position: shares = money you are willing to lose / distance from your entry to your stop.\n\n"
+     "With $100,000, risking 1% ($1,000) with a stop $5 below your entry, that is 200 shares.",
+     "RISK", "Open the position size calculator and try your own numbers.",
+     "Account $100,000, you risk 1%, your stop is $5 below your entry. How many shares?", ["200", "1,000", "20"], 0),
+    ("D3", "Following famous investors",
+     "Big funds report their US stock holdings every quarter on a form called 13F, up to 45 days after the quarter ends.\n\n"
+     "That means you see what they owned weeks or months ago. They may have sold since, and you never see their short positions or exact timing.\n\n"
+     "Use it for ideas, not as a signal to copy.",
+     "FUNDS", "Open the big funds page and look at what was most bought last quarter.",
+     "What is the main catch with copying a fund's 13F?", ["The data is up to 45 days old when filed", "13F filings are secret", "Funds must hold every stock forever"], 0),
+    ("D4", "Judging your own calls",
+     "It is easy to remember the calls that worked and forget the rest. Writing ideas down, with a date and a price, fixes that.\n\n"
+     "The ideas page records the price when someone posts, then shows how it has moved since. Over time you can see whose calls actually hold up, including your own.\n\n"
+     "Post your reasons, not just a ticker, so you can check later whether you were right for the right reason.",
+     "IDEAS", "Open the ideas page and read a few posts.",
+     "Why write down your ideas with the date and price?", ["So you can check honestly how they turned out", "So nobody else can buy the stock", "Because it makes the stock go up"], 0),
+]
+LESSON = {x[0]: x for x in LESSONS}
+
+
+def lesson_order(lid):
+    """Show the answers in a fixed order per lesson, so the right one is not always A."""
+    rot = sum(ord(c) for c in lid) % 3
+    return [(rot + i) % 3 for i in range(3)]
+
+
+def learn_file():
+    return udir() / "learn.json"
+
+
+def learn_read():
+    try:
+        return json.loads(learn_file().read_text(encoding="utf-8"))
+    except Exception:
+        return {"done": []}
+
+
+@fn("learn", "Learning paths: short lessons that explain investing and how to use every page", "LEARN · LEARN B2", ticker=False, group="Help")
+def learn(t="", a="", **kw):
+    ar = args(a)
+    st = learn_read()
+    msg = ""
+    if ar[:1] == ["ANSWER"] and len(ar) >= 3 and ar[1] in LESSON:
+        les = LESSON[ar[1]]
+        pick = "ABC".find(ar[2][:1])
+        order = lesson_order(ar[1])
+        if 0 <= pick < 3 and order[pick] == les[7]:
+            with ulock("learn"):
+                st = learn_read()
+                if ar[1] not in st["done"]:
+                    st["done"].append(ar[1])
+                wjson(learn_file(), st)
+            msg = "Correct. Lesson done."
+        else:
+            msg = "Not quite. Read it once more and try again."
+        ar = [ar[1]]
+    if ar and ar[0] in LESSON:
+        les = LESSON[ar[0]]
+        lid, title, body, cmd, task, q, opts, right = les
+        path = next(p for p in LEARN_PATHS if p[0] == lid[0])
+        idx = [x[0] for x in LESSONS if x[0][0] == lid[0]]
+        pos = idx.index(lid)
+        nxt = idx[pos + 1] if pos + 1 < len(idx) else None
+        done = lid in st["done"]
+        blocks = [{"type": "text", "title": title, "text": body},
+                  {"type": "text", "title": "Try it", "text": task}]
+        rows = [{"o": f"{'ABC'[i]}. {opts[j]}", "go": f"choose|LEARN ANSWER {lid} {'ABC'[i]}"} for i, j in enumerate(lesson_order(lid))]
+        blocks.append(table(rows, [("o", q, "text"), ("go", "", "cmdbtn")], "Quick check"))
+        notes = [msg] if msg else []
+        if done:
+            notes.append("You have finished this lesson.")
+        nx = [cmd] + ([f"LEARN {nxt}"] if nxt else []) + ["LEARN"]
+        return {"title": f"LEARN {lid}", "sub": f"{path[1]} · lesson {pos + 1} of {len(idx)}", "notes": notes, "blocks": blocks, "next": nx,
+                "source": "Written for this terminal in plain English. Education only, not advice."}
+    rows = []
+    for pid, pname, pdesc in LEARN_PATHS:
+        ids = [x[0] for x in LESSONS if x[0][0] == pid]
+        n = sum(1 for i in ids if i in st["done"])
+        first = next((i for i in ids if i not in st["done"]), ids[0])
+        rows.append({"p": pname, "d": pdesc, "n": f"{n} of {len(ids)}", "go": f"{'continue' if 0 < n < len(ids) else 'review' if n == len(ids) else 'start'}|LEARN {first}"})
+    total = len(st["done"])
+    lrows = [{"id": x[0], "l": x[1], "s": "Done" if x[0] in st["done"] else "", "_cmd": f"LEARN {x[0]}"} for x in LESSONS]
+    k = [kpi("Lessons done", f"{total} of {len(LESSONS)}", "text")]
+    return {"title": "LEARN", "sub": "learning paths", "kpis": k,
+            "notes": ["Four short paths, four lessons each, about two minutes a lesson. Each one ends with a page to try and one quick question."],
+            "blocks": [table(rows, [("p", "Path", "text"), ("d", "What you learn", "text"), ("n", "Done", "text"), ("go", "", "cmdbtn")], "Paths"),
+                       table(lrows, [("id", "#", "text"), ("l", "Lesson", "text"), ("s", "", "text")], "All lessons")],
+            "next": ["PAPER", "HELP"], "source": "Education only, not advice."}
+
+
+# ---------- LISTS: shared watchlists
+def _lists():
+    return _gread("shared_lists.json", {})
+
+
+def _list_tickers(rec):
+    tok = S.USER.set(None if rec["owner"] == "local" else rec["owner"])
+    try:
+        d = wls_load()
+        return list(d["lists"].get(rec["list"], []))
+    finally:
+        S.USER.reset(tok)
+
+
+@fn("lists", "Shared watchlists: publish yours, browse other members' lists and copy them", "LISTS · LISTS SHARE · LISTS 3 · LISTS COPY 3", ticker=False, group="Community")
+def lists(t="", a="", raw="", **kw):
+    if hosted() and not uid():
+        raise ValueError("Sign in to share or copy watchlists.")
+    ar = args(a)
+    msg = ""
+    me = uid() or "local"
+    if ar[:1] == ["NAME"]:
+        msg = paper_set_name(ar[1] if len(ar) > 1 else "", raw)
+        ar = []
+    if ar[:1] == ["SHARE"]:
+        nm = my_name()
+        if not nm:
+            raise ValueError("Pick a public name first (box below), so people know whose list it is.")
+        d = wls_load()
+        lname = "-".join(ar[1:])[:20] if len(ar) > 1 else d["active"]
+        if lname not in d["lists"]:
+            raise ValueError(f"No watchlist called {lname}. Yours: {', '.join(d['lists'])}")
+        if len(d["lists"][lname]) < 3:
+            raise ValueError("Add at least 3 tickers before sharing a list.")
+        with glock("shared_lists"):
+            L = _lists()
+            mine = [k_ for k_, v in L.items() if v["owner"] == me]
+            if any(L[k_]["list"] == lname for k_ in mine):
+                msg = f"Your list {lname} is already shared."
+            elif len(mine) >= 3:
+                raise ValueError("You can share up to 3 lists. Unshare one first.")
+            else:
+                nid = str(max([int(k_) for k_ in L] or [0]) + 1)
+                L[nid] = {"owner": me, "list": lname, "ts": dt.datetime.now().isoformat(timespec="seconds"), "copies": 0}
+                wjson(DATA / "shared_lists.json", L)
+                msg = f"Shared {lname} as list #{nid}. It updates by itself when you change your watchlist."
+        ar = []
+    if ar[:1] == ["UNSHARE"] and len(ar) > 1:
+        with glock("shared_lists"):
+            L = _lists()
+            rec = L.get(ar[1])
+            if not rec or (rec["owner"] != me and not is_owner()):
+                raise ValueError("That is not one of your shared lists.")
+            L.pop(ar[1])
+            wjson(DATA / "shared_lists.json", L)
+        msg, ar = "List unshared.", []
+    if ar[:1] == ["COPY"] and len(ar) > 1:
+        L = _lists()
+        rec = L.get(ar[1])
+        if not rec:
+            raise ValueError("No shared list with that number.")
+        tick = _list_tickers(rec)
+        names = paper_names()
+        owner_nm = next((n_ for n_, u_ in names.items() if u_ == rec["owner"]), "member")
+        with ulock("wl"):
+            d = wls_load()
+            new = f"{owner_nm[:12]}-{rec['list'][:7]}".upper()
+            if new in d["lists"]:
+                d["lists"][new] = tick[:60]
+            elif len(d["lists"]) >= 10:
+                raise ValueError("You already have 10 watchlists. Delete one with WL DROP name first.")
+            else:
+                d["lists"][new] = tick[:60]
+            wls_save(d)
+        with glock("shared_lists"):
+            L = _lists()
+            if ar[1] in L and L[ar[1]]["owner"] != me:
+                L[ar[1]]["copies"] = L[ar[1]].get("copies", 0) + 1
+                wjson(DATA / "shared_lists.json", L)
+        msg, ar = f"Copied into your watchlists as {new}. Switch to it on the WL page.", [ar[1]]
+    L = _lists()
+    names = paper_names()
+    by_user = {u_: n_ for n_, u_ in names.items()}
+    if ar and ar[0] in L:
+        rec = L[ar[0]]
+        tick = _list_tickers(rec)
+        px = closes(tick, "1y") if tick else pd.DataFrame()
+        rows = perf_rows(tick, px)
+        who = by_user.get(rec["owner"], "a member")
+        blocks = [table(rows, [("t", "Ticker", "cmd"), ("name", "Name", "text"), ("last", "Last", "num2"), ("d1", "1D", "spct2"), ("m1", "1M", "spct1"), ("ytd", "YTD", "spct1"),
+                               ("y1", "1Y", "spct1")], f"{rec['list']} by {who}")]
+        nx = [] if rec["owner"] == me else [f"LISTS COPY {ar[0]}"]
+        notes = ([msg] if msg else []) + [f"Shared {rec['ts'][:10]}, {len(tick)} tickers, copied {rec.get('copies', 0)} times. It changes when {who} edits it."]
+        if rec["owner"] != me:
+            blocks.insert(0, {"type": "text", "text": "Like this list? Copy it into your own watchlists and it becomes yours to change."})
+            blocks.insert(1, table([{"x": f"copy this list|LISTS COPY {ar[0]}"}], [("x", "", "cmdbtn")]))
+        return {"title": f"LISTS {ar[0]}", "sub": f"shared watchlist · {who}", "notes": notes, "blocks": blocks, "next": nx + ["LISTS", "WL"],
+                "source": "Prices from Yahoo Finance. Members' lists are their own picks, not advice."}
+    rows = []
+    for k_, rec in sorted(L.items(), key=lambda kv: (-kv[1].get("copies", 0), kv[1]["ts"]), reverse=False):
+        if rec["owner"] not in by_user:
+            continue  # owner left the public board
+        try:
+            tick = _list_tickers(rec)
+        except Exception:
+            continue
+        rows.append({"id": k_, "who": by_user[rec["owner"]], "list": rec["list"], "n": len(tick), "top": ", ".join(tick[:5]) + (" ..." if len(tick) > 5 else ""),
+                     "c": rec.get("copies", 0), "_cmd": f"LISTS {k_}", "x": f"unshare|LISTS UNSHARE {k_}" if rec["owner"] == me or is_owner() else ""})
+    d = wls_load()
+    blocks = [table(rows[:200], [("id", "#", "text"), ("who", "By", "text"), ("list", "List", "text"), ("n", "Tickers", "num0"), ("top", "Includes", "text"), ("c", "Copies", "num0"),
+                                 ("x", "", "cmdbtn")], "Shared by members") if rows else {"type": "text", "title": "Shared by members", "text": "No lists shared yet. Be the first."}]
+    if my_name():
+        blocks.append(form("LISTS SHARE {list}", [("list", "Which of your lists (blank = " + d["active"] + ")", "")], "Share my list", "Share"))
+    else:
+        blocks.append(name_form("LISTS", "Pick a public name to share a list"))
+    return {"title": "LISTS", "sub": "shared watchlists", "notes": ([msg] if msg else []) + ["Members' watchlists. Click one to see how its stocks are doing, then copy it if you like it. Shared lists show your public name."],
+            "blocks": blocks, "next": ["WL", "IDEAS"], "source": "Members' own lists. Not advice."}
+
+
+# ---------- IDEAS: idea posts with the price when posted
+IDEA_VIEWS = {"BULL": "Bullish", "BULLISH": "Bullish", "LONG": "Bullish", "BEAR": "Bearish", "BEARISH": "Bearish", "SHORT": "Bearish", "WATCH": "Watching", "WATCHING": "Watching"}
+IDEA_DAY = 5
+IDEA_LEN = (20, 600)
+
+
+def _ideas():
+    return _gread("ideas.json", [])
+
+
+@fn("ideas", "Idea posts: members' stock ideas, with how each one has done since it was posted", "IDEAS · IDEAS NVDA · IDEAS POST NVDA BULL your reason · IDEAS TOP · IDEAS MINE",
+    ticker=False, group="Community")
+def ideas(t="", a="", raw="", **kw):
+    if hosted() and not uid():
+        raise ValueError("Sign in to read and post ideas.")
+    ar = args(a)
+    me = uid() or "local"
+    msg = ""
+    if ar[:1] == ["NAME"]:
+        msg = paper_set_name(ar[1] if len(ar) > 1 else "", raw)
+        ar = []
+    if ar[:1] == ["POST"]:
+        nm = my_name()
+        if not nm:
+            raise ValueError("Pick a public name first (box below), so people know who posted.")
+        if len(ar) < 4:
+            raise ValueError("Usage: IDEAS POST NVDA BULL then your reason (BULL, BEAR or WATCH).")
+        tk, vw = ar[1], IDEA_VIEWS.get(ar[2])
+        if not vw:
+            raise ValueError("Say BULL, BEAR or WATCH after the ticker.")
+        if not paper_ok_ticker(tk):
+            raise ValueError(f"{tk}: ideas are for US stocks and ETFs.")
+        words = str(raw or "").split()
+        text = " ".join(words[3:]) if len(words) > 3 else " ".join(ar[3:]).lower()
+        text = re.sub(r"[\x00-\x1f<>]", " ", text).strip()
+        if not IDEA_LEN[0] <= len(text) <= IDEA_LEN[1]:
+            raise ValueError(f"Write your reason in {IDEA_LEN[0]} to {IDEA_LEN[1]} characters.")
+        if re.search(r"https?://|www\.|discord\.gg|t\.me/", text, re.I):
+            raise ValueError("Links are not allowed in ideas. Say it in your own words.")
+        try:
+            px0 = paper_price(tk)
+        except Exception:
+            px0 = None
+        if not px0:
+            raise ValueError(f"Could not get a price for {tk}. Check the ticker.")
+        with glock("ideas"):
+            L = _ideas()
+            today = dt.datetime.now().date().isoformat()
+            if sum(1 for x in L if x["u"] == me and x["ts"][:10] == today) >= IDEA_DAY:
+                raise ValueError(f"You can post {IDEA_DAY} ideas a day. Come back tomorrow.")
+            if any(x["u"] == me and x["t"] == tk and x["text"] == text for x in L[-50:]):
+                return ideas(a="MINE")
+            nid = max([x["id"] for x in L] or [0]) + 1
+            L.append({"id": nid, "u": me, "name": nm, "t": tk, "v": vw, "text": text, "ts": dt.datetime.now().isoformat(timespec="seconds"), "px": px0, "likes": []})
+            wjson(DATA / "ideas.json", L[-3000:])
+        msg, ar = f"Posted. {tk} was {px0:,.2f} when you posted; the page tracks it from here.", []
+    if ar[:1] in (["LIKE"], ["DEL"], ["HIDE"]) and len(ar) > 1 and num(ar[1]):
+        iid = int(num(ar[1]))
+        with glock("ideas"):
+            L = _ideas()
+            x = next((y for y in L if y["id"] == iid), None)
+            if not x:
+                raise ValueError("No idea with that number.")
+            if ar[0] == "LIKE":
+                if x["u"] == me:
+                    raise ValueError("You cannot like your own idea.")
+                if me in x["likes"]:
+                    x["likes"].remove(me)
+                    msg = "Like removed."
+                else:
+                    x["likes"].append(me)
+                    msg = "Liked."
+            else:
+                if x["u"] != me and not is_owner():
+                    raise ValueError("You can only delete your own ideas.")
+                L = [y for y in L if y["id"] != iid]
+                msg = "Idea removed."
+            wjson(DATA / "ideas.json", L)
+        ar = []
+    L = _ideas()
+    view = "Latest"
+    if ar[:1] == ["TOP"]:
+        cut = (dt.datetime.now() - dt.timedelta(days=30)).isoformat()
+        sel = sorted([x for x in L if x["ts"] >= cut], key=lambda x: -len(x["likes"]))[:50]
+        view = "Most liked, last 30 days"
+    elif ar[:1] == ["MINE"]:
+        sel = [x for x in reversed(L) if x["u"] == me][:100]
+        view = "My ideas"
+    elif ar and paper_ok_ticker(ar[0]):
+        sel = [x for x in reversed(L) if x["t"] == ar[0]][:100]
+        view = f"Ideas on {ar[0]}"
+    else:
+        sel = list(reversed(L))[:60]
+    tick = sorted({x["t"] for x in sel})
+    px = {}
+    if tick:
+        try:
+            c = closes(tick, "5d")
+            px = {t_: float(c[t_].dropna().iloc[-1]) for t_ in tick if t_ in c.columns and c[t_].dropna().size}
+        except Exception as e:
+            loop_log("ideas prices", e)
+    rows = []
+    for x in sel:
+        now = px.get(x["t"])
+        r_ = (now / x["px"] - 1) * 100 if now and x["px"] else None
+        call = ""
+        if r_ is not None and x["v"] != "Watching" and abs(r_) >= 1:
+            call = "Right so far" if (r_ > 0) == (x["v"] == "Bullish") else "Wrong so far"
+        acts = [f"like ({len(x['likes'])})|IDEAS LIKE {x['id']}"] if x["u"] != me else []
+        if x["u"] == me or is_owner():
+            acts.append(f"delete|IDEAS DEL {x['id']}")
+        rows.append({"when": x["ts"][:10], "who": x["name"], "t": x["t"], "v": x["v"], "text": x["text"], "p0": x["px"], "r": r_, "call": call,
+                     "likes": len(x["likes"]), "act": acts[0] if acts else "", "act2": acts[1] if len(acts) > 1 else "", "_cmd": f"{x['t']} DES"})
+    nm = my_name()
+    blocks = []
+    if nm:
+        blocks.append(form("IDEAS POST {ticker} {view} {reason}", [("ticker", "Ticker", ""), ("view", "BULL, BEAR or WATCH", ""), ("reason", "Your reason (20 to 600 characters)", "")],
+                           "Post idea", f"Post as {nm}"))
+    else:
+        blocks.append(name_form("IDEAS", "Pick a public name to post ideas"))
+    blocks.append(table(rows, [("when", "Posted", "text"), ("who", "By", "text"), ("t", "Ticker", "cmd"), ("v", "View", "text"), ("text", "Why", "text"), ("p0", "Price then", "num2"),
+                               ("r", "Since", "spct1"), ("call", "So far", "text"), ("act", "", "cmdbtn"), ("act2", "", "cmdbtn")], view)
+                  if rows else {"type": "text", "title": view, "text": "No ideas here yet."})
+    return {"title": "IDEAS", "sub": "member ideas", "notes": ([msg] if msg else []) + [
+        "Members' own ideas, with the price when each was posted and how it has moved since. \"Right so far\" means the stock moved at least 1% the way they called it. "
+        "These are opinions from other members, not advice. Do your own research."],
+            "blocks": blocks, "next": ["IDEAS TOP", "IDEAS MINE", "LISTS", "LEARN"], "source": "Prices from Yahoo Finance, may be delayed. Posts are members' opinions."}
+
+
 # ------------------------------------------------------------------ WHATSNEW: release notes shown once after an update
 CHANGELOG = [
+    ["0.17.0", "2026-12-21", [("Paper trading", "Practice with $100,000 of pretend money: buy and sell US stocks and ETFs, use limit orders, and track your return.", "PAPER"),
+                              ("Leaderboard", "Pick a name and see how you rank against everyone else on the terminal.", "LEADERS"),
+                              ("Learning paths", "16 short lessons in 4 paths, from what a stock is to sizing a trade. Each ends with a page to try and a quick question.", "LEARN"),
+                              ("Ideas", "Post a stock idea with your reason. Everyone sees the price when you posted and how it has done since.", "IDEAS"),
+                              ("Shared watchlists", "Share your watchlist with the community, or copy someone else's.", "LISTS"),
+                              ("New sidebar", "The menu moved to a slim sidebar that opens when you point at it. Pin it open, or switch back to the top menu in Settings. On phones, tap the menu button.", "SETTINGS"),
+                              ("Liquid glass by default", "New visitors start in the Liquid glass look. You can still change it at the top.", "SETTINGS")]],
     ["0.16.1", "2026-12-19", [("Stock splits handled", "PORT now has an Avg cost column and an optional date bought. With a date, splits since then convert your shares and cost automatically; without one, recent splits are flagged.", "PORT"),
                               ("Fairer DCF", "DCF uses an adjusted beta like Bloomberg's default, says when it capped your growth, and tells you what growth today's price assumes.", "NVDA DCF"),
                               ("Scorecard P/E on real profits", "SCORE judges price on the last 12 months' profit and shows the forward P/E beside it. DES shows both.", "NVDA SCORE"),
@@ -6095,6 +7037,10 @@ def check_alerts_once():
         store_maybe_run()
         ins_maybe_run()
         research_jobs()
+    try:
+        paper_jobs()
+    except Exception as e:
+        loop_log("paper jobs", e)
     users = [None]
     ud = DATA / "users"
     if ud.exists():
