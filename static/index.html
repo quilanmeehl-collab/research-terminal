@@ -8,6 +8,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="Terminal">
 <meta name="theme-color" content="#0b0b0c"><link rel="apple-touch-icon" href="/icon-180.png"><link rel="manifest" href="/manifest.json">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/plotly.js/2.35.2/plotly.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/lightweight-charts@5.4.0/dist/lightweight-charts.standalone.production.js"></script>
 <style>
 :root{--bg:#0b0b0c;--panel:#141415;--panel2:#1a1a1c;--line:#262628;--amber:#ffb000;--text:#ececec;--dim:#8e8e90;--up:#3ddc84;--dn:#ff6b61;--r:10px;--soft:#2a2110;--softline:#3d300d;--softtext:#f2d48a;--grid:#222224;--body:#d4d4d6}
 body.paper{--bg:#f4f2ec;--panel:#ffffff;--panel2:#f3f1ea;--line:#dcd8cd;--amber:#a85f00;--text:#111111;--dim:#6a6a6a;--up:#0a8a48;--dn:#c2331f;--soft:#fbefd6;--softline:#ecd9ad;--softtext:#5c3d00;--grid:#ebe8df;--body:#222}
@@ -137,6 +138,7 @@ tr:last-child td{border-bottom:none}
 .form input{background:var(--bg);border:1px solid var(--line);border-radius:8px;color:var(--text);font:inherit;padding:8px 10px;outline:none;text-transform:none}
 .form input:focus{border-color:var(--amber)}
 .btn{background:var(--amber);color:#000;border:none;border-radius:8px;padding:9px 16px;font:inherit;font-weight:650;cursor:pointer;white-space:nowrap}.btn:hover{filter:brightness(1.1)}
+.lwleg{position:absolute;left:8px;top:4px;z-index:3;font-size:12px;pointer-events:none;line-height:1.5;max-width:calc(100% - 80px)}.lwhint{font-size:11px;margin-top:4px}
 .fresh{font-size:11px;color:var(--dim);margin-left:10px;white-space:nowrap;cursor:help}.fresh .dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px;vertical-align:1px;background:var(--dim)}
 .fresh.live .dot{background:var(--up);box-shadow:0 0 6px var(--up)}.fresh.live{color:var(--up)}.fresh.old .dot{background:var(--amber)}.fresh.stale{color:var(--dn)}.fresh.stale .dot{background:var(--dn)}
 .set h2{margin:22px 0 8px;font-size:16px;color:var(--amber)}.set h2:first-child{margin-top:4px}.set .row{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid var(--line)}
@@ -232,6 +234,37 @@ function recolor(o){if(!THEME)return o;let j=JSON.stringify(o);
   if(PAPER)j=j.replace(/#e8e6e1/gi,'#111111').replace(/#8f8a80/gi,'#8a8a8a').replace(/#5a554c/gi,'#bdbdbd').replace(/#3ddc84/gi,'#0a8a48').replace(/#ff5f56/gi,'#c2331f').replace(/#444/g,'#bbb');
   const acc=css('--amber');if(THEME==='graphite')j=j.replace(/#e8e6e1/gi,'#77777a');
   return JSON.parse(j.replace(/#ffb000/gi,acc));}
+function lwTime(x){return x.length>10?Math.floor(Date.parse(x.replace(' ','T')+':00Z')/1000):x;}
+function lwChart(id,b){const LW=window.LightweightCharts,el=$(id),tr=recolor(b.traces),lay=b.layout||{};
+  const touch=matchMedia('(pointer: coarse)').matches;const intra=(tr[0].x[0]||'').length>10;
+  const ch=LW.createChart(el,{autoSize:true,layout:{background:{type:'solid',color:'transparent'},textColor:css('--dim'),fontFamily:'Segoe UI,Arial,sans-serif',fontSize:12,panes:{separatorColor:css('--line')}},
+    grid:{vertLines:{color:css('--grid')},horzLines:{color:css('--grid')}},rightPriceScale:{borderColor:css('--line'),mode:(lay.yaxis||{}).type==='log'?1:0},
+    timeScale:{borderColor:css('--line'),timeVisible:intra,secondsVisible:false,rightOffset:4},crosshair:{mode:0},
+    handleScroll:{mouseWheel:true,pressedMouseMove:true,horzTouchDrag:true,vertTouchDrag:false},handleScale:{mouseWheel:true,pinch:true,axisPressedMouseMove:true,axisDoubleClickReset:true}});
+  const lineStyle=d=>d==='dot'?1:d==='dash'?2:0;let main=null,lower=false;const leg=$(id+'_l');const legSeries=[];
+  const pts=(t,ys)=>t.x.map((x,i)=>ys[i]==null||isNaN(ys[i])?{time:lwTime(x)}:{time:lwTime(x),value:+ys[i]});
+  tr.forEach(t=>{const pane=t.yaxis==='y3'?1:0;if(pane)lower=true;
+    if(t.type==='candlestick'){main=ch.addSeries(LW.CandlestickSeries,{upColor:css('--up'),downColor:css('--dn'),borderVisible:false,wickUpColor:css('--up'),wickDownColor:css('--dn')},0);
+      main.setData(t.x.map((x,i)=>t.close[i]==null?{time:lwTime(x)}:{time:lwTime(x),open:t.open[i],high:t.high[i],low:t.low[i],close:t.close[i]}));legSeries.push([t.name,main,'ohlc']);return;}
+    if(t.type==='bar'&&t.yaxis==='y2'){const s_=ch.addSeries(LW.HistogramSeries,{priceScaleId:'vol',priceFormat:{type:'volume'},lastValueVisible:false,priceLineVisible:false},0);
+      s_.priceScale().applyOptions({scaleMargins:{top:.82,bottom:0}});const cols=(t.marker||{}).color;
+      s_.setData(t.x.map((x,i)=>t.y[i]==null?{time:lwTime(x)}:{time:lwTime(x),value:+t.y[i],color:Array.isArray(cols)?cols[i]:undefined}));return;}
+    if(t.type==='bar'){const s_=ch.addSeries(LW.HistogramSeries,{lastValueVisible:false,priceLineVisible:false},pane);const cols=(t.marker||{}).color;
+      s_.setData(t.x.map((x,i)=>t.y[i]==null?{time:lwTime(x)}:{time:lwTime(x),value:+t.y[i],color:Array.isArray(cols)?cols[i]:undefined}));legSeries.push([t.name,s_,'v']);return;}
+    const ln=t.line||{};const s_=ch.addSeries(LW.LineSeries,{color:ln.color||css('--amber'),lineWidth:Math.max(1,Math.round(ln.width||1)),lineStyle:lineStyle(ln.dash),lastValueVisible:!pane||/RSI|MACD$/.test(t.name),priceLineVisible:false,crosshairMarkerVisible:true},pane);
+    s_.setData(pts(t,t.y));if(!main&&!pane)main=s_;legSeries.push([t.name,s_,'v']);
+    if(/^RSI/.test(t.name)){[30,70].forEach(v=>s_.createPriceLine({price:v,color:css('--line'),lineWidth:1,lineStyle:2,axisLabelVisible:false}));}});
+  if(lower){try{ch.panes()[0].setStretchFactor(3);ch.panes()[1].setStretchFactor(1);}catch(e){}}
+  const ed=(lay.shapes||[]).filter(sh=>sh.xref==='x'&&sh.x0);if(ed.length&&main&&LW.createSeriesMarkers){LW.createSeriesMarkers(main,ed.map(sh=>({time:lwTime(sh.x0),position:'aboveBar',color:'#7fb3ff',shape:'circle',text:'E'})));}
+  const fmtv=v=>v==null?'':Math.abs(v)>=1e6?nf(v/1e6,1)+'M':nf(v,Math.abs(v)<10?2:2);
+  const show=par=>{if(!leg)return;const out=legSeries.map(([n,s_,k])=>{const d=par&&par.seriesData?par.seriesData.get(s_):null;const last=d||s_.data()[s_.data().length-1];if(!last)return '';
+      if(k==='ohlc'&&last.open!=null){const up=last.close>=last.open;return `<b>${esc(n)}</b> O <span class="${up?'up':'dn'}">${nf(last.open,2)}</span> H <span class="${up?'up':'dn'}">${nf(last.high,2)}</span> L <span class="${up?'up':'dn'}">${nf(last.low,2)}</span> C <span class="${up?'up':'dn'}">${nf(last.close,2)}</span>`;}
+      return last.value==null?'':`<span class="dim">${esc(n)}</span> ${fmtv(last.value)}`;}).filter(Boolean);leg.innerHTML=out.join('&nbsp;&nbsp; ');};
+  ch.subscribeCrosshairMove(show);show(null);
+  ch.timeScale().fitContent();requestAnimationFrame(()=>requestAnimationFrame(()=>ch.timeScale().fitContent()));
+  el.addEventListener('dblclick',()=>ch.timeScale().fitContent());
+  let lastTap=0;el.addEventListener('touchend',e=>{const n=Date.now();if(n-lastTap<300&&e.changedTouches.length===1)ch.timeScale().fitContent();lastTap=n;},{passive:true});
+  return ch;}
 function layout(u,h){const AX={gridcolor:css('--grid'),linecolor:css('--line'),zerolinecolor:css('--line')};
   const L={paper_bgcolor:css('--chart')||css('--panel'),plot_bgcolor:css('--chart')||css('--panel'),font:{color:css('--text'),family:'Segoe UI,Arial,sans-serif',size:12},margin:{l:56,r:18,t:10,b:34},
     xaxis:{...AX},yaxis:{...AX},showlegend:false,height:h,hoverlabel:{bgcolor:css('--panel2'),bordercolor:css('--amber'),font:{color:css('--text')}}};
@@ -242,7 +275,7 @@ function renderBlock(b,charts){
   if(!b)return '';
   const title=b.title?`<div class="btitle">${esc(b.title)}</div>`:'';
   if(b.type==='grid')return `<div class="g">${b.blocks.map(x=>`<div>${renderBlock(x,charts)}</div>`).join('')}</div>`;
-  if(b.type==='chart'){const id='c'+(++pid);charts.push([id,b]);return `${title}<div id="${id}" style="height:${b.h||320}px"></div>`;}
+  if(b.type==='chart'){const id='c'+(++pid);charts.push([id,b]);if(b.kind==='price'&&window.LightweightCharts)return `${title}<div class="lwwrap" style="position:relative"><div class="lwleg" id="${id}_l"></div><div id="${id}" style="height:${(b.h||320)+60}px"></div><div class="lwhint dim">${matchMedia('(pointer: coarse)').matches?'Pinch to zoom, swipe sideways to move, double-tap to reset.':'Scroll to zoom, drag to move, drag the price axis to stretch it, double-click to reset.'}</div></div>`;return `${title}<div id="${id}" style="height:${b.h||320}px"></div>`;}
   if(b.type==='text')return `${title}<div class="txt${b.mono?' mono':''}">${esc(b.text)}</div>`;
   if(b.type==='embed')return `${title}<div style="display:flex;flex-wrap:wrap;gap:10px;margin:6px 0 14px">${b.items.filter(i=>String(i.src).startsWith('https://embed.polymarket.com/')).map(i=>`<iframe title="${esc(i.title||'')}" src="${esc(i.src)}" width="400" height="300" frameborder="0" scrolling="no" loading="lazy" referrerpolicy="no-referrer" style="max-width:100%;border-radius:10px"></iframe>`).join('')}</div>`;
   if(b.type==='links')return title+b.items.map(i=>`<div class="lnk"><a href="${esc(i.url)}" target="_blank" rel="noopener">${esc(i.title)}</a><div class="m">${esc(i.meta||'')}</div>${i.text?`<div class="x">${esc(i.text)}</div>`:''}</div>`).join('');
@@ -308,7 +341,9 @@ async function load(p){
   h+=`<div class="src">${esc(d.source||'')}</div>`;
   body.innerHTML=h;
   const touch=matchMedia('(pointer: coarse)').matches||innerWidth<=820;
-  charts.forEach(([id,b])=>{let L=layout(recolor(b.layout),b.h||320);
+  (p.lw||[]).forEach(c=>{try{c.remove();}catch(e){}});p.lw=[];
+  charts.forEach(([id,b])=>{if(b.kind==='price'&&window.LightweightCharts){try{p.lw.push(lwChart(id,b));return;}catch(e){console.log('lw failed',e);}}
+    let L=layout(recolor(b.layout),b.h||320);
     if(touch){L={...L,dragmode:false,xaxis:{...(L.xaxis||{}),fixedrange:true},yaxis:{...(L.yaxis||{}),fixedrange:true}};if(L.yaxis2)L.yaxis2={...L.yaxis2,fixedrange:true};if(L.yaxis3)L.yaxis3={...L.yaxis3,fixedrange:true};}
     Plotly.newPlot(id,recolor(b.traces),L,{displayModeBar:false,responsive:true,scrollZoom:false,doubleClick:touch?false:'reset+autosize'});});
   if(d.quotes)tick();

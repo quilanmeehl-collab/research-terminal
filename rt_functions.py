@@ -479,7 +479,7 @@ def gp(t="", a="", period="", view="CANDLE", add="", vs="", **kw):
         shown = [e[0] for e in ed if x[0] <= e[0] <= x[-1]]
         for d in shown:
             shapes_gp.append({"type": "line", "xref": "x", "x0": d, "x1": d, "yref": "paper", "y0": 0.24, "y1": 1, "line": {"color": "#7fb3ff", "width": 1, "dash": "dot"}})
-        notes_gp.append(f"Dotted lines mark {len(shown)} earnings reports in this window." if shown else "No earnings reports in this window. ETFs, indexes and futures do not report earnings.")
+        notes_gp.append(f"The E markers show {len(shown)} earnings reports in this window." if shown else "No earnings reports in this window. ETFs, indexes and futures do not report earnings.")
     if vs and vs != t:
         try:
             if period in DAILY_DAYS:
@@ -531,7 +531,7 @@ def gp(t="", a="", period="", view="CANDLE", add="", vs="", **kw):
                      {"param": "add", "options": GP_ADD, "current": add}],
             "params": {"vs": vs} if vs else {},
             "notes": notes_gp,
-            "blocks": [chart(traces, lay, 520)], "source": f"{src} · {len(df)} bars · last bar {x[-1]}"}
+            "blocks": [{**chart(traces, lay, 520), "kind": "price"}], "source": f"{src} · {len(df)} bars · last bar {x[-1]}"}
 
 
 # ------------------------------------------------------------------ COMP: relative performance
@@ -2953,6 +2953,8 @@ def risk(t="", a="", sym="", stop="", dollars="", **kw):
 
 # ------------------------------------------------------------------ WHATSNEW: release notes shown once after an update
 CHANGELOG = [
+    ["0.11.0", "2026-12-19", [("Smoother charts", "Price charts now zoom and move like TradingView: scroll or pinch to zoom, drag or swipe to move, double-click or double-tap to reset.", "AAPL GP"),
+                              ("Faster Liquid glass", "The glow that followed your mouse is gone, so the Liquid glass look no longer slows down.", "")]],
     ["0.10.0", "2026-12-18", [("Settings", "Your look, start page, default chart add-on, phone alerts, digest, account and data, all in one place. Top right, the gear.", "SETTINGS"),
                               ("Live or delayed", "Every page now shows how fresh its data is, and says so plainly when a source is slow.", ""),
                               ("Forgot password", "Reset by email (save one in Settings) or with your recovery code.", "")]],
