@@ -287,7 +287,7 @@ let LOOK='glass';try{LOOK=localStorage.getItem('rt_look')||'glass';}catch(e){}{c
 
 let THEME='',PAPER=false;
 let LAYOUT='side';try{LAYOUT=localStorage.getItem('rt_layout')||'side';}catch(e){}if(!['side','top'].includes(LAYOUT))LAYOUT='side';
-function applyLook(){document.body.className=LOOKS[LOOK][1];if(LAYOUT==='side'){document.body.classList.remove('topnav');document.body.classList.add('rail');let pn='';try{pn=localStorage.getItem('rt_pin');}catch(e){}if(pn==='1')document.body.classList.add('pin');}else document.body.classList.add('topnav');setHH();THEME=LOOKS[LOOK][2];PAPER=THEME==='paper';}
+function applyLook(){document.body.className=LOOKS[LOOK][1];if(LAYOUT==='side'||innerWidth<=820){document.body.classList.remove('topnav');document.body.classList.add('rail');let pn='';try{pn=localStorage.getItem('rt_pin');}catch(e){}if(pn==='1')document.body.classList.add('pin');}else document.body.classList.add('topnav');setHH();THEME=LOOKS[LOOK][2];PAPER=THEME==='paper';}
 function setHH(){const h=document.querySelector('header');if(h)document.documentElement.style.setProperty('--hh',h.offsetHeight+'px');}
 addEventListener('resize',setHH);
 applyLook();
@@ -446,7 +446,7 @@ function layout(u,h){const AX={gridcolor:css('--grid'),linecolor:css('--line'),z
   const L={paper_bgcolor:css('--chart')||css('--panel'),plot_bgcolor:css('--chart')||css('--panel'),font:{color:css('--text'),family:'Segoe UI,Arial,sans-serif',size:12},margin:{l:56,r:18,t:10,b:34},
     xaxis:{...AX},yaxis:{...AX},showlegend:false,height:h,hoverlabel:{bgcolor:/rgba/.test(css('--panel2'))?'#161a2a':css('--panel2'),bordercolor:css('--amber'),font:{color:css('--text')}}};
   for(const k in (u||{})){if(/^[xy]axis/.test(k))L[k]={...AX,...(L[k]||{}),...u[k]};else if(k==='margin'||k==='legend')L[k]={...(L[k]||{}),...u[k]};else L[k]=u[k];}
-  if(window.innerWidth<700){L.showlegend=false;L.margin={...L.margin,l:42,r:8};}
+  if(window.innerWidth<700){L.showlegend=false;L.margin={...L.margin,l:42,r:8};for(const k in L){if(/^yaxis/.test(k))L[k]={...L[k],automargin:true};}}
   return L;}
 function renderBlock(b,charts){
   if(!b)return '';
@@ -863,7 +863,7 @@ $('look').innerHTML=Object.entries(LOOKS).map(([k,v])=>`<option value="${k}"${k=
 $('look').onchange=e=>{LOOK=e.target.value;try{localStorage.setItem('rt_look',LOOK);}catch(_){}savePref({look:LOOK});applyLook();if(split)views.classList.add('split');V.forEach(p=>{if(p.fn==='SETTINGS')settings();else if(p.fn!=='HELP')load(p);});tabsBar();resize();};
 (async()=>{
   let ok_=false;for(let i=0;i<3&&!ok_;i++){try{const d=await (await fetch('/api/fn/_help')).json();d.funcs.forEach(f=>FN[f.name]=f);Object.entries(d.aliases||{}).forEach(([k,v])=>{if(FN[v]&&!FN[k])FN[k]=Object.assign({},FN[v],{alias:true});});ok_=true;}catch(e){await new Promise(z=>setTimeout(z,1500*(i+1)));}}if(!ok_){views.innerHTML=window.RT_HOSTED?'<div class="err">Could not reach the server. It may be restarting. Reload the page in a few seconds.</div>':'<div class="err">Cannot reach the terminal. Start it with start_terminal.bat, then reload this page.</div>';return;}
-  {const ICN={"users": "<path d=\"M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2\" /> <path d=\"M16 3.128a4 4 0 0 1 0 7.744\" /> <path d=\"M22 21v-2a4 4 0 0 0-3-3.87\" /> <circle cx=\"9\" cy=\"7\" r=\"4\" />", "house": "<path d=\"M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8\" /> <path d=\"M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z\" />", "trending-up": "<path d=\"M16 7h6v6\" /> <path d=\"m22 7-8.5 8.5-5-5L2 17\" />", "landmark": "<path d=\"M10 18v-7\" /> <path d=\"M11.119 2.205a2 2 0 0 1 1.762 0l7.84 3.846A.5.5 0 0 1 20.5 7h-17a.5.5 0 0 1-.22-.949z\" /> <path d=\"M14 18v-7\" /> <path d=\"M18 18v-7\" /> <path d=\"M3 22h18\" /> <path d=\"M6 18v-7\" />", "wallet": "<path d=\"M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1\" /> <path d=\"M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4\" />", "calculator": "<rect width=\"16\" height=\"20\" x=\"4\" y=\"2\" rx=\"2\" /> <line x1=\"8\" x2=\"16\" y1=\"6\" y2=\"6\" /> <line x1=\"16\" x2=\"16\" y1=\"14\" y2=\"18\" /> <path d=\"M16 10h.01\" /> <path d=\"M12 10h.01\" /> <path d=\"M8 10h.01\" /> <path d=\"M12 14h.01\" /> <path d=\"M8 14h.01\" /> <path d=\"M12 18h.01\" /> <path d=\"M8 18h.01\" />", "circle-help": "<circle cx=\"12\" cy=\"12\" r=\"10\" /> <path d=\"M9 9.5a3 2.5 0 0 1 6 0c0 2-2 2-3 3.5\" /> <path d=\"M12 17h.01\" />", "layout-grid": "<rect width=\"7\" height=\"7\" x=\"3\" y=\"3\" rx=\"1\" /> <rect width=\"7\" height=\"7\" x=\"14\" y=\"3\" rx=\"1\" /> <rect width=\"7\" height=\"7\" x=\"14\" y=\"14\" rx=\"1\" /> <rect width=\"7\" height=\"7\" x=\"3\" y=\"14\" rx=\"1\" />", "pin": "<path d=\"M12 17v5\" /> <path d=\"M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z\" />", "pin-off": "<path d=\"M12 17v5\" /> <path d=\"M15 9.34V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H7.89\" /> <path d=\"m2 2 20 20\" /> <path d=\"M9 9v1.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h11\" />", "menu": "<path d=\"M4 5h16\" /> <path d=\"M4 12h16\" /> <path d=\"M4 19h16\" />", "x": "<path d=\"M18 6 6 18\" /> <path d=\"m6 6 12 12\" />"};const GI={"Community": "users", "Markets": "trending-up", "Macro": "landmark", "My stuff": "wallet", "Tools": "calculator", "Help": "circle-help"};window.ICN=ICN;const sv=k=>`<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${ICN[k]||''}</svg>`;let op=['Markets'];try{op=JSON.parse(localStorage.getItem('rt_railopen')||'["Markets"]');}catch(e){}let g='<div class="rl"><div class="hm" data-run="HOME" title="Home">'+sv('house')+'<span class="lb2">Home</span></div>';NAV.forEach(x=>{if(x.length===1){g+=(g.endsWith('</div>')&&g.includes('class="grp')?'</div></div>':'')+`<div class="grp${op.includes(x[0])?' open':''}" data-g="${x[0]}"><div class="gh" title="${x[0]}">${sv(GI[x[0]]||'layout-grid')}<span class="lb">${x[0]}</span><span class="car"> \u25BE</span></div><div class="gm">`;}else g+=`<div class="i" data-f="${x[0]}">${x[1]}<small>${x[0]}</small></div>`;});g+='</div></div><div class="ft"><div data-run="PAGES" title="All pages">'+sv('layout-grid')+'<span class="lb2">All pages</span></div><div class="pinb" title="Keep the menu open">'+sv('pin')+'<span class="lb2">Keep open</span></div></div></div>';$('nav').innerHTML=g;$('mnav').innerHTML=sv('menu').replace('class="ico" ','');const pb=$('nav').querySelector('.pinb');const pl=()=>{const on=document.body.classList.contains('pin');pb.querySelector('.lb2').textContent=on?'Let it shrink':'Keep open';pb.querySelector('svg').innerHTML=ICN[on?'pin-off':'pin'];};pl();pb.onclick=()=>{document.body.classList.toggle('pin');try{localStorage.setItem('rt_pin',document.body.classList.contains('pin')?'1':'0');}catch(e){}pl();};$('mnav').onclick=()=>document.body.classList.toggle('navopen');document.addEventListener('click',e=>{if(!document.body.classList.contains('navopen'))return;if(e.target.closest('#mnav'))return;if(!e.target.closest('nav')||e.target.closest('nav .i,nav .hm,nav .ft>div[data-run]'))document.body.classList.remove('navopen');});}
+  {const ICN={"users": "<path d=\"M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2\" /> <path d=\"M16 3.128a4 4 0 0 1 0 7.744\" /> <path d=\"M22 21v-2a4 4 0 0 0-3-3.87\" /> <circle cx=\"9\" cy=\"7\" r=\"4\" />", "house": "<path d=\"M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8\" /> <path d=\"M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z\" />", "trending-up": "<path d=\"M16 7h6v6\" /> <path d=\"m22 7-8.5 8.5-5-5L2 17\" />", "landmark": "<path d=\"M10 18v-7\" /> <path d=\"M11.119 2.205a2 2 0 0 1 1.762 0l7.84 3.846A.5.5 0 0 1 20.5 7h-17a.5.5 0 0 1-.22-.949z\" /> <path d=\"M14 18v-7\" /> <path d=\"M18 18v-7\" /> <path d=\"M3 22h18\" /> <path d=\"M6 18v-7\" />", "wallet": "<path d=\"M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1\" /> <path d=\"M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4\" />", "calculator": "<rect width=\"16\" height=\"20\" x=\"4\" y=\"2\" rx=\"2\" /> <line x1=\"8\" x2=\"16\" y1=\"6\" y2=\"6\" /> <line x1=\"16\" x2=\"16\" y1=\"14\" y2=\"18\" /> <path d=\"M16 10h.01\" /> <path d=\"M12 10h.01\" /> <path d=\"M8 10h.01\" /> <path d=\"M12 14h.01\" /> <path d=\"M8 14h.01\" /> <path d=\"M12 18h.01\" /> <path d=\"M8 18h.01\" />", "circle-help": "<circle cx=\"12\" cy=\"12\" r=\"10\" /> <path d=\"M9 9.5a3 2.5 0 0 1 6 0c0 2-2 2-3 3.5\" /> <path d=\"M12 17h.01\" />", "layout-grid": "<rect width=\"7\" height=\"7\" x=\"3\" y=\"3\" rx=\"1\" /> <rect width=\"7\" height=\"7\" x=\"14\" y=\"3\" rx=\"1\" /> <rect width=\"7\" height=\"7\" x=\"14\" y=\"14\" rx=\"1\" /> <rect width=\"7\" height=\"7\" x=\"3\" y=\"14\" rx=\"1\" />", "pin": "<path d=\"M12 17v5\" /> <path d=\"M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z\" />", "pin-off": "<path d=\"M12 17v5\" /> <path d=\"M15 9.34V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H7.89\" /> <path d=\"m2 2 20 20\" /> <path d=\"M9 9v1.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h11\" />", "menu": "<path d=\"M4 5h16\" /> <path d=\"M4 12h16\" /> <path d=\"M4 19h16\" />", "x": "<path d=\"M18 6 6 18\" /> <path d=\"m6 6 12 12\" />"};const GI={"Community": "users", "Markets": "trending-up", "Macro": "landmark", "My stuff": "wallet", "Tools": "calculator", "Help": "circle-help"};window.ICN=ICN;const sv=k=>`<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${ICN[k]||''}</svg>`;let op=['Markets'];try{op=JSON.parse(localStorage.getItem('rt_railopen')||'["Markets"]');}catch(e){}let g='<div class="rl"><div class="hm" data-run="HOME" title="Home">'+sv('house')+'<span class="lb2">Home</span></div>';NAV.forEach(x=>{if(x.length===1){g+=(g.endsWith('</div>')&&g.includes('class="grp')?'</div></div>':'')+`<div class="grp${op.includes(x[0])?' open':''}" data-g="${x[0]}"><div class="gh" title="${x[0]}">${sv(GI[x[0]]||'layout-grid')}<span class="lb">${x[0]}</span><span class="car"> \u25BE</span></div><div class="gm">`;}else g+=`<div class="i" data-f="${x[0]}">${x[1]}<small>${x[0]}</small></div>`;});g+='</div></div><div class="ft"><div data-run="PAGES" title="All pages">'+sv('layout-grid')+'<span class="lb2">All pages</span></div><div class="pinb" title="Keep the menu open">'+sv('pin')+'<span class="lb2">Keep open</span></div></div></div>';$('nav').innerHTML=g;$('mnav').innerHTML=sv('menu').replace('class="ico" ','');const pb=$('nav').querySelector('.pinb');const pl=()=>{const on=document.body.classList.contains('pin');pb.querySelector('.lb2').textContent=on?'Let it shrink':'Keep open';pb.querySelector('svg').innerHTML=ICN[on?'pin-off':'pin'];};pl();pb.onclick=()=>{document.body.classList.toggle('pin');try{localStorage.setItem('rt_pin',document.body.classList.contains('pin')?'1':'0');}catch(e){}pl();};$('mnav').onclick=()=>document.body.classList.toggle('navopen');document.addEventListener('click',e=>{if(!document.body.classList.contains('navopen'))return;if(e.target.closest('#mnav,.mtab'))return;if(!e.target.closest('nav')||e.target.closest('nav .i,nav .hm,nav .ft>div[data-run]'))document.body.classList.remove('navopen');});}
   await loadPrefs();
   const q=new URLSearchParams(location.search).get('q');
   let ws=null;try{ws=JSON.parse(localStorage.getItem('rt_ws3')||'null');}catch(e){}
@@ -882,6 +882,109 @@ $('look').onchange=e=>{LOOK=e.target.value;try{localStorage.setItem('rt_look',LO
   if(ns.length<2||p.querySelector('.pv-fold'))return;const d=document.createElement('details');d.className='pv-fold';d.innerHTML='<summary>What\u2019s this page telling me? ('+(ns.length-1)+')</summary>';
   ns[1].before(d);ns.slice(1).forEach(n=>d.appendChild(n));});}
 new MutationObserver(fold).observe(document.getElementById('views'),{childList:true,subtree:true});})();
+</script>
+<script>
+/* Phone layout (screens 820px and narrower): one-row header, bottom tab bar, wide tables shown as cards. Computers are not affected. */
+(function(){
+const css=document.createElement('style');
+css.textContent=`
+@media(max-width:820px){
+#crawl,.logo,.look,.top .helpbtn[data-run="HELP"],.csvl,.mnav,body.topnav nav{display:none!important}
+.top{flex-wrap:nowrap!important;gap:8px!important;padding:8px 10px!important}
+.search{order:2;flex:1 1 auto!important}
+.top .helpbtn[data-run="SETTINGS"]{order:3;width:42px;height:42px;display:flex;align-items:center;justify-content:center;padding:0!important;border-radius:12px;flex:none}
+#cmd{padding:10px 14px!important;border-radius:12px!important}
+#strip .q{padding:6px 12px!important;font-size:13px}
+section.main{padding:6px 6px calc(88px + env(safe-area-inset-bottom))!important}
+.panel{border-radius:18px!important}.ptitle{padding:12px 14px!important}.pbody{padding:6px 12px 14px!important}.kpi{padding:10px 12px!important}
+.tw.mp-carded{display:none}
+.mcards{display:flex;flex-direction:column;gap:8px;margin:8px 0}
+.mcard{border:1px solid var(--line);background:rgba(255,255,255,.045);border-radius:16px;padding:11px 14px}
+.mcard.click{cursor:pointer}.mcard .mt{display:flex;justify-content:space-between;align-items:baseline;gap:10px;font-weight:600;color:var(--text);font-size:16px}
+.mcard .mt .mv{font-weight:600;white-space:nowrap}
+.mcard .mg{display:grid;grid-template-columns:1fr 1fr;gap:4px 14px;margin-top:6px}
+.mcard .mg div{display:flex;justify-content:space-between;gap:8px;min-width:0}.mcard .mg small{color:var(--dim);font-size:12px;white-space:nowrap}.mcard .mg span{font-size:14px;text-align:right;overflow:hidden;text-overflow:ellipsis}
+.mcard .mg div.w{grid-column:1/-1;flex-direction:column}.mcard .mg div.w span{text-align:left}
+.mcard .ma{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}.mcard .ma .mini{padding:9px 14px;font-size:14px}
+.mcard .mx{display:none}.mcard.open .mx{display:grid}.mcard .mm{color:var(--dim);font-size:12px;margin-top:6px;padding:4px 0}
+.mday{margin:14px 2px 4px;font-weight:600;color:var(--amber);font-size:14px}
+.mev{display:flex;gap:10px;align-items:center;padding:10px 12px;border:1px solid var(--line);border-radius:14px;background:rgba(255,255,255,.04);margin-bottom:6px}
+.mev .tm{color:var(--dim);font-size:12px;width:74px;flex:none;display:flex;flex-direction:column;gap:5px;align-items:flex-start}.mev .tm .imp .imp{font-size:11px}.mev .mini{flex:none;padding:7px 10px}.mev .ev{flex:1;font-size:14px;color:var(--text);min-width:0}.mev .ev small{display:block;color:var(--dim);font-size:12px}.mev .imp{flex:none}
+.midea .who{color:var(--dim);font-size:12px;font-weight:400}.midea .txt{margin-top:6px;font-size:14px;line-height:1.45;color:var(--body)}
+.mtab{position:fixed;left:0;right:0;bottom:0;z-index:50;display:flex;justify-content:space-around;padding:8px 6px calc(8px + env(safe-area-inset-bottom));background:rgba(12,14,28,.97);border-top:1px solid rgba(255,255,255,.12)}
+.mtab div{display:flex;flex-direction:column;align-items:center;gap:3px;font-size:11px;color:var(--dim);cursor:pointer;min-width:58px;padding:4px 0}
+.mtab div.on{color:var(--amber)}.mtab svg{width:24px;height:24px;stroke:currentColor;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+body.navopen nav{display:block!important;position:fixed!important;left:0;top:0;bottom:0;width:min(300px,86vw);height:100vh;z-index:60;background:#0c0e1c!important;border-right:1px solid var(--line);padding:16px 12px;overflow:auto;box-shadow:24px 0 60px rgba(0,0,0,.6)}
+body.navopen::after{content:"";position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:55}
+}
+@media(min-width:821px){.mtab,.mcards{display:none!important}}
+`;
+document.head.appendChild(css);
+
+const isYear=h=>/^(\d{4}|TTM|LTM|Q[1-4]|FY|H[12])\b/i.test(h);
+function cardify(tw){
+  const t=tw.querySelector('table');if(!t||t.rows.length<2)return;
+  const heads=[...t.rows[0].cells].map(c=>c.innerText.trim());
+  const named=heads.filter(Boolean).length;
+  if(heads.filter(isYear).length>=2)return;          // statements by year read best as a grid
+  if(named<5&&!t.querySelector('.mini'))return;      // narrow tables already fit a phone
+  const H=heads.map(h=>h.toLowerCase());
+  const box=document.createElement('div');box.className='mcards';
+  const rows=[...t.rows].slice(1);
+  if(H.includes('event')&&H.includes('impact')&&H.includes('date')){   // calendar: one heading per day, compact rows
+    const iD=H.indexOf('date'),iE=H.indexOf('event'),iI=H.indexOf('impact'),iT=H.indexOf('time et'),iN=H.indexOf('in');let last='';
+    rows.forEach(tr=>{const c=tr.cells;const d=c[iD].innerText.trim();
+      if(d!==last){last=d;const dd=new Date(d+'T12:00:00');const h=document.createElement('div');h.className='mday';h.textContent=isNaN(dd)?d:dd.toLocaleDateString(undefined,{weekday:'long',month:'short',day:'numeric'});box.appendChild(h);}
+      const e=document.createElement('div');e.className='mev'+(tr.dataset.cmd?' click':'');if(tr.dataset.cmd)e.dataset.cmd=tr.dataset.cmd;
+      const btn=c[c.length-1].querySelector('.mini');
+      e.innerHTML=`<div class="tm">${iT>=0?c[iT].innerText.trim():''}<div class="imp">${c[iI].innerHTML}</div></div><div class="ev">${c[iE].innerHTML}${iN>=0&&c[iN].innerText.trim()&&c[iN].innerText.trim()!=='-'?`<small>in ${c[iN].innerText.trim()}</small>`:''}</div>${btn?btn.outerHTML:''}`;
+      box.appendChild(e);});
+    tw.after(box);tw.classList.add('mp-carded');return;}
+  if(H.includes('why')&&H.includes('so far')){   // ideas read like posts
+    const g=k=>H.indexOf(k);
+    rows.forEach(tr=>{const c=tr.cells;const v=k=>g(k)>=0?c[g(k)].innerHTML:'';const tx=k=>g(k)>=0?c[g(k)].innerText.trim():'';
+      const btns=[...tr.querySelectorAll('.mini')].map(m=>m.outerHTML).join('');
+      const e=document.createElement('div');e.className='mcard midea';
+      e.innerHTML=`<div class="mt"><span>${v('ticker')} <span class="who">${tx('view')} · ${tx('by')} · ${tx('posted')}</span></span><span class="mv">${v('since')}</span></div>
+        <div class="txt">${v('why')}</div><div class="mg"><div><small>Price then</small><span>${v('price then')}</span></div><div><small>So far</small><span>${tx('so far')||'-'}</span></div></div>${btns?`<div class="ma">${btns}</div>`:''}`;
+      box.appendChild(e);});
+    tw.after(box);tw.classList.add('mp-carded');return;}
+  const HEAD=['value','account value','last','price','close','return','fair value','mkt value'];
+  const PRI=['p&l','p&l %','return','1d','today','change','chg','since','1y','ytd','1m','weight %','weight','% of','shares','avg cost','date','when','time','name','by','funds','holdings','trades','stocks'];
+  rows.forEach(tr=>{
+    const cells=[...tr.cells];const c=document.createElement('div');c.className='mcard'+(tr.dataset.cmd?' click':'');if(tr.dataset.cmd)c.dataset.cmd=tr.dataset.cmd;
+    const btns=[],fields=[];
+    cells.forEach((td,i)=>{if(i===0)return;const mini=[...td.querySelectorAll('.mini')];
+      if(mini.length&&td.innerText.replace(/\s/g,'')===mini.map(m=>m.innerText).join('').replace(/\s/g,'')){mini.forEach(m=>btns.push(m.outerHTML));return;}
+      const txt=td.innerText.trim();if(!txt||txt==='-')return;fields.push([heads[i]||'',td.innerHTML,txt.length>28]);});
+    const rank=f=>{const h=f[0].toLowerCase();const i=PRI.findIndex(k=>h===k||h.startsWith(k));return i<0?99:i;};
+    const hi=fields.findIndex(f=>HEAD.includes(f[0].toLowerCase()));const head=hi>=0?fields.splice(hi,1)[0]:null;
+    const sorted=fields.map((f,i)=>[f,i]).sort((x,y)=>rank(x[0])-rank(y[0])||x[1]-y[1]).map(x=>x[0]);
+    const first=sorted.slice(0,4),rest=sorted.slice(4);
+    const cell=f=>`<div class="${f[2]?'w':''}"><small>${f[0]}</small><span>${f[1]}</span></div>`;
+    c.innerHTML=`<div class="mt"><span>${cells[0].innerHTML}</span>${head?`<span class="mv">${head[1]}</span>`:''}</div><div class="mg">${first.map(cell).join('')}</div>`+
+      (rest.length||btns.length?`<div class="mg mx">${rest.map(cell).join('')}${btns.length?`<div class="w"><div class="ma">${btns.join('')}</div></div>`:''}</div><div class="mm">${rest.length?'+ '+rest.length+' more':'actions'}</div>`:'');
+    box.appendChild(c);});
+  tw.after(box);tw.classList.add('mp-carded');}
+function pass(){document.querySelectorAll('#views .tw:not([data-mp])').forEach(tw=>{tw.dataset.mp=1;try{cardify(tw);}catch(e){console.log('cards',e);}});sync();}
+new MutationObserver(pass).observe(document.getElementById('views'),{childList:true,subtree:true});
+document.addEventListener('click',e=>{const mm=e.target.closest('.mcard .mm');if(mm){mm.dataset.t=mm.dataset.t||mm.textContent;const c=mm.closest('.mcard');const on=c.classList.toggle('open');mm.textContent=on?'show less':mm.dataset.t;e.stopPropagation();return;}
+  const mc=e.target.closest('.mcard.click,.mev.click');if(mc&&!e.target.closest('a,.mini'))run(mc.dataset.cmd);},true);
+
+const tb=document.createElement('div');tb.className='mtab';
+const TABS=[['house','Home','HOME'],['trending-up','Markets','MKT'],['search','Search',''],['wallet','Trade','PAPER'],['menu','More','']];
+function sync(){const v=typeof V!=='undefined'&&V.length?V[0].fn:'';const home=!!document.querySelector('#views .home');
+  const cur=home?'Home':v==='MKT'?'Markets':['PAPER','LEADERS'].includes(v)?'Trade':'';tb.querySelectorAll('div[data-n]').forEach(x=>x.classList.toggle('on',x.dataset.n===cur));}
+function build(){const I=window.ICN;if(!I){return setTimeout(build,300);}
+  const S='<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>';
+  tb.innerHTML=TABS.map(x=>`<div data-k="${x[2]}" data-n="${x[1]}" role="button" aria-label="${x[1]}"><svg viewBox="0 0 24 24" aria-hidden="true">${x[0]==='search'?S:(I[x[0]]||'')}</svg><span>${x[1]}</span></div>`).join('');
+  document.body.appendChild(tb);sync();}
+tb.onclick=e=>{const d=e.target.closest('div[data-n]');if(!d)return;
+  if(d.dataset.n==='Search'){scrollTo(0,0);$('cmd').focus();return;}
+  if(d.dataset.n==='More'){document.body.classList.toggle('navopen');return;}
+  document.body.classList.remove('navopen');run(d.dataset.k);};
+build();
+})();
 </script>
 </body>
 </html>
