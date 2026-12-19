@@ -189,7 +189,37 @@ def login(request: Request, e: str = "", reset: str = ""):
 
 # ---- local accounts: username + password kept on this server (salted scrypt hashes, never the password itself)
 ACCOUNTS_FILE = ROOT / "data" / "accounts.json"
-ACC_LOCK = threading.Lock()
+
+
+class _AccLock:
+    """Lock for accounts.json that also works across processes (several workers, or admin.py while the site runs)."""
+    def __init__(self):
+        self.t = threading.Lock()
+        self.f = None
+
+    def __enter__(self):
+        self.t.acquire()
+        try:
+            import fcntl
+            ACCOUNTS_FILE.parent.mkdir(parents=True, exist_ok=True)
+            self.f = open(ACCOUNTS_FILE.with_suffix(".lock"), "w")
+            fcntl.flock(self.f, fcntl.LOCK_EX)
+        except ImportError:  # Windows personal install: one process, the thread lock is enough
+            self.f = None
+        return self
+
+    def __exit__(self, *a):
+        try:
+            if self.f is not None:
+                import fcntl
+                fcntl.flock(self.f, fcntl.LOCK_UN)
+                self.f.close()
+        finally:
+            self.f = None
+            self.t.release()
+
+
+ACC_LOCK = _AccLock()
 CODE_CHARS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 
 
@@ -793,7 +823,7 @@ def status():
     return {"openbb_ready": S.OBB["ready"], "openbb_enabled": S.OBB["enabled"], "cache_items": len(S.CACHE)}
 
 
-def watcher():
+def _watcher_loop():
     while True:
         try:
             F.check_alerts_once()
@@ -813,8 +843,39 @@ def preload_openbb():
         S.OBB["enabled"] = False
 
 
+_WATCH_LOCK = []
+
+
+def _i_am_watcher():
+    """With several workers, only the one holding this lock runs alerts, digests and cache warming (no duplicate pushes)."""
+    try:
+        import fcntl
+    except ImportError:
+        return True
+    f = open(ROOT / "data" / "watcher.lock", "w")
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        f.close()
+        return False
+    _WATCH_LOCK.append(f)  # keep it open (and locked) for the life of this worker
+    return True
+
+
+def watcher():
+    while not _i_am_watcher():  # another worker has it; take over if that worker dies
+        time.sleep(30)
+    _watcher_loop()
+
+
 @app.on_event("startup")
 def _start():
+    (ROOT / "data").mkdir(exist_ok=True)
+    try:
+        import anyio.to_thread
+        anyio.to_thread.current_default_thread_limiter().total_tokens = int(os.environ.get("RT_THREADS", "80") or 80)
+    except Exception:
+        pass
     threading.Thread(target=watcher, daemon=True).start()
     threading.Thread(target=preload_openbb, daemon=True).start()
 
@@ -869,4 +930,10 @@ if __name__ == "__main__":
     else:
         threading.Timer(2.5, lambda: webbrowser.open(f"http://127.0.0.1:{port}")).start()
         print(f"Research Terminal running at http://127.0.0.1:{port}  (close this window to stop)", flush=True)
-    uvicorn.run(app, host=host, port=port, log_level="warning", proxy_headers=True, forwarded_allow_ips="127.0.0.1")
+    workers = int(os.environ.get("RT_WORKERS", "1") or 1) if HOSTED else 1
+    if workers > 1:
+        # several processes so the site can use more than one CPU core; each keeps its own cache
+        uvicorn.run("server:app", host=host, port=port, log_level="warning", proxy_headers=True, forwarded_allow_ips="127.0.0.1",
+                    workers=workers, backlog=2048, timeout_keep_alive=10)
+    else:
+        uvicorn.run(app, host=host, port=port, log_level="warning", proxy_headers=True, forwarded_allow_ips="127.0.0.1", backlog=2048)

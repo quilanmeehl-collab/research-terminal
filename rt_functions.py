@@ -2866,7 +2866,7 @@ def gdelt(params):
     return json.loads(txt)
 
 
-@fn("world", "World news monitor: what the world's press is covering, and whether the tone is getting better or worse (GDELT)", "WORLD · WORLD OIL · WORLD CHINA", ticker=False, group="Macro")
+@fn("world", "World news monitor: what the world's press is covering, and whether the tone is getting better or worse (GDELT)", "WORLD · WORLD OIL · WORLD CHINA", ticker=False, group="Macro", hidden=True)  # hidden: GDELT rate-limits our server
 def world(t="", a="", topic="", **kw):
     ar = args(a)
     names = list(GDELT_TOPICS)
@@ -2954,8 +2954,7 @@ def risk(t="", a="", sym="", stop="", dollars="", **kw):
 CHANGELOG = [
     ["0.10.0", "2026-12-18", [("Settings", "Your look, start page, default chart add-on, phone alerts, digest, account and data, all in one place. Top right, the gear.", "SETTINGS"),
                               ("Live or delayed", "Every page now shows how fresh its data is, and says so plainly when a source is slow.", ""),
-                              ("Forgot password", "Reset by email (save one in Settings) or with your recovery code.", ""),
-                              ("World news", "What the world's press is covering on markets, the Fed, oil, trade, conflict, China, tech and crypto, and whether the tone is turning.", "WORLD")]],
+                              ("Forgot password", "Reset by email (save one in Settings) or with your recovery code.", "")]],
     ["0.9.0", "2026-12-18", [("Morning digest", "One push on weekday mornings: futures, your movers, earnings today, the Fed and new filings. Turn it on in Alerts.", "ALRT"),
                              ("Several watchlists", "Keep up to 10 lists and switch between them. The one you pick runs in the top strip.", "WL"),
                              ("Saved screens", "Name a custom screen and it stays as a tab on the screener.", "SCREEN CUSTOM"),

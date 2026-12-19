@@ -19,7 +19,13 @@ def user(i):
     s.headers["x-forwarded-for"] = ip
     r = s.post(BASE + "/auth/local/signup", json={"username": f"lt_{i}", "password": "loadtest-pass-1"})
     if r.status_code != 200:
-        s.post(BASE + "/auth/local/signin", json={"username": f"lt_{i}", "password": "loadtest-pass-1"})
+        r = s.post(BASE + "/auth/local/signin", json={"username": f"lt_{i}", "password": "loadtest-pass-1"})
+    # The sign-in cookie is marked Secure (the public site is https), so requests will not send it back over
+    # plain http to 127.0.0.1 on its own. Send it by hand.
+    tok = r.cookies.get("rt_s") or s.cookies.get("rt_s")
+    if tok:
+        s.cookies.clear()
+        s.headers["Cookie"] = "rt_s=" + tok
     end = time.time() + 60
     while time.time() < end:
         fn, body = random.choice(PAGES)

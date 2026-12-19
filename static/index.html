@@ -199,7 +199,7 @@ let FN={},ctx='',ctxType='',hist=[],hi=-1,V=[],split=false,pid=0,sel=-1,sugItems
 const EQ=[['DES','Overview'],['GP','Chart'],['FA','Financials'],['DCF','Valuation'],['RV','Peers'],['EE','Estimates'],['ERN','Earnings'],['N','News'],['OMON','Options'],['GEX','Gamma'],['FLOW','Flow']];
 const EQ_MORE=[['VOL','Volatility'],['SEAS','Seasonality'],['INS','Insiders'],['HDS','Holders'],['CF','Filings'],['TXT','Annual report'],['NOTE','Notes']];
 const NONEQ=[['GP','Chart'],['N','News'],['OMON','Options'],['GEX','Gamma'],['FLOW','Flow'],['VOL','Volatility'],['SEAS','Seasonality'],['NOTE','Notes']];let moreOpen=false;
-const NAV=[['Markets'],['MKT','Market overview'],['SCR','Find ideas'],['SCREEN','Stock screener'],['SRCH','Search filings'],['ROT','Sector rotation'],['Macro'],['ECO','Economy'],['YCRV','Interest rates'],['FED','Fed rate path'],['ODDS','Prediction odds'],['COT','Futures positioning'],['AUC','Treasury auctions'],['WORLD','World news'],['My stuff'],['PORT','My portfolio'],['WL','Watchlist'],['ALRT','Alerts'],['CAL','Calendar'],['FEED','Latest filings'],['Tools'],['COMP','Compare stocks'],['CORR','Correlation'],['RISK','Position size'],['BOND','Bond calculator'],['OPT','Option calculator'],['Help'],['HELP','How to use this'],['SETTINGS','Settings'],['WHATSNEW',"What's new"],['SUPPORT','Send feedback']];
+const NAV=[['Markets'],['MKT','Market overview'],['SCR','Find ideas'],['SCREEN','Stock screener'],['SRCH','Search filings'],['ROT','Sector rotation'],['Macro'],['ECO','Economy'],['YCRV','Interest rates'],['FED','Fed rate path'],['ODDS','Prediction odds'],['COT','Futures positioning'],['AUC','Treasury auctions'],['My stuff'],['PORT','My portfolio'],['WL','Watchlist'],['ALRT','Alerts'],['CAL','Calendar'],['FEED','Latest filings'],['Tools'],['COMP','Compare stocks'],['CORR','Correlation'],['RISK','Position size'],['BOND','Bond calculator'],['OPT','Option calculator'],['Help'],['HELP','How to use this'],['SETTINGS','Settings'],['WHATSNEW',"What's new"],['SUPPORT','Send feedback']];
 const NAME={};EQ.concat(EQ_MORE,NAV.filter(x=>x[1])).forEach(([c,n])=>NAME[c]=n);
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const nf=(v,d)=>Number(v).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
@@ -377,7 +377,6 @@ function help(){const p={fn:'HELP',t:'',a:'',params:{}};mk(p);views.querySelecto
   ${row('Find ideas','Ready-made lists such as top gainers, most active and most-shorted stocks.','SCR')}
   ${row('Stock screener','Filter every US-listed company on sales growth, margins and cash. Six ready views, or build your own and give it a name to keep it as a tab.','SCREEN')}
   ${row('Search filings','Find any word or phrase inside SEC filings, for all companies or one.','SRCH going concern')}
-  ${row('World news','What the world press is covering (markets, Fed, oil, trade, conflict, China, tech, crypto) and whether the tone is getting better or worse.','WORLD')}
   ${row('Sector rotation','Which sectors are beating the S&amp;P 500 and which are turning up or rolling over.','ROT')}
   <tr><th class="l" colspan="3">Macro</th></tr>
   ${row('Economy','Fed interest rate, inflation and jobs numbers.','ECO')}
