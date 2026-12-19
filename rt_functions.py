@@ -5666,6 +5666,8 @@ def paper_set_name(name, raw=""):
             return "You left the leaderboard." if mine else "You were not on the leaderboard."
         if not NAME_RE.match(shown):
             raise ValueError("Leaderboard names are 3 to 20 letters, numbers or _ (no spaces).")
+        if clean_text(shown.replace("_", " "), "name")[1] or clean_text(shown, "name")[1]:
+            raise ValueError("Pick a different name. That one has language that is not allowed here.")
         taken = {n_.lower(): u_ for n_, u_ in names.items()}
         if taken.get(shown.lower()) not in (None, me):
             raise ValueError(f"{shown} is taken. Pick another name.")
@@ -6041,6 +6043,8 @@ def lists(t="", a="", raw="", **kw):
             raise ValueError(f"No watchlist called {lname}. Yours: {', '.join(d['lists'])}")
         if len(d["lists"][lname]) < 3:
             raise ValueError("Add at least 3 tickers before sharing a list.")
+        if clean_text(lname.replace("-", " "), "name")[1]:
+            raise ValueError("Rename that list before sharing it (WL NEW with a new name, then copy your tickers over).")
         with glock("shared_lists"):
             L = _lists()
             mine = [k_ for k_, v in L.items() if v["owner"] == me]
@@ -6165,6 +6169,9 @@ def ideas(t="", a="", raw="", **kw):
             raise ValueError(f"Write your reason in {IDEA_LEN[0]} to {IDEA_LEN[1]} characters.")
         if re.search(r"https?://|www\.|discord\.gg|t\.me/", text, re.I):
             raise ValueError("Links are not allowed in ideas. Say it in your own words.")
+        text, prob = clean_text(text)
+        if prob:
+            raise ValueError(prob)
         try:
             px0 = paper_price(tk)
         except Exception:
@@ -6182,6 +6189,22 @@ def ideas(t="", a="", raw="", **kw):
             L.append({"id": nid, "u": me, "name": nm, "t": tk, "v": vw, "text": text, "ts": dt.datetime.now().isoformat(timespec="seconds"), "px": px0, "likes": []})
             wjson(DATA / "ideas.json", L[-3000:])
         msg, ar = f"Posted. {tk} was {px0:,.2f} when you posted; the page tracks it from here.", []
+    if ar[:1] == ["REPORT"] and len(ar) > 1 and num(ar[1]):
+        iid = int(num(ar[1]))
+        with glock("ideas"):
+            L = _ideas()
+            x = next((y for y in L if y["id"] == iid), None)
+            if not x:
+                raise ValueError("No idea with that number.")
+            if x["u"] == me:
+                raise ValueError("You cannot report your own idea. Delete it instead.")
+            x.setdefault("reports", [])
+            if me not in x["reports"]:
+                x["reports"].append(me)
+            if len(x["reports"]) >= 3:
+                x["hidden"] = True
+            wjson(DATA / "ideas.json", L)
+        msg, ar = "Thanks, reported. The owner will look at it. Posts with 3 reports are hidden until then.", []
     if ar[:1] in (["LIKE"], ["DEL"], ["HIDE"]) and len(ar) > 1 and num(ar[1]):
         iid = int(num(ar[1]))
         with glock("ideas"):
@@ -6205,7 +6228,7 @@ def ideas(t="", a="", raw="", **kw):
                 msg = "Idea removed."
             wjson(DATA / "ideas.json", L)
         ar = []
-    L = _ideas()
+    L = [x for x in _ideas() if not x.get("hidden")]
     view = "Latest"
     if ar[:1] == ["TOP"]:
         cut = (dt.datetime.now() - dt.timedelta(days=30)).isoformat()
@@ -6237,8 +6260,10 @@ def ideas(t="", a="", raw="", **kw):
         acts = [f"like ({len(x['likes'])})|IDEAS LIKE {x['id']}"] if x["u"] != me else []
         if x["u"] == me or is_owner():
             acts.append(f"delete|IDEAS DEL {x['id']}")
+        if x["u"] != me and me not in x.get("reports", []):
+            acts.append(f"report|IDEAS REPORT {x['id']}")
         rows.append({"when": x["ts"][:10], "who": x["name"], "t": x["t"], "v": x["v"], "text": x["text"], "p0": x["px"], "r": r_, "call": call,
-                     "likes": len(x["likes"]), "act": acts[0] if acts else "", "act2": acts[1] if len(acts) > 1 else "", "_cmd": f"{x['t']} DES"})
+                     "likes": len(x["likes"]), "act": acts[0] if acts else "", "act2": acts[1] if len(acts) > 1 else "", "act3": acts[2] if len(acts) > 2 else "", "_cmd": f"{x['t']} DES"})
     nm = my_name()
     blocks = []
     if nm:
@@ -6247,7 +6272,7 @@ def ideas(t="", a="", raw="", **kw):
     else:
         blocks.append(name_form("IDEAS", "Pick a public name to post ideas"))
     blocks.append(table(rows, [("when", "Posted", "text"), ("who", "By", "text"), ("t", "Ticker", "cmd"), ("v", "View", "text"), ("text", "Why", "text"), ("p0", "Price then", "num2"),
-                               ("r", "Since", "spct1"), ("call", "So far", "text"), ("act", "", "cmdbtn"), ("act2", "", "cmdbtn")], view)
+                               ("r", "Since", "spct1"), ("call", "So far", "text"), ("act", "", "cmdbtn"), ("act2", "", "cmdbtn"), ("act3", "", "cmdbtn")], view)
                   if rows else {"type": "text", "title": view, "text": "No ideas here yet."})
     return {"title": "IDEAS", "sub": "member ideas", "notes": ([msg] if msg else []) + [
         "Members' own ideas, with the price when each was posted and how it has moved since. \"Right so far\" means the stock moved at least 1% the way they called it. "
@@ -6255,8 +6280,187 @@ def ideas(t="", a="", raw="", **kw):
             "blocks": blocks, "next": ["IDEAS TOP", "IDEAS MINE", "LISTS", "LEARN"], "source": "Prices from Yahoo Finance, may be delayed. Posts are members' opinions."}
 
 
+# ------------------------------------------------------------------ Word filter for member posts, names and shared list names
+import unicodedata as _ud
+
+MILD = {"fuck", "fucking", "fucked", "fucker", "fuckin", "fucks", "shit", "shitty", "shits", "bullshit", "damn", "crap", "piss", "pissed", "ass", "asshole",
+        "bastard", "bitch", "bitches", "dick", "wtf", "stfu", "goddamn", "motherfucker", "dumbass", "jackass",
+        "shitshow", "shitpost", "shitposting", "shithead", "shitcoin", "shitcoins", "shitstorm", "shitter", "shitting", "shitload", "bullshitting"}
+MILD_STEMS = ("fuck",)
+THREATS = ["kill yourself", "kill urself", "kys", "go die", "i will kill you", "ill kill you", "i'll kill you", "shoot you", "doxx", "dox you", "hang yourself"]
+SCAM = ["dm me", "dm for", "message me", "text me", "telegram", "whatsapp", "signal group", "join my", "my discord", "free signals", "vip group", "vip signals",
+        "guaranteed return", "guaranteed profit", "guaranteed gains", "send me money", "cashapp", "cash app", "venmo", "zelle", "paypal me"]
+LEET = str.maketrans({"0": "o", "1": "i", "!": "i", "3": "e", "4": "a", "@": "a", "5": "s", "$": "s", "7": "t", "8": "b", "|": "i", "+": "t"})
+_WF = {"at": 0, "block": set(), "phr": [], "c1": set()}
+
+
+def _c1(w):
+    return re.sub(r"(.)\1+", r"\1", w)
+
+
+def _c2(w):
+    return re.sub(r"(.)\1{2,}", r"\1\1", w)
+
+
+def _wf_lists():
+    """Built-in list plus the owner's own additions (data/word_filter.json), reloaded every minute."""
+    if time.time() - _WF["at"] < 60 and _WF["block"]:
+        return _WF
+    words = []
+    try:
+        for ln in (ROOT / "filters" / "blocked_en.txt").read_text(encoding="utf-8").splitlines():
+            ln = ln.strip().lower()
+            if ln and not ln.startswith("#"):
+                words.append(ln)
+    except Exception:
+        pass
+    own = _gread("word_filter.json", {})
+    allow = {w.lower() for w in own.get("allow", [])}
+    words = [w for w in words if w not in allow] + [w.lower() for w in own.get("block", [])]
+    _WF.update(at=time.time(), block={w for w in words if " " not in w}, phr=[w for w in words if " " in w], allow=allow, mild=own.get("mild", "allow"))
+    _WF["c1"] = {_c1(w) for w in _WF["block"] if len(w) >= 4}
+    return _WF
+
+
+def _norm(s):
+    s = _ud.normalize("NFKD", str(s)).encode("ascii", "ignore").decode().lower()
+    return s.translate(LEET)
+
+
+def _hit(tok, L):
+    """'block', 'mild' or ''. Whole words only, with plurals and endings, so 'class' never matches 'ass'."""
+    if not tok or tok in L.get("allow", ()):
+        return ""
+    forms = {tok, _c2(tok)}
+    for f in list(forms):
+        for suf in ("es", "s", "ing", "ed", "er", "ers", "z"):
+            if f.endswith(suf) and len(f) - len(suf) >= 3:
+                forms.add(f[: -len(suf)])
+    stretched = bool(re.search(r"(.)\1\1", tok))
+    if forms & L["block"] or (stretched and _c1(tok) in L["c1"]):
+        return "block"
+    if forms & MILD or (stretched and _c1(tok) in {_c1(m) for m in MILD if len(m) >= 4}) or any(_c1(f).startswith(MILD_STEMS) for f in forms):
+        return "mild"
+    return ""
+
+
+def clean_text(text, kind="post"):
+    """Returns (cleaned text, problem). problem is '' when the text is fine (mild swears get starred out)."""
+    L = _wf_lists()
+    raw = str(text or "")
+    n = _norm(raw)
+    flat = " " + re.sub(r"[^a-z0-9']+", " ", n).strip() + " "
+    if re.search(r"[\w.+-]+@[\w-]+\.[a-z]{2,}", raw, re.I):
+        return raw, "Please do not post email addresses."
+    if re.search(r"\(?\b\d{3}\)?[\s.-]?\d{3}[\s.-]\d{4}\b", raw):
+        return raw, "Please do not post phone numbers."
+    if any(f" {p} " in flat for p in THREATS):
+        return raw, "Threats and telling people to hurt themselves are not allowed."
+    if kind == "post" and any(f" {p} " in flat for p in SCAM):
+        return raw, "Promotions, paid groups and asking people to message you are not allowed."
+    if any(f" {p} " in flat for p in L["phr"]):
+        return raw, "That has language that is not allowed here. Please reword it."
+    letters = [c for c in raw if c.isalpha()]
+    if kind == "post" and len(letters) >= 25 and sum(c.isupper() for c in letters) / len(letters) > 0.7:
+        return raw, "Please do not write in all caps."
+    # letters spaced out to dodge the filter: f u c k, f.u.c.k, s-h-i-t
+    for m in re.finditer(r"(?:\b[a-z]\b[\s.\-_*]*){3,}", n):
+        joined = re.sub(r"[^a-z]", "", m.group(0))
+        if _hit(joined, L):
+            return raw, "That has language that is not allowed here. Please reword it."
+    out, bad = [], False
+    pos = 0
+    for m in re.finditer(r"[A-Za-z0-9@$!|+]+", raw):
+        tok = _norm(m.group(0))
+        tok = re.sub(r"[^a-z]", "", tok)
+        h = _hit(tok, L)
+        if h == "block":
+            bad = True
+            break
+        out.append(raw[pos:m.start()])
+        out.append(m.group(0)[0] + "*" * (len(m.group(0)) - 1) if h == "mild" and L.get("mild") == "star" else m.group(0))
+        pos = m.end()
+    if bad:
+        return raw, "That has language that is not allowed here. Please reword it."
+    out.append(raw[pos:])
+    cleaned = "".join(out)
+    if kind == "name" and cleaned != raw:
+        return raw, "Pick a name without swear words."
+    return cleaned, ""
+
+
+@fn("filter", "Owner only: word filter and reported posts", "FILTER · FILTER ADD word · FILTER ALLOW word · FILTER DEL word · FILTER TEST some text · FILTER RESTORE 12",
+    ticker=False, group="Community", hidden=True)
+def filter_page(t="", a="", raw="", **kw):
+    if not is_owner():
+        raise ValueError("Only the site owner can open this page.")
+    ar = args(a)
+    msg = ""
+    if ar[:1] in (["ADD"], ["ALLOW"], ["DEL"]) and len(ar) > 1:
+        w = " ".join(str(raw or "").split()[1:]).lower().strip() or " ".join(ar[1:]).lower()
+        w = w[:40]
+        with glock("word_filter"):
+            own = _gread("word_filter.json", {"block": [], "allow": []})
+            own.setdefault("block", []), own.setdefault("allow", [])
+            for k_ in ("block", "allow"):
+                own[k_] = [x for x in own[k_] if x != w]
+            if ar[0] == "ADD":
+                own["block"].append(w)
+                msg = f"Now blocking: {w}"
+            elif ar[0] == "ALLOW":
+                own["allow"].append(w)
+                msg = f"Now allowing: {w}"
+            else:
+                msg = f"Removed your rule for: {w}"
+            wjson(DATA / "word_filter.json", own)
+        _WF["at"] = 0
+    if ar[:2] in (["MILD", "STAR"], ["MILD", "ALLOW"]):
+        with glock("word_filter"):
+            own = _gread("word_filter.json", {"block": [], "allow": []})
+            own["mild"] = ar[1].lower()
+            wjson(DATA / "word_filter.json", own)
+        _WF["at"] = 0
+        msg = "Mild swearing is now starred out." if ar[1] == "STAR" else "Mild swearing is now shown as written."
+    if ar[:1] == ["TEST"]:
+        txt = " ".join(str(raw or "").split()[1:])
+        cleaned, prob = clean_text(txt)
+        msg = f"Blocked: {prob}" if prob else (f"Allowed, shown as: {cleaned}" if cleaned != txt else "Allowed as written.")
+    if ar[:1] in (["RESTORE"], ["REMOVE"]) and len(ar) > 1 and num(ar[1]):
+        iid = int(num(ar[1]))
+        with glock("ideas"):
+            L = _ideas()
+            if ar[0] == "RESTORE":
+                for x in L:
+                    if x["id"] == iid:
+                        x["hidden"], x["reports"] = False, []
+                msg = "Post restored."
+            else:
+                L = [x for x in L if x["id"] != iid]
+                msg = "Post removed."
+            wjson(DATA / "ideas.json", L)
+    own = _gread("word_filter.json", {"block": [], "allow": []})
+    mild_on = own.get("mild", "allow") == "star"
+    rep = [x for x in reversed(_ideas()) if x.get("reports")]
+    rows = [{"id": x["id"], "who": x["name"], "t": x["t"], "text": x["text"], "n": len(x["reports"]), "st": "Hidden" if x.get("hidden") else "Visible",
+             "a1": f"restore|FILTER RESTORE {x['id']}", "a2": f"remove|FILTER REMOVE {x['id']}"} for x in rep[:100]]
+    blocks = [table(rows, [("id", "#", "num0"), ("who", "By", "text"), ("t", "Ticker", "text"), ("text", "Post", "text"), ("n", "Reports", "num0"), ("st", "Status", "text"),
+                           ("a1", "", "cmdbtn"), ("a2", "", "cmdbtn")], "Reported posts") if rows else {"type": "text", "title": "Reported posts", "text": "Nothing reported."},
+              form("FILTER TEST {text}", [("text", "Try a sentence", "")], "Test", "Test the filter"),
+              form("FILTER ADD {word}", [("word", "Word or phrase to block", "")], "Block it", "Your own rules"),
+              form("FILTER ALLOW {word}", [("word", "Word the filter wrongly blocks", "")], "Allow it", ""),
+              table([{"x": "Mild swearing (fuck, shit and the like): " + ("starred out" if mild_on else "shown as written"),
+                      "b": "show as written|FILTER MILD ALLOW" if mild_on else "star it out|FILTER MILD STAR"}], [("x", "", "text"), ("b", "", "cmdbtn")]),
+              {"type": "text", "title": "Your rules", "text": ("Blocking: " + (", ".join(own.get("block", [])) or "none") + "\nAllowing: " + (", ".join(own.get("allow", [])) or "none"))}]
+    return {"title": "FILTER", "sub": "word filter (owner)", "notes": ([msg] if msg else []) + [
+        "Posts with slurs, sexual content, threats, contact details or promotions are refused with a short reason. Mild swearing is allowed unless you switch on stars below. "
+        "Three reports from different members hide a post until you restore or remove it here."],
+            "blocks": blocks, "next": ["IDEAS"], "source": "Built-in list based on LDNOOBW (CC BY 4.0), changed for this terminal, plus your own rules."}
+
+
 # ------------------------------------------------------------------ WHATSNEW: release notes shown once after an update
 CHANGELOG = [
+    ["0.17.1", "2026-12-19", [("Cleaner community", "Ideas, names and shared lists now block slurs, sexual content, threats, contact details and promotions. "
+                                                    "Use Report on any idea that crosses the line.", "IDEAS")]],
     ["0.17.0", "2026-12-21", [("Paper trading", "Practice with $100,000 of pretend money: buy and sell US stocks and ETFs, use limit orders, and track your return.", "PAPER"),
                               ("Leaderboard", "Pick a name and see how you rank against everyone else on the terminal.", "LEADERS"),
                               ("Learning paths", "16 short lessons in 4 paths, from what a stock is to sizing a trade. Each ends with a page to try and a quick question.", "LEARN"),
