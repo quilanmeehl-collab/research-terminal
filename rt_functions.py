@@ -4266,12 +4266,12 @@ def eia_weekly(sid):
         r.raise_for_status()
         out = []
         mon = {m: i for i, m in enumerate(["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"], 1)}
-        for row in re.findall(r'<td class="B6">(.*?)</tr>', r.text, re.S):
+        for row in re.findall(r"<td class=['\"]?B6['\"]?>(.*?)</tr>", r.text, re.S | re.I):
             lab = re.search(r"(\d{4})-([A-Za-z]{3})", row)
             if not lab:
                 continue
             yr, m0 = int(lab.group(1)), mon.get(lab.group(2), 1)
-            for md, val in re.findall(r'<td class="B5">\s*(\d{2}/\d{2})(?:&nbsp;)?\s*</td>\s*<td class="B3">\s*([\d,]+)', row):
+            for md, val in re.findall(r"<td class=['\"]?B5['\"]?>\s*(\d{2}/\d{2})(?:&nbsp;)?\s*</td>\s*<td class=['\"]?B3['\"]?>\s*([\d,]+)", row, re.I):
                 mm, dd = int(md[:2]), int(md[3:])
                 y_ = yr + 1 if mm < m0 else yr
                 out.append((f"{y_:04d}-{mm:02d}-{dd:02d}", float(val.replace(",", ""))))
@@ -4788,9 +4788,10 @@ def _chg(cur, prev_sh):
 def f13_rebuild():
     """Summaries for the FUNDS page and a by-security index for OWN, rebuilt after new filings."""
     funds, own = [], {}
+    listed = {str(f[3]) for f in F13_FUNDS}
     for p_ in sorted(F13_DIR.glob("*.json")):
-        if p_.name.startswith("_"):
-            continue
+        if p_.name.startswith("_") or p_.stem not in listed:
+            continue  # files left over from a fund whose SEC number was corrected
         try:
             r = json.loads(p_.read_text(encoding="utf-8"))
         except Exception:
@@ -4885,7 +4886,6 @@ def funds(t="", a="", view="", **kw):
         agg.sort(key=lambda r: (-r["n"], -r["new"]))
         blocks = [table(agg[:60], [("t", "Ticker", "cmd"), ("name", "Name", "text"), ("n", "Funds", "num0"), ("new", "New / sold out" if view == "Most bought" else "Sold out", "num0"),
                                    ("who", "Who", "text")], view + " by the tracked funds last quarter")]
-    notes = notes + ["13F filings come out up to 45 days after each quarter ends, so they show what these funds held then, not what they hold today."]
     return {"title": "FUNDS", "sub": "big funds (13F)", "tabs": [{"param": "view", "options": FUNDS_VIEWS, "current": view}], "notes": notes, "blocks": blocks,
             "next": ["IBUY", "SCREEN"], "source": "SEC EDGAR 13F-HR filings for about 50 well-known managers. Tickers matched from SEC data, some may be missing."}
 
@@ -4975,14 +4975,14 @@ def diff(t="", a="", **kw):
         try:
             obj = f.obj()
             body = str(obj.risk_factors or "")
-            if len(body) < 2000:
+            if len(body) < 200:
                 try:
                     body = str(obj["Item 1A"] or "") or body
                 except Exception:
                     pass
         except Exception:
             pass
-        if len(body) < 2000:
+        if len(body) < 200:
             try:
                 full = f.text() or ""
                 best = ""
@@ -5010,7 +5010,7 @@ def diff(t="", a="", **kw):
             if str(getattr(f, "form", "10-K")).upper() != "10-K":
                 continue  # amendments (10-K/A) usually carry no risk factors
             body = risk_text(f)
-            if len(body) >= 2000:
+            if len(body) >= 200:
                 out.append([str(getattr(f, "filing_date", ""))[:10], body])
         return out
     pair = cached(("diff10k2", t), 7 * 86400, load, disk=True, swr=30 * 86400)
