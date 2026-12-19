@@ -41,8 +41,8 @@ def _key():
     return f.read_text(encoding="utf-8").strip().encode()
 
 
-def make_session(uid, name):
-    body = base64.urlsafe_b64encode(json.dumps({"u": uid, "n": name[:40], "e": int(time.time()) + MAX_AGE}).encode()).decode()
+def make_session(uid, name, v=0):
+    body = base64.urlsafe_b64encode(json.dumps({"u": uid, "n": name[:40], "e": int(time.time()) + MAX_AGE, "v": v}).encode()).decode()
     return body + "." + hmac.new(_key(), body.encode(), hashlib.sha256).hexdigest()
 
 
@@ -55,6 +55,10 @@ def read_session(request):
         d = json.loads(base64.urlsafe_b64decode(body.encode()))
         if d["e"] < time.time() or not re.fullmatch(r"[a-z0-9]{2,40}", d["u"]):
             return None
+        if LOGIN_MODE == "local" and d["u"].startswith("u"):
+            sv = _sess_versions().get(d["u"])
+            if sv is None or int(d.get("v", 0)) != sv:  # account deleted, or password changed since this cookie was made
+                return None
         return d
     except Exception:
         return None
@@ -74,7 +78,7 @@ def allow(uid, limit=None, window=60):
     return True
 
 
-def signed_in(uid, name):
+def signed_in(uid, name, v=0):
     d = ROOT / "data" / "users" / uid
     d.mkdir(parents=True, exist_ok=True)
     f = d / "profile.json"
@@ -87,7 +91,7 @@ def signed_in(uid, name):
     prof.update({"name": name, "last_login": dt.datetime.now().isoformat(timespec="seconds")})
     f.write_text(json.dumps(prof), encoding="utf-8")
     r = RedirectResponse("/", status_code=303)
-    r.set_cookie(COOKIE, make_session(uid, name), max_age=MAX_AGE, httponly=True, samesite="lax", secure=PUBLIC_URL.startswith("https"))
+    r.set_cookie(COOKIE, make_session(uid, name, v), max_age=MAX_AGE, httponly=True, samesite="lax", secure=PUBLIC_URL.startswith("https"))
     return r
 
 
@@ -116,6 +120,9 @@ async def gate(request: Request, call_next):
         if not allow(sess["u"]) or (OPEN_LOGIN and not allow("ip:" + ip[:60], RATE * 3)):
             return JSONResponse({"error": "ValueError: Slow down a little. Too many requests in the last minute, try again shortly."})
     resp = await call_next(request)
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
     if fresh:
         resp.set_cookie(COOKIE, make_session(fresh, ""), max_age=MAX_AGE, httponly=True, samesite="lax", secure=PUBLIC_URL.startswith("https"))
     return resp
@@ -158,14 +165,14 @@ small{color:#6b7280;display:block;margin-top:18px;line-height:1.5}</style></head
 
 
 @app.get("/login")
-def login(request: Request, e: str = ""):
-    if not HOSTED or (OPEN_LOGIN and not DEV_LOGIN) or read_session(request):
+def login(request: Request, e: str = "", reset: str = ""):
+    if not HOSTED or (OPEN_LOGIN and not DEV_LOGIN) or (read_session(request) and not reset):
         return RedirectResponse("/", status_code=303)
     body = ""
     if e:
         body += '<p style="color:#ff7b72">Sign-in did not finish. Please try again.</p>'
     if LOGIN_MODE == "local":
-        body += LOCAL_FORM
+        body += LOCAL_FORM.replace("__EMAIL__", "true" if EMAIL_ON else "false").replace("__SUPPORT__", SUPPORT_TEXT.replace("<", "&lt;"))
     elif LOGIN_MODE == "supabase":
         if SUPA_URL and SUPA_KEY:
             body += SUPA_FORM.replace("__URL__", json.dumps(SUPA_URL)).replace("__KEY__", json.dumps(SUPA_KEY))
@@ -208,11 +215,27 @@ def _accounts():
         return {}
 
 
+_SV = {"mtime": None, "map": {}}
+
+
+def _sess_versions():
+    """uid -> session version, re-read only when accounts.json changes."""
+    try:
+        m = ACCOUNTS_FILE.stat().st_mtime_ns
+    except Exception:
+        return {}
+    if _SV["mtime"] != m:
+        _SV["map"] = {u["uid"]: int(u.get("sv", 0)) for u in _accounts().values() if isinstance(u, dict) and "uid" in u}
+        _SV["mtime"] = m
+    return _SV["map"]
+
+
 def _save_accounts(a):
     ACCOUNTS_FILE.parent.mkdir(parents=True, exist_ok=True)
     tmp = ACCOUNTS_FILE.with_suffix(".tmp")
     tmp.write_text(json.dumps(a), encoding="utf-8")
     os.replace(tmp, ACCOUNTS_FILE)
+    _SV["mtime"] = None
 
 
 def _new_code():
@@ -238,11 +261,13 @@ async def auth_local(action: str, request: Request):
     name = str(d.get("username", "")).strip().lower()
     pw = str(d.get("password", ""))
     ip = _client_ip(request)
+    if action == "forgot":
+        return await forgot_password(d, ip)
     if not allow("auth:" + ip, 30) or not allow("authu:" + name[:20], 12):
         return JSONResponse({"error": "Too many tries. Wait a minute and try again."}, status_code=429)
     if not re.fullmatch(r"[a-z0-9_]{3,20}", name):
         return JSONResponse({"error": "Username: 3 to 20 letters, numbers or underscores."}, status_code=400)
-    if action in ("signup", "reset") and not (8 <= len(pw) <= 200):
+    if action in ("signup", "reset", "resetlink") and not (8 <= len(pw) <= 200):
         return JSONResponse({"error": "Password needs at least 8 characters."}, status_code=400)
 
     def work():
@@ -252,8 +277,10 @@ async def auth_local(action: str, request: Request):
             if action == "signup":
                 if u:
                     return {"error": "That username is taken."}, 409
-                if not allow("signup:" + ip, 6, 3600):
-                    return {"error": "Too many new accounts from this connection. Try again later."}, 429
+                if len(acc) >= MAX_ACCOUNTS:
+                    return {"error": "The terminal is full right now. Ask in the Discord when new spots open."}, 403
+                if not allow("signup:" + ip, 6, 3600) or not allow("signup:all", SIGNUPS_PER_HOUR, 3600):
+                    return {"error": "Too many new accounts right now. Try again in a little while."}, 429
                 code, salt = _new_code(), secrets.token_hex(16)
                 u = {"uid": "u" + secrets.token_hex(10), "salt": salt, "pw": _hash(pw, salt), "rc": _hash(_norm_code(code), salt), "created": dt.datetime.now().isoformat(timespec="seconds")}
                 acc[name] = u
@@ -262,19 +289,27 @@ async def auth_local(action: str, request: Request):
             if action == "signin":
                 if not u or not _check(pw, u["salt"], u["pw"]):
                     return {"error": "Wrong username or password."}, 401
-                return {"ok": True, "uid": u["uid"]}, 200
+                return {"ok": True, "uid": u["uid"], "v": int(u.get("sv", 0))}, 200
             if action == "reset":
                 if not u or not _check(_norm_code(d.get("code", "")), u["salt"], u["rc"]):
                     return {"error": "That username and recovery code do not match."}, 401
-                code, salt = _new_code(), secrets.token_hex(16)
-                u.update({"salt": salt, "pw": _hash(pw, salt), "rc": _hash(_norm_code(code), salt)})
+                code = _set_password(u, pw)
                 _save_accounts(acc)
-                return {"ok": True, "uid": u["uid"], "code": code}, 200
+                return {"ok": True, "uid": u["uid"], "code": code, "v": u["sv"]}, 200
+            if action == "resetlink":
+                rt = (u or {}).get("rt") or {}
+                tok = str(d.get("token", ""))
+                if not u or not rt or rt.get("exp", 0) < time.time() or not hmac.compare_digest(hashlib.sha256(tok.encode()).hexdigest(), rt.get("h", "")):
+                    return {"error": "That reset link has expired or was already used. Ask for a new one."}, 401
+                u.pop("rt", None)
+                code = _set_password(u, pw)
+                _save_accounts(acc)
+                return {"ok": True, "uid": u["uid"], "code": code, "v": u["sv"]}, 200
             return {"error": "Unknown action."}, 400
     out, status = await run_in_threadpool(work)
     if not out.get("ok"):
         return JSONResponse(out, status_code=status)
-    r = signed_in(out["uid"], name)
+    r = signed_in(out["uid"], name, out.get("v", 0))
     r.status_code = 200
     r.body = json.dumps({"ok": True, "code": out.get("code")}).encode()
     r.headers["content-type"] = "application/json"
@@ -284,24 +319,263 @@ async def auth_local(action: str, request: Request):
     return r
 
 
+MAX_ACCOUNTS = int(os.environ.get("RT_MAX_ACCOUNTS", "10000") or 10000)
+SIGNUPS_PER_HOUR = int(os.environ.get("RT_SIGNUPS_PER_HOUR", "300") or 300)
+RESEND_KEY = os.environ.get("RESEND_API_KEY", "").strip()
+RESEND_FROM = os.environ.get("RESEND_FROM", "").strip()
+SUPPORT_TEXT = os.environ.get("RT_SUPPORT_TEXT", "").strip() or "Ask the site admin in the Discord to reset it for you."
+EMAIL_ON = bool(RESEND_KEY and RESEND_FROM and PUBLIC_URL)
+
+
+def _set_password(u, pw):
+    """New password + new recovery code; bumping sv signs out every other device."""
+    code, salt = _new_code(), secrets.token_hex(16)
+    u.update({"salt": salt, "pw": _hash(pw, salt), "rc": _hash(_norm_code(code), salt), "sv": int(u.get("sv", 0)) + 1})
+    return code
+
+
+def _find_account(acc, who):
+    who = str(who or "").strip().lower()
+    if who in acc:
+        return who, acc[who]
+    if "@" in who:
+        for k, v in acc.items():
+            if isinstance(v, dict) and v.get("email") == who:
+                return k, v
+    return None, None
+
+
+def send_email(to, subject, html):
+    r = requests.post("https://api.resend.com/emails", timeout=20, headers={"Authorization": "Bearer " + RESEND_KEY, "Content-Type": "application/json"},
+                      json={"from": RESEND_FROM, "to": [to], "subject": subject, "html": html})
+    r.raise_for_status()
+
+
+async def forgot_password(d, ip):
+    generic = {"ok": True, "msg": "If that account has an email saved, a reset link is on its way. It works for 30 minutes. Check spam too."}
+    if not EMAIL_ON:
+        return JSONResponse({"ok": False, "error": "Email reset is not switched on for this site yet. Use your recovery code, or: " + SUPPORT_TEXT}, status_code=400)
+    if not allow("forgot:" + ip, 5, 3600):
+        return JSONResponse({"error": "Too many reset requests. Try again in an hour."}, status_code=429)
+
+    def work():
+        with ACC_LOCK:
+            acc = _accounts()
+            name, u = _find_account(acc, d.get("who") or d.get("username"))
+            if not u or not u.get("email") or not allow("forgotu:" + name, 3, 3600):
+                return None
+            tok = secrets.token_urlsafe(24)
+            u["rt"] = {"h": hashlib.sha256(tok.encode()).hexdigest(), "exp": time.time() + 1800}
+            _save_accounts(acc)
+            return name, u["email"], tok
+    got = await run_in_threadpool(work)
+    if got:
+        name, email, tok = got
+        link = f"{PUBLIC_URL}/login?reset={name}.{tok}"
+        try:
+            await run_in_threadpool(send_email, email, "Reset your Research Terminal password",
+                                    f'<p>Someone asked to reset the password for <b>{name}</b> on Research Terminal.</p><p><a href="{link}">Choose a new password</a> (works for 30 minutes, once).</p>'
+                                    '<p>If this was not you, ignore this email. Your password stays the same.</p>')
+        except Exception as e:
+            F.loop_log("reset email", e)
+    return JSONResponse(generic)
+
+
+def _session_uid(request):
+    sess = read_session(request) if HOSTED else None
+    return sess["u"] if sess else None
+
+
+def _my_account(acc, uid):
+    for k, v in acc.items():
+        if isinstance(v, dict) and v.get("uid") == uid:
+            return k, v
+    return None, None
+
+
+@app.get("/auth/account")
+def account_info(request: Request):
+    uid = _session_uid(request)
+    if not HOSTED:
+        return {"mode": "personal"}
+    if not uid:
+        return JSONResponse({"error": "Please sign in again."}, status_code=401)
+    name, u = _my_account(_accounts(), uid) if LOGIN_MODE == "local" else (None, None)
+    em = (u or {}).get("email", "")
+    masked = (em[:2] + "***" + em[em.index("@"):]) if "@" in em else ""
+    return {"mode": LOGIN_MODE, "username": name or "", "email": masked, "created": (u or {}).get("created", "")[:10], "email_reset": EMAIL_ON,
+            "support": SUPPORT_TEXT}
+
+
+@app.post("/auth/account/{action}")
+async def account_action(action: str, request: Request):
+    uid = _session_uid(request)
+    if not (HOSTED and LOGIN_MODE == "local" and uid):
+        return JSONResponse({"error": "Account settings are only for signed-in accounts on the hosted site."}, status_code=400)
+    try:
+        d = await request.json()
+    except Exception:
+        d = {}
+    if not allow("acct:" + uid, 10):
+        return JSONResponse({"error": "Too many tries. Wait a minute."}, status_code=429)
+    pw = str(d.get("password", ""))
+
+    def work():
+        with ACC_LOCK:
+            acc = _accounts()
+            name, u = _my_account(acc, uid)
+            if not u:
+                return {"error": "Account not found."}, 404
+            if not _check(pw, u["salt"], u["pw"]):
+                return {"error": "Your current password is not right."}, 401
+            if action == "password":
+                new = str(d.get("new", ""))
+                if not 8 <= len(new) <= 200:
+                    return {"error": "New password needs at least 8 characters."}, 400
+                code = _set_password(u, new)
+                _save_accounts(acc)
+                return {"ok": True, "code": code, "relogin": (name, u["uid"], u["sv"]), "msg": "Password changed. Other devices are signed out. Here is your new recovery code."}, 200
+            if action == "recovery":
+                code = _new_code()
+                u["rc"] = _hash(_norm_code(code), u["salt"])
+                _save_accounts(acc)
+                return {"ok": True, "code": code, "msg": "New recovery code. The old one no longer works."}, 200
+            if action == "email":
+                em = str(d.get("email", "")).strip().lower()
+                if em and not re.fullmatch(r"[^@\s]{1,64}@[^@\s]{1,190}\.[a-z]{2,}", em):
+                    return {"error": "That does not look like an email address."}, 400
+                if em and any(isinstance(v, dict) and v.get("email") == em and k != name for k, v in acc.items()):
+                    return {"error": "That email is already on another account."}, 409
+                if em:
+                    u["email"] = em
+                else:
+                    u.pop("email", None)
+                _save_accounts(acc)
+                return {"ok": True, "msg": "Email saved. It is only used for password resets." if em else "Email removed."}, 200
+            if action == "signout_all":
+                u["sv"] = int(u.get("sv", 0)) + 1
+                _save_accounts(acc)
+                return {"ok": True, "relogin": (name, u["uid"], u["sv"]), "msg": "Signed out everywhere else."}, 200
+            if action == "delete":
+                if str(d.get("confirm", "")).strip().upper() != "DELETE":
+                    return {"error": "Type DELETE to confirm."}, 400
+                del acc[name]
+                _save_accounts(acc)
+                import shutil
+                shutil.rmtree(ROOT / "data" / "users" / uid, ignore_errors=True)
+                return {"ok": True, "deleted": True, "msg": "Account deleted."}, 200
+            return {"error": "Unknown action."}, 400
+    out, status = await run_in_threadpool(work)
+    if not out.get("ok"):
+        return JSONResponse(out, status_code=status)
+    rel = out.pop("relogin", None)
+    resp = JSONResponse(out)
+    if rel:
+        resp.set_cookie(COOKIE, make_session(rel[1], rel[0], rel[2]), max_age=MAX_AGE, httponly=True, samesite="lax", secure=PUBLIC_URL.startswith("https"))
+    if out.get("deleted"):
+        resp.delete_cookie(COOKIE)
+    return resp
+
+
+PREF_KEYS = {"look", "start", "chart_add", "compact", "strip", "news", "tz"}
+
+
+def _prefs_file(request):
+    uid = _session_uid(request)
+    if HOSTED and not uid:
+        return None
+    d = ROOT / "data" / ("users/" + uid if uid else "")
+    d.mkdir(parents=True, exist_ok=True)
+    return d / "prefs.json"
+
+
+@app.get("/api/prefs")
+def prefs_get(request: Request):
+    f = _prefs_file(request)
+    try:
+        return json.loads(f.read_text(encoding="utf-8")) if f and f.exists() else {}
+    except Exception:
+        return {}
+
+
+@app.post("/api/prefs")
+async def prefs_set(request: Request):
+    f = _prefs_file(request)
+    if not f:
+        return JSONResponse({"error": "Please sign in again."}, status_code=401)
+    try:
+        d = await request.json()
+    except Exception:
+        d = {}
+    cur = {}
+    try:
+        cur = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+    except Exception:
+        pass
+    cur.update({k: str(v)[:40] for k, v in (d or {}).items() if k in PREF_KEYS})
+    f.write_text(json.dumps(cur), encoding="utf-8")
+    return cur
+
+
+@app.get("/api/export")
+def export_data(request: Request):
+    import io, zipfile
+    from fastapi.responses import Response
+    uid = _session_uid(request)
+    base = ROOT / "data" / "users" / uid if uid else None
+    if HOSTED and not uid:
+        return JSONResponse({"error": "Please sign in again."}, status_code=401)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        if base is not None and base.exists():
+            for f in base.rglob("*"):
+                if f.is_file() and f.name not in ("ntfy_topic.txt",):
+                    z.write(f, f.relative_to(base))
+        elif not HOSTED:
+            for n in ("portfolio.csv", "data/watchlist.json", "data/watchlists.json", "data/alerts.json", "data/screens.json"):
+                if (ROOT / n).exists():
+                    z.write(ROOT / n, n)
+            if (ROOT / "data" / "notes").exists():
+                for f in (ROOT / "data" / "notes").rglob("*"):
+                    if f.is_file():
+                        z.write(f, f.relative_to(ROOT))
+    return Response(buf.getvalue(), media_type="application/zip", headers={"Content-Disposition": 'attachment; filename="research-terminal-my-data.zip"', "Cache-Control": "no-store"})
+
+
 LOCAL_FORM = """<div id="msg" style="min-height:22px;color:#ffb000;margin:10px 0"></div>
-<div id="forms"><form onsubmit="return go(event,'signin')"><input id="un" placeholder="Username" autocomplete="username" autocapitalize="none" required>
+<div id="forms"><form id="f1" onsubmit="return go(event,'signin')"><input id="un" placeholder="Username" autocomplete="username" autocapitalize="none" required>
 <input id="pw" type="password" placeholder="Password (8+ characters)" autocomplete="current-password" required style="margin-top:8px">
-<input id="rc" placeholder="Recovery code" autocapitalize="characters" style="margin-top:8px;display:none">
+<input id="rc" placeholder="Recovery code (like ABCD-EFGH-JKLM-NPQR)" autocapitalize="characters" style="margin-top:8px;display:none">
 <button id="b1">Sign in</button></form>
 <button id="b2" style="background:#14171c;border:1px solid #333;margin-top:0" onclick="go(event,'signup')">Create account</button>
 <a href="#" id="fg" onclick="return forgot(event)" style="color:#8a8f98;font-size:13px">Forgot password?</a></div>
-<div id="done" style="display:none"><p>Account ready. Save this recovery code somewhere safe. It is the only way to reset your password, and it is shown once.</p>
+<div id="fpick" style="display:none;text-align:left">
+ <div id="femail"><p style="margin:4px 0">Get a reset link by email (only works if you saved an email in Settings).</p>
+ <input id="who" placeholder="Username or email" autocapitalize="none"><button onclick="sendLink(event)">Email me a reset link</button></div>
+ <p style="margin:14px 0 4px">Have your recovery code? <a href="#" onclick="return useCode(event)" style="color:#ffb000">Reset with the code</a></p>
+ <p style="margin:10px 0 4px;color:#8a8f98">Lost both? __SUPPORT__</p>
+ <a href="/login" style="color:#8a8f98;font-size:13px;display:block;text-align:center;margin-top:14px">Back to sign in</a></div>
+<div id="done" style="display:none"><p>Save this recovery code somewhere safe (a notes app or password manager). It resets your password if you forget it, and it is shown once.</p>
 <input id="code" readonly onclick="this.select()" style="text-align:center;font:600 17px ui-monospace,monospace;letter-spacing:1px"><a class="b" href="/">I saved it, open the terminal</a></div>
 <script>
-const $=i=>document.getElementById(i);let resetMode=false;function say(t){$('msg').textContent=t;}
-function forgot(e){e.preventDefault();resetMode=true;$('rc').style.display='block';$('pw').placeholder='New password (8+ characters)';$('b1').textContent='Reset password';$('b2').style.display='none';$('fg').style.display='none';say('Enter your username, your recovery code and a new password.');return false;}
-async function go(e,mode){e.preventDefault();if(resetMode)mode='reset';const body={username:$('un').value.trim(),password:$('pw').value,code:$('rc').value};
+const $=i=>document.getElementById(i);let resetMode=false,linkTok='';const EMAIL=__EMAIL__;function say(t){$('msg').textContent=t;}
+if(!EMAIL)$('femail').style.display='none';
+const rq=new URLSearchParams(location.search).get('reset');
+if(rq&&rq.includes('.')){const i=rq.indexOf('.');$('un').value=rq.slice(0,i);linkTok=rq.slice(i+1);$('un').readOnly=true;$('pw').placeholder='New password (8+ characters)';
+ $('pw').autocomplete='new-password';$('b1').textContent='Save new password';$('b2').style.display='none';$('fg').style.display='none';say('Choose a new password for '+$('un').value+'.');}
+function forgot(e){e.preventDefault();$('forms').style.display='none';$('fpick').style.display='block';say('');return false;}
+function useCode(e){e.preventDefault();resetMode=true;$('fpick').style.display='none';$('forms').style.display='block';$('rc').style.display='block';$('pw').placeholder='New password (8+ characters)';
+ $('b1').textContent='Reset password';$('b2').style.display='none';$('fg').style.display='none';say('Enter your username, your recovery code and a new password.');return false;}
+async function sendLink(e){e.preventDefault();const who=$('who').value.trim();if(!who)return say('Type your username or email first.');say('Sending...');
+ try{const r=await fetch('/auth/local/forgot',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({who})});const d=await r.json().catch(()=>({}));say(d.msg||d.error||'Try again.');}
+ catch(x){say('Could not reach the server. Try again.');}}
+async function go(e,mode){e.preventDefault();if(resetMode)mode='reset';if(linkTok)mode='resetlink';
+ const body={username:$('un').value.trim(),password:$('pw').value,code:$('rc').value,token:linkTok};
  if(!body.username||body.password.length<8){say('Enter a username and a password of 8+ characters.');return false;}
  say('Working...');
  try{const r=await fetch('/auth/local/'+mode,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json().catch(()=>({}));
   if(!r.ok||!d.ok){say(d.error||'That did not work. Try again.');return false;}
-  if(d.code){say('');$('forms').style.display='none';$('code').value=d.code;$('done').style.display='block';}else{location.href='/';}
+  if(d.code){say('');$('forms').style.display='none';$('code').value=d.code;$('done').style.display='block';history.replaceState(null,'','/login');}else{location.href='/';}
  }catch(x){say('Could not reach the server. Try again.');}
  return false;}
 </script>"""
@@ -458,20 +732,33 @@ def _dispatch(name, params):
     f = F.FUNCS.get(name)
     if not f:
         return {"error": f"Unknown function {name.upper()}. Type HELP."}
+    box = {}
+    atok = S.ASOF.set(box) if hasattr(S, "ASOF") else None
     try:
         out = f["fn"](**params)
         try:
             F.track(name)
         except Exception:
             pass
+        if isinstance(out, dict) and box.get("t"):
+            out["_asof"] = int(box["t"])
+            if box.get("stale"):
+                out["_stale"] = True
         return out
     except Exception as e:
         try:
             F.track(name, e)
         except Exception:
             pass
+        if HOSTED:
+            if isinstance(e, (ValueError, RuntimeError)):
+                return {"error": f"{type(e).__name__}: {str(e)[:400]}"}
+            return {"error": "RuntimeError: This page could not load its data just now. The source may be busy. Tap Refresh in a minute. If it keeps happening, tell us with /support."}
         tb = traceback.format_exc(limit=4)
         return {"error": f"{type(e).__name__}: {str(e)[:400]}", "trace": tb[-1200:]}
+    finally:
+        if atok is not None:
+            S.ASOF.reset(atok)
 
 
 @app.api_route("/api/fn/{name}", methods=["GET", "POST"])

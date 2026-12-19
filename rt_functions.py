@@ -2,7 +2,7 @@
 {title, sub, kpis:[{k,v,fmt}], notes:[], tabs:[{param,options,current}], blocks:[table|chart|text|links|grid], source}
 Free data only: yfinance, SEC EDGAR (edgartools), U.S. Treasury, NY Fed, BLS, OpenBB, QuantLib, Riskfolio-Lib.
 """
-import io, os, json, math, time, hashlib, secrets, pathlib, datetime as dt
+import io, os, json, math, time, hashlib, secrets, pathlib, threading, datetime as dt
 import numpy as np
 import pandas as pd
 import requests
@@ -71,10 +71,23 @@ def fn(name, desc, usage, ticker=True, group="Equity", hidden=False):
 
 
 # ------------------------------------------------------------------ helpers
+def _note_age(t0, ttl, stale=False):
+    """Remember how old the data on this page is (only for fast-moving data), for the Live / Delayed badge."""
+    box = S.ASOF.get() if hasattr(S, "ASOF") else None
+    if box is None or ttl > 300:
+        return
+    box["t"] = min(box.get("t", t0), t0)
+    if stale:
+        box["stale"] = True
+
+
 def cached(key, ttl, f, disk=False):
+    """Shared cache: every user asking for the same key within ttl seconds gets one fetch.
+    If the source fails, serve the last good value (up to a day old for fast data) and mark the page as stale."""
     now = time.time()
     hit = S.CACHE.get(key)
     if hit and now - hit[0] < ttl:
+        _note_age(hit[0], ttl)
         return hit[1]
     path = DATA / "cache" / (hashlib.sha1(repr(key).encode()).hexdigest() + ".json") if disk else None
     if path is not None and path.exists():
@@ -83,19 +96,52 @@ def cached(key, ttl, f, disk=False):
             if now - j["t"] < ttl:
                 S.CACHE[key] = (j["t"], j["v"])
                 return j["v"]
+            if not hit:
+                hit = (j["t"], j["v"])
         except Exception:
             pass
-    val = f()
-    if len(S.CACHE) > 6000:
-        for k_ in sorted(S.CACHE, key=lambda k__: S.CACHE[k__][0])[:2000]:
-            S.CACHE.pop(k_, None)
-    S.CACHE[key] = (now, val)
-    if path is not None:
+    kl = getattr(S, "KEYLOCKS", None)
+    if kl is not None:
+        with S.KEYLOCKS_GUARD:
+            lk = kl.setdefault(key, threading.Lock())
+            if len(kl) > 20000:
+                for k_ in list(kl)[:5000]:
+                    if not kl[k_].locked():
+                        kl.pop(k_, None)
+                lk = kl.setdefault(key, lk)
+    else:
+        lk = None
+    if lk is not None:
+        lk.acquire()
+    try:
+        hit2 = S.CACHE.get(key)
+        if hit2 and time.time() - hit2[0] < ttl:  # someone else fetched it while we waited
+            _note_age(hit2[0], ttl)
+            return hit2[1]
         try:
-            path.write_text(json.dumps({"t": now, "v": val}), encoding="utf-8")
+            val = f()
         except Exception:
-            pass
-    return val
+            old = hit2 or hit
+            if old is not None and now - old[0] < max(ttl * 30, 6 * 3600):
+                _note_age(old[0], ttl, stale=True)
+                return old[1]
+            raise
+        now = time.time()
+        if len(S.CACHE) > 6000:
+            for k_ in sorted(S.CACHE, key=lambda k__: S.CACHE[k__][0])[:2000]:
+                S.CACHE.pop(k_, None)
+        S.CACHE[key] = (now, val)
+        _note_age(now, ttl)
+        if path is not None:
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(json.dumps({"t": now, "v": val}), encoding="utf-8")
+            except Exception:
+                pass
+        return val
+    finally:
+        if lk is not None:
+            lk.release()
 
 
 def T(t):
@@ -269,16 +315,45 @@ def daily(t, years=5):
 
 
 def closes(tickers, period="1y"):
+    """Daily closes for many tickers. Each ticker is cached on its own, so users with different
+    watchlists share the work: only tickers nobody fetched in the last 2 minutes are downloaded, in one batch."""
     import yfinance as yf
     tickers = list(dict.fromkeys(tickers))
-
-    def load():
-        px = yf.download(tickers, period=period, interval="1d", auto_adjust=True, progress=False, threads=True)["Close"]
-        if isinstance(px, pd.Series):
-            px = px.to_frame(tickers[0])
-        px.index = pd.to_datetime(px.index).tz_localize(None)
-        return px.dropna(how="all")
-    return cached(("closes", tuple(tickers), period), 120, load)
+    ttl = 120
+    now = time.time()
+    have, miss = {}, []
+    for t_ in tickers:
+        h = S.CACHE.get(("c1", t_, period))
+        if h and now - h[0] < ttl:
+            have[t_] = h[1]
+            _note_age(h[0], ttl)
+        else:
+            miss.append(t_)
+    if miss:
+        def load():
+            px = yf.download(miss, period=period, interval="1d", auto_adjust=True, progress=False, threads=True)["Close"]
+            if isinstance(px, pd.Series):
+                px = px.to_frame(miss[0])
+            px.index = pd.to_datetime(px.index).tz_localize(None)
+            return px.dropna(how="all")
+        try:
+            px = cached(("closesb", tuple(miss), period), ttl, load)
+            got = time.time()
+            for t_ in miss:
+                if t_ in px and px[t_].notna().any():
+                    S.CACHE[("c1", t_, period)] = (got, px[t_].dropna())
+                    have[t_] = px[t_].dropna()
+        except Exception:
+            for t_ in miss:  # source failed: fall back to the last good series if any
+                h = S.CACHE.get(("c1", t_, period))
+                if h and now - h[0] < 6 * 3600:
+                    have[t_] = h[1]
+                    _note_age(h[0], ttl, stale=True)
+            if not have:
+                raise
+    if not have:
+        return pd.DataFrame()
+    return pd.concat([have[t_].rename(t_) for t_ in tickers if t_ in have], axis=1).dropna(how="all")
 
 
 def rsi(close, n=14):
@@ -2756,6 +2831,91 @@ def rot(t="", a="", **kw):
             "source": "Sector SPDR ETFs via yfinance, daily closes"}
 
 
+# ------------------------------------------------------------------ WORLD: GDELT world news monitor (free, no key, 1 request per 5 s per server)
+GDELT_TOPICS = {
+    "Markets": '("stock market" OR "wall street" OR "S&P 500" OR nasdaq)',
+    "Fed and rates": '("federal reserve" OR "interest rate" OR powell OR "rate cut" OR inflation)',
+    "Oil and energy": '(opec OR "oil prices" OR "crude oil" OR "natural gas" OR refinery)',
+    "Trade and tariffs": '(tariff OR tariffs OR "trade war" OR "export controls" OR sanctions)',
+    "Conflict": '(military OR missile OR airstrike OR invasion OR ceasefire)',
+    "China": '(china OR beijing OR yuan OR "xi jinping")',
+    "Tech and AI": '("artificial intelligence" OR semiconductor OR nvidia OR chipmaker OR openai)',
+    "Crypto": '(bitcoin OR crypto OR ethereum OR stablecoin)',
+}
+_GD = {"lock": threading.Lock(), "last": 0.0}
+
+
+def gdelt(params):
+    """One GDELT request at a time, at least 5.5 s apart, as GDELT asks. Answers are cached by the caller."""
+    if time.time() < _GD.get("block", 0):
+        raise RuntimeError("The world news source (GDELT) asked us to slow down. Try again in a couple of minutes.")
+    with _GD["lock"]:
+        wait = 5.5 - (time.time() - _GD["last"])
+        if wait > 0:
+            time.sleep(wait)
+        try:
+            r = requests.get("https://api.gdeltproject.org/api/v2/doc/doc", params={**params, "format": "json"}, headers=BROWSER_UA, timeout=30)
+        finally:
+            _GD["last"] = time.time()
+    txt = r.text.strip()
+    if r.status_code != 200 or not txt.startswith("{"):
+        loop_log("gdelt", RuntimeError(f"HTTP {r.status_code}: {txt[:120]}"))
+        if r.status_code == 429:
+            _GD["block"] = time.time() + 120
+        raise RuntimeError("The world news source (GDELT) is busy. Try again in a minute.")
+    return json.loads(txt)
+
+
+@fn("world", "World news monitor: what the world's press is covering, and whether the tone is getting better or worse (GDELT)", "WORLD · WORLD OIL · WORLD CHINA", ticker=False, group="Macro")
+def world(t="", a="", topic="", **kw):
+    ar = args(a)
+    names = list(GDELT_TOPICS)
+    if not topic and ar:
+        q_ = " ".join(ar).lower()
+        topic = next((n for n in names if q_ in n.lower()), "")
+    topic = next((n for n in names if n.lower() == (topic or "").lower()), names[0])
+    q = GDELT_TOPICS[topic] + " sourcelang:english"
+    arts = cached(("gd_art", topic), 900, lambda: gdelt({"query": q, "mode": "artlist", "maxrecords": 60, "timespan": "1d", "sort": "datedesc"}).get("articles", []))
+    try:
+        tl = cached(("gd_tone", topic), 1800, lambda: gdelt({"query": q, "mode": "timelinetone", "timespan": "14d"}).get("timeline", []))
+    except Exception:
+        tl = []
+    seen, items = set(), []
+    for x in arts:
+        tt = (x.get("title") or "").strip()
+        k_ = tt.lower()[:70]
+        if not tt or k_ in seen:
+            continue
+        seen.add(k_)
+        sd = str(x.get("seendate") or "")
+        when = f"{sd[0:4]}-{sd[4:6]}-{sd[6:8]} {sd[9:11]}:{sd[11:13]} UTC" if len(sd) >= 13 else ""
+        items.append({"title": tt, "url": x.get("url", ""), "meta": " · ".join(v for v in (x.get("domain", ""), x.get("sourcecountry", ""), when) if v)})
+        if len(items) >= 30:
+            break
+    blocks, kp, notes = [], [], []
+    pts = []
+    for ser in tl or []:
+        for d_ in ser.get("data", []):
+            ds = str(d_.get("date", ""))
+            if len(ds) >= 8 and num(d_.get("value")) is not None:
+                pts.append((f"{ds[0:4]}-{ds[4:6]}-{ds[6:8]}" + (f" {ds[9:11]}:{ds[11:13]}" if len(ds) >= 13 else ""), float(d_["value"])))
+        break
+    if pts:
+        ser_ = pd.Series([v for _, v in pts], index=pd.to_datetime([d for d, _ in pts]))
+        daily_ = ser_.resample("1D").mean().dropna()
+        if len(daily_) >= 2:
+            last, prev7 = float(daily_.iloc[-1]), float(daily_.iloc[:-1].tail(7).mean())
+            kp = [kpi("Tone today", last, "num2"), kpi("Tone, past week avg", prev7, "num2"), kpi("Change", last - prev7, "snum2"), kpi("Articles in the last day", len(arts), "num0")]
+            notes.append(f"Coverage of {topic.lower()} is {'more negative' if last < prev7 - 0.3 else 'more positive' if last > prev7 + 0.3 else 'about as positive or negative'} than the past week."
+                         " Tone runs from very negative (below -5) to positive (above +2); most news sits a little below zero.")
+        blocks.append(chart([{"type": "scatter", "x": [d for d, _ in pts], "y": [round(v, 2) for _, v in pts], "line": {"color": AMBER, "width": 1.5}, "name": "Average tone"}],
+                            {"yaxis": {"title": "Tone", "zeroline": True}, "showlegend": False}, 260, "Tone of coverage, last 14 days"))
+    blocks.append({"type": "links", "title": f"Latest headlines ({len(items)})", "items": items} if items else {"type": "text", "text": "No articles came back for this topic in the last day."})
+    return {"title": "World news", "sub": topic.lower(), "kpis": kp, "notes": notes,
+            "tabs": [{"param": "topic", "options": names, "current": topic}], "blocks": blocks,
+            "source": "GDELT Project: free monitor of world news in many languages (English results here). Refreshed every 15 minutes. Headlines link to the original sites."}
+
+
 @fn("risk", "Position size: how many contracts or shares for the dollars you want to risk", "RISK MNQ 25 200 · RISK AAPL 5 300", ticker=False, group="Calculators")
 def risk(t="", a="", sym="", stop="", dollars="", **kw):
     ar = args(a)
@@ -2792,6 +2952,10 @@ def risk(t="", a="", sym="", stop="", dollars="", **kw):
 
 # ------------------------------------------------------------------ WHATSNEW: release notes shown once after an update
 CHANGELOG = [
+    ["0.10.0", "2026-12-18", [("Settings", "Your look, start page, default chart add-on, phone alerts, digest, account and data, all in one place. Top right, the gear.", "SETTINGS"),
+                              ("Live or delayed", "Every page now shows how fresh its data is, and says so plainly when a source is slow.", ""),
+                              ("Forgot password", "Reset by email (save one in Settings) or with your recovery code.", ""),
+                              ("World news", "What the world's press is covering on markets, the Fed, oil, trade, conflict, China, tech and crypto, and whether the tone is turning.", "WORLD")]],
     ["0.9.0", "2026-12-18", [("Morning digest", "One push on weekday mornings: futures, your movers, earnings today, the Fed and new filings. Turn it on in Alerts.", "ALRT"),
                              ("Several watchlists", "Keep up to 10 lists and switch between them. The one you pick runs in the top strip.", "WL"),
                              ("Saved screens", "Name a custom screen and it stays as a tab on the screener.", "SCREEN CUSTOM"),
@@ -3465,7 +3629,30 @@ def check_digest_user():
     notify(title, body, tags="sunrise")
 
 
+_WARM = {"last": 0.0, "busy": False}
+
+
+def warm():
+    """Hosted site: keep the most-viewed pages in the shared cache so visitors never wait for a cold fetch."""
+    if _WARM["busy"] or time.time() - _WARM["last"] < 100:
+        return
+    _WARM["busy"], _WARM["last"] = True, time.time()
+
+    def go():
+        try:
+            for job in (lambda: closes(WL_DEFAULT, "1y"), lambda: mkt(), lambda: rot()):
+                try:
+                    job()
+                except Exception as e:
+                    loop_log("warm", e)
+        finally:
+            _WARM["busy"] = False
+    threading.Thread(target=go, daemon=True).start()
+
+
 def check_alerts_once():
+    if os.environ.get("RT_MODE", "").strip().lower() == "hosted":
+        warm()
     users = [None]
     ud = DATA / "users"
     if ud.exists():

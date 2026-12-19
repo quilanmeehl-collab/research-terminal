@@ -137,6 +137,11 @@ tr:last-child td{border-bottom:none}
 .form input{background:var(--bg);border:1px solid var(--line);border-radius:8px;color:var(--text);font:inherit;padding:8px 10px;outline:none;text-transform:none}
 .form input:focus{border-color:var(--amber)}
 .btn{background:var(--amber);color:#000;border:none;border-radius:8px;padding:9px 16px;font:inherit;font-weight:650;cursor:pointer;white-space:nowrap}.btn:hover{filter:brightness(1.1)}
+.fresh{font-size:11px;color:var(--dim);margin-left:10px;white-space:nowrap;cursor:help}.fresh .dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px;vertical-align:1px;background:var(--dim)}
+.fresh.live .dot{background:var(--up);box-shadow:0 0 6px var(--up)}.fresh.live{color:var(--up)}.fresh.old .dot{background:var(--amber)}.fresh.stale{color:var(--dn)}.fresh.stale .dot{background:var(--dn)}
+.set h2{margin:22px 0 8px;font-size:16px;color:var(--amber)}.set h2:first-child{margin-top:4px}.set .row{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid var(--line)}
+.set .row>span:first-child{min-width:190px;color:var(--text)}.set select,.set input{background:var(--bg);border:1px solid var(--line);border-radius:8px;color:var(--text);font:inherit;padding:7px 10px}
+.set .msg{min-height:18px;color:var(--softtext);margin:6px 0;font-size:13px}.set .code{font:600 16px ui-monospace,monospace;letter-spacing:1px;color:var(--amber)}.set .danger{background:var(--dn);color:#fff}
 .mini{border:1px solid var(--line);border-radius:6px;padding:2px 8px;color:var(--dim);cursor:pointer;font-size:12px}.mini:hover{color:var(--dn);border-color:var(--dn)}
 .home{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;margin-bottom:16px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:14px 16px;cursor:pointer}.card:hover{border-color:var(--amber)}
@@ -176,7 +181,7 @@ tr:last-child td{border-bottom:none}
 <header>
   <div class="top"><div class="logo" id="logo">RESEARCH TERMINAL</div>
     <div class="search"><input id="cmd" autocomplete="off" spellcheck="false" placeholder="Search a company or ticker  (try: apple, NVDA, nasdaq futures)"><div id="sug"></div></div>
-    <div class="hintkey">Press / to search</div><span class="helpbtn" id="upd" style="display:none;border-color:var(--amber);color:var(--amber)" data-run="HELP">Update available</span><select class="look" id="look" title="Change the look"></select><div class="helpbtn" data-run="HELP">? Help</div></div>
+    <div class="hintkey">Press / to search</div><span class="helpbtn" id="upd" style="display:none;border-color:var(--amber);color:var(--amber)" data-run="HELP">Update available</span><select class="look" id="look" title="Change the look"></select><div class="helpbtn" data-run="SETTINGS" title="Settings">⚙</div><div class="helpbtn" data-run="HELP">? Help</div></div>
   <div class="strip" id="strip"><div class="q dim">loading prices...</div></div>
   <div class="strip" id="crawl"></div>
 </header>
@@ -194,7 +199,7 @@ let FN={},ctx='',ctxType='',hist=[],hi=-1,V=[],split=false,pid=0,sel=-1,sugItems
 const EQ=[['DES','Overview'],['GP','Chart'],['FA','Financials'],['DCF','Valuation'],['RV','Peers'],['EE','Estimates'],['ERN','Earnings'],['N','News'],['OMON','Options'],['GEX','Gamma'],['FLOW','Flow']];
 const EQ_MORE=[['VOL','Volatility'],['SEAS','Seasonality'],['INS','Insiders'],['HDS','Holders'],['CF','Filings'],['TXT','Annual report'],['NOTE','Notes']];
 const NONEQ=[['GP','Chart'],['N','News'],['OMON','Options'],['GEX','Gamma'],['FLOW','Flow'],['VOL','Volatility'],['SEAS','Seasonality'],['NOTE','Notes']];let moreOpen=false;
-const NAV=[['Markets'],['MKT','Market overview'],['SCR','Find ideas'],['SCREEN','Stock screener'],['SRCH','Search filings'],['ROT','Sector rotation'],['Macro'],['ECO','Economy'],['YCRV','Interest rates'],['FED','Fed rate path'],['ODDS','Prediction odds'],['COT','Futures positioning'],['AUC','Treasury auctions'],['My stuff'],['PORT','My portfolio'],['WL','Watchlist'],['ALRT','Alerts'],['CAL','Calendar'],['FEED','Latest filings'],['Tools'],['COMP','Compare stocks'],['CORR','Correlation'],['RISK','Position size'],['BOND','Bond calculator'],['OPT','Option calculator'],['Help'],['HELP','How to use this'],['WHATSNEW',"What's new"],['SUPPORT','Send feedback']];
+const NAV=[['Markets'],['MKT','Market overview'],['SCR','Find ideas'],['SCREEN','Stock screener'],['SRCH','Search filings'],['ROT','Sector rotation'],['Macro'],['ECO','Economy'],['YCRV','Interest rates'],['FED','Fed rate path'],['ODDS','Prediction odds'],['COT','Futures positioning'],['AUC','Treasury auctions'],['WORLD','World news'],['My stuff'],['PORT','My portfolio'],['WL','Watchlist'],['ALRT','Alerts'],['CAL','Calendar'],['FEED','Latest filings'],['Tools'],['COMP','Compare stocks'],['CORR','Correlation'],['RISK','Position size'],['BOND','Bond calculator'],['OPT','Option calculator'],['Help'],['HELP','How to use this'],['SETTINGS','Settings'],['WHATSNEW',"What's new"],['SUPPORT','Send feedback']];
 const NAME={};EQ.concat(EQ_MORE,NAV.filter(x=>x[1])).forEach(([c,n])=>NAME[c]=n);
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const nf=(v,d)=>Number(v).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
@@ -274,7 +279,7 @@ function tabsBar(){const cur=V.length?V[V.length-1].fn:'';const list=(ctxType&&c
   document.querySelectorAll('nav .i').forEach(i=>i.classList.toggle('on',i.dataset.f===cur));document.querySelectorAll('nav .grp').forEach(g=>g.classList.toggle('has',!!g.querySelector('.i.on')));}
 function setCtx(t){if(t&&t!==ctx){ctx=t;ctxType='';$('s_nm').textContent=t;$('s_tk').textContent='';$('s_px').textContent='';$('s_ch').textContent='';header();}}
 function mk(p){const el=document.createElement('div');el.className='panel';p.el=el;
-  el.innerHTML=`<div class="ptitle"><div><span class="t"></span><span class="sub"></span></div><div class="btns"><span data-a="s" title="Copy a link to this page">Share</span><span data-a="r">Refresh</span><span data-a="x">Close</span></div></div><div class="pbody"><span class="dim">Loading...</span></div>`;
+  el.innerHTML=`<div class="ptitle"><div><span class="t"></span><span class="sub"></span><span class="fresh" style="display:none"></span></div><div class="btns"><span data-a="s" title="Copy a link to this page">Share</span><span data-a="r">Refresh</span><span data-a="x">Close</span></div></div><div class="pbody"><span class="dim">Loading...</span></div>`;
   el.querySelector('.btns').onclick=e=>{const a=e.target.dataset.a;if(a==='r')load(p);if(a==='x')closeView(p);
     if(a==='s'){const cmd=p.fn==='HELP'?'HELP':((p.t?p.t+' ':'')+p.fn+(p.a?' '+p.a:''));const u=location.origin+'/?q='+encodeURIComponent(cmd);const sp=e.target;const done=m=>{sp.textContent=m;setTimeout(()=>sp.textContent='Share',1600);};
       (navigator.clipboard?navigator.clipboard.writeText(u):Promise.reject()).then(()=>done('Link copied'),()=>{prompt('Copy this link',u);});}};
@@ -287,7 +292,7 @@ async function load(p){
   const body=p.el.querySelector('.pbody');p.el.querySelector('.t').textContent=title(p);
   if(!body.querySelector('table,.js-plotly-plot,form'))body.innerHTML='<span class="dim">Loading...</span>';else p.el.style.opacity=.6;
   let d;try{d=await call(p.fn,{t:p.t,a:p.a,raw:p.raw,...p.params});}catch(e){d={error:window.RT_HOSTED?'RuntimeError: Could not reach the server after 3 tries. It may be restarting or busy. Wait a few seconds and tap Refresh.':'Cannot reach the terminal. Is the black Research Terminal window still open?'};}
-  p.el.style.opacity=1;
+  p.el.style.opacity=1;p.asof=d._asof||0;p.stale=!!d._stale;fresh(p);
   if(d.open_url){try{window.open(d.open_url,'_blank','noopener');}catch(e){}}
   if(d.redirect){p.fn=d.redirect;p.t=d.ctx||p.t;p.a='';setCtx(p.t);return load(p);}
   if(d.error){const soft=/^(ValueError|RuntimeError): /.test(d.error);body.innerHTML=soft?`<div class="note">${esc(d.error.replace(/^(ValueError|RuntimeError): /,''))}</div>`:`<div class="err">Something went wrong loading this. Click Refresh to try again.\n\n${esc(d.error)}</div>`;tabsBar();return;}
@@ -314,7 +319,8 @@ const LABEL={IS:'Income statement',BS:'Balance sheet',CF:'Cash flow',ANNUAL:'Yea
   TECHGROWTH:'Tech growth',SMALLCAP:'Small caps',SHORTED:'Most shorted',SMALLGAIN:'Small-cap gainers',ALL:'All'};
 const RUNLABEL={'ALRT TEST':'Send a test alert to my phone','ALRT CLEAR':'Clear triggered alerts','WL RESET':'Reset to default list','ALRT DIGEST TEST':'Send me a digest now','ALRT DIGEST OFF':'Turn the digest off'};
 function open(fn,t,a,params,raw){
-  const p={fn,t:t||'',a:a||'',params:params||{},raw:raw||''};mk(p);
+  params=params||{};if(fn==='GP'&&PREFS.chart_add&&!params.add&&!/\b(AVERAGES|BANDS|VWAP|MACD|EARNINGS)\b/i.test(a||''))params.add=PREFS.chart_add;
+  const p={fn,t:t||'',a:a||'',params,raw:raw||''};mk(p);
   views.querySelector('.home')?.remove();
   if(split&&V.length===2){const old=V[1];old.el.replaceWith(p.el);V[1]=p;}
   else if(split&&V.length===1){views.appendChild(p.el);V.push(p);}
@@ -341,7 +347,7 @@ function help(){const p={fn:'HELP',t:'',a:'',params:{}};mk(p);views.querySelecto
   <div class="step"><div class="n">2</div><div>The company opens with its name and price at the top. Use the row of tabs under the name (Overview, Chart, Financials...) to look at it from different angles.</div></div>
   <div class="step"><div class="n">3</div><div>The five menus at the top (<b>Markets, Macro, My stuff, Tools, Help</b>) hold everything that is not about one company. Click the <b>RESEARCH TERMINAL</b> logo to go back to the home screen.</div></div>
   <div class="step"><div class="n">4</div><div>Click <b>Split view</b> to see two things side by side, for example the chart next to the financials. Anything in the accent color can be clicked.</div></div>
-  <div class="step"><div class="n">5</div><div>On any page: <b>Share</b> copies a link to it, and <b>Download CSV</b> above a table saves it as a spreadsheet file. Change the style with the <b>Look</b> menu at the top right.</div></div>
+  <div class="step"><div class="n">5</div><div>On any page: <b>Share</b> copies a link to it, and <b>Download CSV</b> above a table saves it as a spreadsheet file. Next to each page title, a dot shows how fresh the data is: <b class="up">Live</b>, <b class="amber">Delayed</b> or <b class="dn">source not answering</b>. Your look, start page, alerts and account are in <b>Settings</b> (the gear at the top right).</div></div>
 
   <h2>What each company tab tells you</h2>
   <table><tr><th class="l">Tab</th><th class="l">What it answers</th><th></th></tr>
@@ -371,6 +377,7 @@ function help(){const p={fn:'HELP',t:'',a:'',params:{}};mk(p);views.querySelecto
   ${row('Find ideas','Ready-made lists such as top gainers, most active and most-shorted stocks.','SCR')}
   ${row('Stock screener','Filter every US-listed company on sales growth, margins and cash. Six ready views, or build your own and give it a name to keep it as a tab.','SCREEN')}
   ${row('Search filings','Find any word or phrase inside SEC filings, for all companies or one.','SRCH going concern')}
+  ${row('World news','What the world press is covering (markets, Fed, oil, trade, conflict, China, tech, crypto) and whether the tone is getting better or worse.','WORLD')}
   ${row('Sector rotation','Which sectors are beating the S&amp;P 500 and which are turning up or rolling over.','ROT')}
   <tr><th class="l" colspan="3">Macro</th></tr>
   ${row('Economy','Fed interest rate, inflation and jobs numbers.','ECO')}
@@ -426,15 +433,91 @@ function help(){const p={fn:'HELP',t:'',a:'',params:{}};mk(p);views.querySelecto
   ${g('Is it free?','Yes. Every data source is free: Yahoo Finance, the SEC, the US Treasury, the New York Fed, the Bureau of Labor Statistics.')}
   ${g('Is it live?','Close, not exact. Some prices are delayed about 15 minutes. Do not use it to time fast trades.')}
   ${g('Is this advice?','No. It shows data and math. Screens and model weights are starting points for your own research.')}
-  ${window.RT_HOSTED?g('Your account','Your portfolio, watchlist, notes and alerts are private to your account and follow you to any device. Keep your recovery code: it is the only way to reset a forgotten password.')+g('On your phone','Open the site in Safari or Chrome and use Add to Home Screen. It then opens like an app.'):`  ${g('Updating','When a new version is out, an "Update available" button appears at the top. Close the black Research Terminal window, then double-click update_windows.bat (Windows) or update_mac.command (Mac) in the research-terminal folder. Your portfolio, notes and settings are kept.')}
+  ${window.RT_HOSTED?g('Your account','Your portfolio, watchlist, notes and alerts are private to your account and follow you to any device. To reset a forgotten password, save an email in Settings (for a reset link) and keep your recovery code. Settings also lets you change your password, sign out other devices, download your data or delete your account.')+g('On your phone','Open the site in Safari or Chrome and use Add to Home Screen. It then opens like an app.'):`  ${g('Updating','When a new version is out, an "Update available" button appears at the top. Close the black Research Terminal window, then double-click update_windows.bat (Windows) or update_mac.command (Mac) in the research-terminal folder. Your portfolio, notes and settings are kept.')}
   ${g('Page will not load','The terminal runs from a black window titled Research Terminal. If it was closed, double-click start_terminal.bat in the research-terminal folder.')}
   ${g('Filings say setup needed','Open settings.txt in the research-terminal folder, put your name and email on the EDGAR_IDENTITY line, save.')}`}
   ${g('A panel shows an error','Click Refresh on it. A data source sometimes fails for a moment, or the site is restarting for an update. Unusual tickers (funds, foreign stocks) may not have every tab.')}</table>
   </div>`;
   p.el.querySelector('.t').textContent='How to use the terminal';p.el.querySelector('.sub').textContent='';tabsBar();window.scrollTo({top:0});}
+let PREFS={};
+async function loadPrefs(){try{const r=await fetch('/api/prefs');if(r.ok)PREFS=await r.json()||{};}catch(e){}
+  if(PREFS.look&&LOOKS[PREFS.look]&&!new URLSearchParams(location.search).get('look')&&PREFS.look!==LOOK){LOOK=PREFS.look;try{localStorage.setItem('rt_look',LOOK);}catch(_){}applyLook();$('look').value=LOOK;}
+  applyStrips();}
+function applyStrips(){$('strip').style.display=PREFS.strip==='off'?'none':'';if(PREFS.news==='off')$('crawl').style.display='none';}
+async function savePref(o){Object.assign(PREFS,o);applyStrips();try{await fetch('/api/prefs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(o)});}catch(e){}}
+function etOpen(){const f=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short',hour:'numeric',minute:'numeric',hour12:false}).formatToParts(new Date());
+  const g=k=>(f.find(x=>x.type===k)||{}).value;const wd=g('weekday'),m=(+g('hour')%24)*60+(+g('minute'));return !['Sat','Sun'].includes(wd)&&m>=570&&m<960;}
+function fresh(p){const el=p.el&&p.el.querySelector('.fresh');if(!el)return;if(!p.asof){el.style.display='none';return;}
+  const s_=Math.max(0,Math.round(Date.now()/1000-p.asof)),age=s_<90?s_+'s ago':s_<5400?Math.round(s_/60)+' min ago':Math.round(s_/3600)+' h ago';
+  let cls='',txt='';if(p.stale){cls='stale';txt='Delayed: source not answering, showing data from '+age;}
+  else if(!etOpen()){cls='';txt='Market closed · updated '+age;}
+  else if(s_<180){cls='live';txt='Live · '+age;}else{cls='old';txt='Delayed · '+age;}
+  el.className='fresh '+cls;el.innerHTML='<span class="dot"></span>'+esc(txt);el.style.display='';
+  el.title='When this page last got fresh data. Prices come from Yahoo: US stocks are close to real time, futures and some indexes can lag 10 to 15 minutes. Tap Refresh to update.';}
+function settings(){const p={fn:'SETTINGS',t:'',a:'',params:{}};mk(p);views.querySelector('.home')?.remove();V.forEach(x=>x.el.remove());V=[p];split=false;views.classList.remove('split');views.appendChild(p.el);
+  p.el.querySelector('.t').textContent='Settings';p.el.querySelector('.sub').textContent='';p.el.querySelector('[data-a="r"]').style.display='none';
+  const opt=(list,cur)=>list.map(([v,n])=>`<option value="${esc(v)}"${v===cur?' selected':''}>${esc(n)}</option>`).join('');
+  const starts=[['last','Where I left off'],['HOME','Home screen'],['MKT','Market overview'],['PORT','My portfolio'],['WL','Watchlist'],['CAL','Calendar'],['ROT','Sector rotation']];
+  const adds=[['','50/200-day averages'],['BANDS','Bollinger bands'],['VWAP','VWAP'],['MACD','MACD'],['EARNINGS','Earnings dates']];
+  const b=p.el.querySelector('.pbody');
+  b.innerHTML=`<div class="set">
+  <h2>Look and start page</h2>
+  <div class="row"><span>Look</span><select id="s_look">${opt(Object.entries(LOOKS).map(([k,v])=>[k,v[0]]),LOOK)}</select></div>
+  <div class="row"><span>When I open the terminal</span><select id="s_start">${opt(starts,PREFS.start||'last')}</select></div>
+  <div class="row"><span>Charts open with</span><select id="s_add">${opt(adds,PREFS.chart_add||'')}</select></div>
+  <div class="row"><span>Moving price strip</span><select id="s_strip">${opt([['on','Show'],['off','Hide']],PREFS.strip||'on')}</select></div>
+  <div class="row"><span>Headline crawl</span><select id="s_news">${opt([['on','Show'],['off','Hide']],PREFS.news||'on')}</select></div>
+  <div class="msg" id="s_m1"></div>
+  <h2>Notifications</h2>
+  <div class="row"><span>Phone alerts</span><span class="tab" data-run="ALRT">Open alerts and phone setup</span><span class="tab" id="s_test">Send a test alert</span></div>
+  <div class="row"><span>Morning digest (weekdays)</span><input id="s_dt" value="07:30" size="6" title="Central time, HH:MM"><span class="dim">Central time</span><button class="btn" id="s_don">Turn on / change time</button><span class="tab" id="s_doff">Turn off</span></div>
+  <div class="msg" id="s_m2"></div>
+  <div id="s_acct"></div>
+  <h2>My data</h2>
+  <div class="row"><span>Download everything</span><a class="btn" href="/api/export" style="text-decoration:none">Download my data (.zip)</a><span class="dim">Watchlists, portfolio, notes, alerts, saved screens, settings.</span></div>
+  <div class="row"><span>Start over</span><span class="tab" data-run="WL RESET">Reset main watchlist</span><span class="tab" data-run="PORT CLEAR">Clear portfolio</span></div>
+  <h2>About</h2>
+  <div class="row"><span>Data</span><span class="dim" style="flex:1">Prices: Yahoo (US stocks near real time, futures can lag 10 to 15 minutes). Company data: SEC filings. Rates: US Treasury and New York Fed. Odds: Polymarket. Everything is free data and can be wrong, so check anything important at the source.</span></div>
+  <div class="row"><span>Privacy</span><span class="dim" style="flex:1">Your watchlists, portfolio, notes and alerts are private to your account. Passwords are stored only as salted hashes. Not financial advice.</span></div>
+  <div class="row"><span>Version</span><span class="dim">${esc($('ver').textContent||'')}</span><span class="tab" data-run="WHATSNEW">What's new</span><span class="tab" data-run="SUPPORT">Send feedback</span></div>
+  </div>`;
+  const m1=$('s_m1'),m2=$('s_m2');
+  $('s_look').onchange=e=>{$('look').value=e.target.value;$('look').onchange({target:e.target});m1.textContent='Saved.';};
+  $('s_start').onchange=e=>{savePref({start:e.target.value});m1.textContent='Saved. This is what opens next time.';};
+  $('s_add').onchange=e=>{savePref({chart_add:e.target.value});m1.textContent='Saved. New charts open with this.';};
+  $('s_strip').onchange=e=>{savePref({strip:e.target.value});m1.textContent='Saved.';if(e.target.value!=='off')tick();};
+  $('s_news').onchange=e=>{savePref({news:e.target.value});newsKey='';m1.textContent='Saved.';if(e.target.value!=='off')tick();};
+  const say=(el,d)=>{el.textContent=d.error?d.error.replace(/^(ValueError|RuntimeError): /,''):((d.notes||[])[0]||'Done.');};
+  $('s_test').onclick=async()=>{m2.textContent='Sending...';say(m2,await call('alrt',{a:'TEST'}));};
+  $('s_don').onclick=async()=>{m2.textContent='Saving...';say(m2,await call('alrt',{a:'DIGEST ON '+$('s_dt').value.trim()}));};
+  $('s_doff').onclick=async()=>{say(m2,await call('alrt',{a:'DIGEST OFF'}));};
+  acctSection();tabsBar();window.scrollTo({top:0});}
+async function acctSection(){const box=$('s_acct');if(!box||!window.RT_HOSTED)return;let a={};try{a=await (await fetch('/auth/account')).json();}catch(e){return;}
+  if(a.mode!=='local'||!a.username){box.innerHTML='';return;}
+  box.innerHTML=`<h2>Account</h2>
+  <div class="row"><span>Signed in as</span><b>${esc(a.username)}</b><span class="dim">since ${esc(a.created||'')}</span><a class="tab" href="/auth/logout" style="text-decoration:none">Sign out</a></div>
+  <div class="row"><span>Current password</span><input id="a_pw" type="password" autocomplete="current-password" placeholder="Needed for the changes below"></div>
+  <div class="row"><span>Email for password resets</span><input id="a_em" type="email" placeholder="${esc(a.email||'you@example.com')}"><button class="btn" id="a_ems">${a.email?'Change':'Save'} email</button>${a.email?'<span class="tab" id="a_emx">Remove</span>':''}<span class="dim">${a.email_reset?'Only used to email you a reset link.':'Email reset is not switched on for this site yet, but you can save one now.'}</span></div>
+  <div class="row"><span>New password</span><input id="a_new" type="password" autocomplete="new-password" placeholder="8+ characters"><button class="btn" id="a_pws">Change password</button></div>
+  <div class="row"><span>Recovery code</span><span class="tab" id="a_rc">Make a new recovery code</span><span class="dim">Shows a new code and turns off the old one.</span></div>
+  <div class="row"><span>Other devices</span><span class="tab" id="a_out">Sign out everywhere else</span></div>
+  <div class="row"><span>Delete account</span><input id="a_del" placeholder="Type DELETE" size="10"><button class="btn danger" id="a_dels">Delete my account and data</button></div>
+  <div class="msg" id="a_m"></div>`;
+  const m=$('a_m');
+  const post=async(action,extra)=>{const pw=$('a_pw').value;if(!pw){m.textContent='Type your current password first.';$('a_pw').focus();return;}m.textContent='Working...';
+    let d={};try{const r=await fetch('/auth/account/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:pw,...extra})});d=await r.json().catch(()=>({}));}catch(e){d={error:'Could not reach the server.'};}
+    if(d.error){m.textContent=d.error;return;}
+    m.innerHTML=esc(d.msg||'Done.')+(d.code?` <span class="code">${esc(d.code)}</span> <span class="dim">Save it somewhere safe.</span>`:'');
+    if(d.deleted)setTimeout(()=>location.href='/login',1500);else if(action==='email')setTimeout(acctSection,1200);};
+  $('a_ems').onclick=()=>post('email',{email:$('a_em').value.trim()});
+  if($('a_emx'))$('a_emx').onclick=()=>post('email',{email:''});
+  $('a_pws').onclick=()=>{const n=$('a_new').value;if(n.length<8){m.textContent='New password needs at least 8 characters.';return;}post('password',{new:n});};
+  $('a_rc').onclick=()=>post('recovery',{});
+  $('a_out').onclick=()=>post('signout_all',{});
+  $('a_dels').onclick=()=>{if($('a_del').value.trim().toUpperCase()!=='DELETE'){m.textContent='Type DELETE in the box first. This cannot be undone.';return;}post('delete',{confirm:'DELETE'});};}
 function run(line){
   const raw=line.trim().replace(/^\//,'');if(!raw)return;const tk=raw.toUpperCase().split(/\s+/);
-  if(tk[0]==='HELP'||tk[0]==='?'||tk[0]==='MANUAL'||tk[0]==='GUIDE')return help();if(tk[0]==='HOME'||tk[0]==='CLS')return home();
+  if(tk[0]==='HELP'||tk[0]==='?'||tk[0]==='MANUAL'||tk[0]==='GUIDE')return help();if(tk[0]==='HOME'||tk[0]==='CLS')return home();if(tk[0]==='SETTINGS'||tk[0]==='SET'||tk[0]==='PREFS')return settings();
   let fi=tk.findIndex(x=>FN[x]);
   if(fi===0&&tk.length>1&&FN[tk[1]]&&FN[tk[1]].ticker)fi=1;
   if(fi===-1)return open('DES',raw);
@@ -504,18 +587,21 @@ cmd.addEventListener('keydown',e=>{const items=[...sug.querySelectorAll('.i')];c
 document.addEventListener('keydown',e=>{const tag=document.activeElement.tagName;if(e.key==='/'&&tag!=='INPUT'&&tag!=='TEXTAREA'){e.preventDefault();cmd.focus();cmd.select();}});
 $('logo').onclick=home;
 $('look').innerHTML=Object.entries(LOOKS).map(([k,v])=>`<option value="${k}"${k===LOOK?' selected':''}>Look: ${v[0]}</option>`).join('');
-$('look').onchange=e=>{LOOK=e.target.value;try{localStorage.setItem('rt_look',LOOK);}catch(_){}applyLook();if(split)views.classList.add('split');V.forEach(p=>{if(p.fn!=='HELP')load(p);});tabsBar();resize();};
+$('look').onchange=e=>{LOOK=e.target.value;try{localStorage.setItem('rt_look',LOOK);}catch(_){}savePref({look:LOOK});applyLook();if(split)views.classList.add('split');V.forEach(p=>{if(p.fn!=='HELP')load(p);});tabsBar();resize();};
 (async()=>{
   let ok_=false;for(let i=0;i<3&&!ok_;i++){try{const d=await (await fetch('/api/fn/_help')).json();d.funcs.forEach(f=>FN[f.name]=f);ok_=true;}catch(e){await new Promise(z=>setTimeout(z,1500*(i+1)));}}if(!ok_){views.innerHTML=window.RT_HOSTED?'<div class="err">Could not reach the server. It may be restarting. Reload the page in a few seconds.</div>':'<div class="err">Cannot reach the terminal. Start it with start_terminal.bat, then reload this page.</div>';return;}
   {let g='';NAV.forEach(x=>{if(x.length===1){g+=(g?'</div></div>':'')+`<div class="grp"><div class="gh">${x[0]}<span class="car"> \u25BE</span></div><div class="gm">`;}else g+=`<div class="i" data-f="${x[0]}">${x[1]}<small>${x[0]}</small></div>`;});$('nav').innerHTML=g+'</div></div>';}
+  await loadPrefs();
   const q=new URLSearchParams(location.search).get('q');
   let ws=null;try{ws=JSON.parse(localStorage.getItem('rt_ws3')||'null');}catch(e){}
   if(q){const parts=q.split(';');if(parts.length>1){split=true;views.classList.add('split');}parts.forEach(run);}
+  else if(PREFS.start&&PREFS.start!=='last'){if(PREFS.start==='HOME')home();else run(PREFS.start);}
   else if(ws&&ws.views&&ws.views.length){ctxType=ws.ctxType||'';if(ws.ctx)setCtx(ws.ctx);if(ws.split&&ws.views.length===2){split=true;views.classList.add('split');}
     ws.views.forEach(p=>{if(FN[p.fn])open(p.fn,p.t,p.a,p.params);});}
   else home();
-  tick();setInterval(tick,30000);setTimeout(checkNew,1500);
-  call('version',{}).then(v=>{$('ver').textContent='Version '+v.local;if(v.update){$('upd').style.display='';$('upd').textContent='Update available: '+v.latest;}}).catch(()=>{});
+  tick();setInterval(()=>{if(!document.hidden&&PREFS.strip!=='off')tick();},window.RT_HOSTED?60000:30000);setTimeout(checkNew,1500);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)setTimeout(tick,300);});setInterval(()=>V.forEach(fresh),30000);
+  call('version',{}).then(v=>{$('ver').textContent='Version '+v.local;if(v.update&&!window.RT_HOSTED){$('upd').style.display='';$('upd').textContent='Update available: '+v.latest;}}).catch(()=>{});
 })();
 </script>
 </body>
