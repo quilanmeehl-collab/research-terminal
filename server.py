@@ -1049,7 +1049,7 @@ def preview(q: str = "", w: int = 390, h: int = 780):
 
 
 HOSTED_JS = """<script>window.RT_HOSTED=true;window.RT_DISCORD=__DISCORD__;(function(){var f=window.fetch;window.fetch=async function(){var r=await f.apply(this,arguments);
-if(r.status===401){location.href='/login';}return r;};document.addEventListener('DOMContentLoaded',function(){var a=document.createElement('a');a.href='/auth/logout';
+if(r.status===401){location.href='/login';}return r;};document.addEventListener('DOMContentLoaded',function(){var a=document.createElement('a');a.id='acct';a.href='/auth/logout';
 a.textContent=__NAME__?__NAME__+' \u00b7 sign out':'Use on another device';if(!__NAME__)a.href='/auth/link';a.style.cssText='position:fixed;right:10px;bottom:6px;font:11px system-ui,sans-serif;color:#8a8f98;z-index:60;text-decoration:none;background:rgba(0,0,0,.45);padding:2px 6px;border-radius:4px';
 document.body.appendChild(a);});})();</script>"""
 
