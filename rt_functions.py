@@ -2234,12 +2234,79 @@ def port_read():
 
 def port_write(pf):
     cols = [c for c in ("ticker", "shares", "cost") if c in pf.columns]
-    port_file().write_text(pf[cols].to_csv(index=False), encoding="utf-8")
+    f_ = port_file()
+    tmp = f_.with_name(f"{f_.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    tmp.write_text(pf[cols].to_csv(index=False), encoding="utf-8")
+    os.replace(tmp, f_)
+
+
+PORT_VIEWS = ["Holdings", "Report card"]
+
+
+def port_card(pf, names, pr, spy, total, rets=None):
+    """Plain-words report card for the portfolio, at today's weights over the last two years."""
+    curve, bench = (1 + pr).cumprod(), (1 + spy).cumprod()
+    n = len(pr)
+    ann = curve.iloc[-1] ** (252 / n) - 1
+    sann = bench.iloc[-1] ** (252 / len(spy)) - 1 if len(spy) > 30 else None
+    vol = pr.std() * math.sqrt(252)
+    try:
+        rf = float(closes(["^IRX"], "1mo")["^IRX"].dropna().iloc[-1]) / 100
+    except Exception:
+        rf = 0.04
+    sharpe = (ann - rf) / vol if vol else None
+    ssharpe = (sann - rf) / (spy.std() * math.sqrt(252)) if sann is not None and spy.std() else None
+    y1 = float(curve.iloc[-1] / curve.iloc[max(0, n - 253)] - 1) * 100
+    sy1 = float(bench.iloc[-1] / bench.iloc[max(0, len(bench) - 253)] - 1) * 100 if len(bench) > 30 else None
+    mo = (1 + pr).resample("ME").prod() - 1
+    smo = (1 + spy).resample("ME").prod() - 1
+    dd_now = float(curve.iloc[-1] / curve.cummax().iloc[-1] - 1) * 100
+    mdd = float((curve / curve.cummax() - 1).min()) * 100
+    smdd = float((bench / bench.cummax() - 1).min()) * 100 if len(bench) > 30 else None
+    wts = pf.set_index("ticker")["weight"].sort_values(ascending=False)
+    top1, top3 = float(wts.iloc[0]), float(wts.iloc[:3].sum())
+    checks = []
+    if sy1 is not None:
+        diff = y1 - sy1
+        checks.append(["Return vs the market (1 year)", f"{y1:+.1f}% vs SPY {sy1:+.1f}%", "Good" if diff >= 0 else "Watch",
+                       f"You {'beat' if diff >= 0 else 'trailed'} the S&P 500 by {abs(diff):.1f} points. Buying SPY is the free alternative to beat."])
+    if sharpe is not None:
+        checks.append(["Return for the risk taken (Sharpe)", f"{sharpe:.2f}" + (f" vs SPY {ssharpe:.2f}" if ssharpe is not None else ""),
+                       "Good" if ssharpe is None or sharpe >= ssharpe else "Watch",
+                       "How much return you got for each unit of ups and downs, after the T-bill rate. Above 1 is strong, under 0.5 is weak."])
+    checks.append(["Worst drop (2 years)", f"{mdd:.1f}%" + (f" vs SPY {smdd:.1f}%" if smdd is not None else ""),
+                   "Good" if smdd is None or mdd >= smdd - 5 else "Watch", "The biggest fall from a high. Ask yourself if you could sit through it again without selling."])
+    checks.append(["Biggest position", f"{wts.index[0]} {top1:.0f}%", "Good" if top1 <= 25 else "Watch",
+                   "Over 25% in one stock means one bad report can sink the whole portfolio." if top1 > 25 else "No single stock dominates."])
+    checks.append(["Top 3 positions", f"{top3:.0f}% of the money", "Good" if top3 <= 60 or len(names) <= 3 else "Watch",
+                   "Most of your result depends on these three." if top3 > 60 else "Spread is reasonable."])
+    if len(names) >= 2 and rets is not None:
+        cm = rets[names].tail(252).corr().values
+        avgc = float((cm.sum() - len(names)) / (len(names) ** 2 - len(names)))
+        checks.append(["How much your stocks move together", f"{avgc:.2f} average correlation", "Good" if avgc < 0.6 else "Watch",
+                       "High means they tend to rise and fall together, so owning more of them adds less protection." if avgc >= 0.6 else "They do not all move in lockstep, which spreads risk."])
+    rows = [{"c": c_[0], "r": c_[1], "s": c_[2], "m": c_[3]} for c_ in checks]
+    for r in rows:
+        r["s"] = {"Good": "OK", "Watch": "Look"}[r["s"]]
+    mrows = []
+    for d_ in mo.index[-12:][::-1]:
+        sv = float(smo.get(d_)) * 100 if d_ in smo.index else None
+        mrows.append({"m": f"{d_:%b %Y}", "p": float(mo[d_]) * 100, "s": sv, "d": float(mo[d_]) * 100 - sv if sv is not None else None})
+    good = sum(1 for c_ in checks if c_[2] == "Good")
+    summary = (f"{good} of {len(checks)} checks look healthy. " + ("You are beating the market with similar or less risk." if checks and checks[0][2] == "Good" and (sharpe or 0) >= (ssharpe or 0)
+               else "Compare yourself with simply owning SPY: if you trail it for years, the extra work is not paying."))
+    best, worst = mo.idxmax(), mo.idxmin()
+    k = [kpi("1-year return", y1, "spct1"), kpi("SPY 1-year", sy1, "spct1"), kpi("Sharpe", sharpe), kpi("Below last high now", dd_now, "spct1"),
+         kpi(f"Best month ({best:%b %y})", float(mo.max()) * 100, "spct1"), kpi(f"Worst month ({worst:%b %y})", float(mo.min()) * 100, "spct1"),
+         kpi("Months up", float((mo > 0).mean() * 100), "pct1")]
+    return k, summary, [table(rows, [("c", "Check", "text"), ("r", "Result", "text"), ("s", "Flag", "impact"), ("m", "What it means", "text")], "Report card"),
+                        table(mrows, [("m", "Month", "text"), ("p", "You", "spct1"), ("s", "SPY", "spct1"), ("d", "Difference", "spct1")], "Last 12 months vs SPY")]
 
 
 @fn("port", "Your portfolio: value, P&L, risk, model weights", "PORT · PORT ADD AAPL 10 250 · PORT DEL AAPL · PORT CLEAR", ticker=False, group="Portfolio")
-def port(t="", a="", **kw):
+def port(t="", a="", view="", **kw):
     ar = args(a)
+    view = view if view in PORT_VIEWS else PORT_VIEWS[0]
     pf, sample = port_read()
     pform = form("PORT ADD {ticker} {shares} {cost}", [("ticker", "Ticker", ""), ("shares", "Shares", ""), ("cost", "Cost per share (optional)", "")], "Add or update position")
     if ar and ar[0] in ("ADD", "DEL", "CLEAR"):
@@ -2322,9 +2389,15 @@ def port(t="", a="", **kw):
     notes = ["This is the SAMPLE portfolio. Add your own position below and the samples disappear."] if sample else []
     if bad:
         notes.append("No price data found for: " + ", ".join(bad) + ". Remove with PORT DEL TICKER.")
+    tabs = [{"param": "view", "options": PORT_VIEWS, "current": view}]
+    if view == "Report card":
+        ck, summary, cblocks = port_card(pf, names, pr, spy, total, rets)
+        return {"title": "PORT", "sub": "report card", "tabs": tabs, "kpis": ck, "notes": notes + [summary, "Uses today's weights over the last two years, so it shows how this mix has behaved, not your actual trades. Flags: red means worth a look, not that something is wrong."],
+                "blocks": cblocks + [c1], "next": ["PORT", "CORR", "RISK"],
+                "source": "Prices: yfinance. Sharpe uses the 3-month T-bill rate. Not advice."}
     if onote:
         notes.append(onote)
-    return {"title": "PORT", "sub": "my portfolio", "kpis": k, "notes": notes, "blocks": [pform, table(rows, cols), grid(c1, c2)],
+    return {"title": "PORT", "sub": "my portfolio", "tabs": tabs, "kpis": k, "notes": notes, "blocks": [pform, table(rows, cols), grid(c1, c2)],
             "source": "Prices: yfinance. Min-variance, max-Sharpe and risk-parity columns are Riskfolio-Lib model outputs from 2 years of past returns, not recommendations."}
 
 
@@ -2809,21 +2882,26 @@ def earn_session(t):
     return "After close" if late * 2 >= len(hours) else "Before open"
 
 
+BIG_EARN = ["AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "AVGO", "TSLA", "BRK-B", "JPM", "LLY", "V", "WMT", "XOM", "UNH", "MA", "COST", "NFLX", "ORCL", "JNJ"]
+
+
 @fn("cal", "Calendar: earnings for your stocks, Fed meetings, data releases, auctions", "CAL", ticker=False, group="Portfolio")
 def cal(t="", a="", show="", **kw):
-    opts = ["Everything", "High impact + your earnings", "My earnings", "Economy"]
+    opts = ["Everything", "High impact + your earnings", "All earnings", "My earnings", "Economy"]
     show = show if show in opts else "Everything"
     today = dt.date.today()
     end = today + dt.timedelta(days=60)
     rows, missing = [], []
     if show != "Economy":
         from concurrent.futures import ThreadPoolExecutor
-        names = [n_ for n_ in dict.fromkeys(port_tickers() + wl_all()) if not any(ch in n_ for ch in "^=") and not n_.endswith("-USD")][:30]
-        with ThreadPoolExecutor(4) as ex:
+        mine = [n_ for n_ in dict.fromkeys(port_tickers() + wl_all()) if not any(ch in n_ for ch in "^=") and not n_.endswith("-USD")][:30]
+        names = mine + ([n_ for n_ in BIG_EARN if n_ not in mine] if show != "My earnings" else [])
+        with ThreadPoolExecutor(6) as ex:
             for n_, d_ in zip(names, ex.map(earnings_date, names)):
                 if d_ and today.isoformat() <= d_ <= end.isoformat():
-                    rows.append({"date": d_, "what": f"{n_} earnings", "kind": "Earnings", "imp": "Your stock", "time": earn_session(n_), "go": f"open|{n_} ERN"})
-    if show != "My earnings":
+                    rows.append({"date": d_, "what": f"{n_} earnings", "kind": "Earnings", "imp": "Your stock" if n_ in mine else "Medium",
+                                 "time": earn_session(n_), "go": f"open|{n_} ERN"})
+    if show not in ("My earnings", "All earnings"):
         try:
             rows += [{"date": d_, "what": "Fed interest rate decision", "kind": "Fed", "imp": "High", "time": "2:00 PM", "go": "rate path|FED"}
                      for d_ in fomc_dates() if today.isoformat() <= d_ <= end.isoformat()]
@@ -2865,8 +2943,8 @@ def cal(t="", a="", show="", **kw):
         r["day"] = f"{d_:%a}"
         r["in"] = "today" if d_ == today else f"{(d_ - today).days}d"
     notes = ["Next 60 days, times in US Eastern. Impact: High (red) moves the whole market, Medium (orange) can, Low (yellow) rarely does. "
-             "Earnings come from your watchlist and portfolio, so add tickers there to see them here."]
-    if show != "My earnings" and not fred_key():
+             "Earnings show for the 20 biggest US companies plus anything on your watchlist or in your portfolio (marked Your stock)."]
+    if show not in ("My earnings", "All earnings") and not fred_key():
         notes.append("GDP, PCE, retail sales and other dates switch on once the site owner adds a free FRED key. CPI, jobs, PPI and JOLTS dates come from the BLS schedule.")
     if missing:
         notes.append("Could not load right now: " + ", ".join(missing) + ".")
@@ -3637,8 +3715,219 @@ def risk(t="", a="", sym="", stop="", dollars="", **kw):
             "source": "Excludes commissions and slippage. Not advice."}
 
 
+# ------------------------------------------------------------------ BREADTH / UVOL / SQZ: market-wide screens from the price store
+def store_matrix(days=320):
+    """Closes and volumes for every stock in the price store, one column per ticker (shared for 30 minutes)."""
+    def load():
+        if not STORE_DB.exists():
+            return None
+        since = (dt.date.today() - dt.timedelta(days=int(days * 1.5))).isoformat()
+        c = _store_conn()
+        rows = c.execute("SELECT t, d, c, v FROM bars WHERE d>=?", (since,)).fetchall()
+        c.close()
+        if not rows:
+            return None
+        df = pd.DataFrame(rows, columns=["t", "d", "c", "v"])
+        cl = df.pivot(index="d", columns="t", values="c").sort_index()
+        vo = df.pivot(index="d", columns="t", values="v").sort_index()
+        cl.index = pd.to_datetime(cl.index)
+        vo.index = pd.to_datetime(vo.index)
+        return cl.tail(days), vo.tail(days)
+    out = cached(("storemx", days), 1800, load)
+    if out is None:
+        raise ValueError("The end-of-day price store is still being built. Try again after tonight's update.")
+    return out
+
+
+def store_stocks(cols):
+    """Only company shares: drop funds, indexes, futures and crypto, keep names from the SEC list when we have it."""
+    skip = set(STORE_CORE) | {x for v in MKT_GROUPS.values() for x in v} | set(WL_DEFAULT) | {e for e, _ in ROT_ETFS}
+    names = {}
+    try:
+        t2c, _ = sec_tickers()
+        names = {k: v[1] for k, v in t2c.items()}
+    except Exception:
+        pass
+    keep = [c for c in cols if c not in skip and not any(ch in c for ch in "^=") and not c.endswith("-USD") and (not names or c in names)]
+    return keep, names
+
+
+@fn("breadth", "Market breadth: how many stocks are rising, above their averages, and making new highs or lows", "BREADTH", ticker=False, group="Markets")
+def breadth(t="", a="", **kw):
+    cl, _ = store_matrix()
+    stocks, _ = store_stocks(cl.columns)
+    c = cl[stocks].ffill(limit=3)
+    if len(c) < 60 or len(stocks) < 50:
+        raise ValueError("Not enough stored prices yet. The price store fills in after a few nightly updates.")
+    chg = c.pct_change(fill_method=None)
+    adv, dec = (chg > 0).sum(axis=1), (chg < 0).sum(axis=1)
+    ma50, ma200 = c.rolling(50).mean(), c.rolling(200).mean()
+    a50 = (c > ma50).sum(axis=1) / ma50.notna().sum(axis=1).replace(0, np.nan) * 100
+    a200 = (c > ma200).sum(axis=1) / ma200.notna().sum(axis=1).replace(0, np.nan) * 100
+    hi, lo = c.rolling(252, min_periods=200).max(), c.rolling(252, min_periods=200).min()
+    nh, nl = ((c >= hi) & hi.notna()).sum(axis=1), ((c <= lo) & lo.notna()).sum(axis=1)
+    w = c.index[-126:]
+    last = c.index[-1]
+    x = [d.strftime("%Y-%m-%d") for d in w]
+    spy = cl["SPY"].reindex(w) if "SPY" in cl.columns else None
+    l50, l200 = float(a50.iloc[-1]), float(a200.iloc[-1]) if pd.notna(a200.iloc[-1]) else None
+    if l50 >= 65:
+        mood = "Broad strength: most stocks are above their 50-day average, so the rally is not just a few big names."
+    elif l50 >= 45:
+        mood = "Mixed: about half of stocks are above their 50-day average. Leadership is narrow or rotating."
+    elif l50 >= 25:
+        mood = "Weak: most stocks are below their 50-day average, even if the big indexes look fine."
+    else:
+        mood = "Washed out: very few stocks are above their 50-day average. Readings this low often come near short-term lows, but not always."
+    d50 = l50 - float(a50.iloc[-6]) if pd.notna(a50.iloc[-6]) else None
+    traces = [{"type": "scatter", "x": x, "y": a50.reindex(w).round(1).tolist(), "name": "% above 50-day", "line": {"width": 2}},
+              {"type": "scatter", "x": x, "y": a200.reindex(w).round(1).tolist(), "name": "% above 200-day", "line": {"width": 2, "dash": "dot"}}]
+    if spy is not None:
+        traces.append({"type": "scatter", "x": x, "y": spy.round(2).tolist(), "name": "SPY", "yaxis": "y2", "line": {"width": 1.5, "color": "#8e8e90"}})
+    net = (adv - dec).reindex(w)
+    k = [kpi("Rising stocks", int(adv.iloc[-1]), "num0"), kpi("Falling stocks", int(dec.iloc[-1]), "num0"), kpi("% above 50-day", l50, "pct1"),
+         kpi("% above 200-day", l200, "pct1"), kpi("New 52-week highs", int(nh.iloc[-1]), "num0"), kpi("New 52-week lows", int(nl.iloc[-1]), "num0")]
+    notes = [mood]
+    if d50 is not None:
+        notes.append(f"In the last week the share above the 50-day average went {'up' if d50 >= 0 else 'down'} {abs(d50):.0f} points.")
+    return {"title": "BREADTH", "sub": "market breadth", "kpis": k, "notes": notes,
+            "blocks": [chart(traces, {"showlegend": True, "legend": {"orientation": "h", "y": 1.1}, "yaxis": {"title": "% of stocks", "range": [0, 100]},
+                                      "yaxis2": {"overlaying": "y", "side": "right", "showgrid": False, "title": "SPY"}}, 380, "Share of stocks above their averages, with SPY"),
+                       chart([{"type": "bar", "x": x, "y": net.astype(int).tolist(), "name": "Rising minus falling",
+                               "marker": {"color": ["rgba(61,220,132,.6)" if v_ >= 0 else "rgba(255,95,86,.6)" for v_ in net]}}],
+                             {"yaxis": {"title": "stocks"}}, 260, "Rising minus falling stocks each day")],
+            "next": ["UVOL", "ROT", "MKT"],
+            "source": f"The terminal's end-of-day price store: {len(stocks):,} US stocks, as of the close on {last:%b %d, %Y}. Funds and indexes left out."}
+
+
+UVOL_VIEWS = ["Up on big volume", "Down on big volume", "All"]
+
+
+@fn("uvol", "Unusual volume: stocks trading far more shares than normal today", "UVOL", ticker=False, group="Markets")
+def uvol(t="", a="", view="", **kw):
+    view = view if view in UVOL_VIEWS else UVOL_VIEWS[0]
+    cl, vo = store_matrix(60)
+    stocks, names = store_stocks(cl.columns)
+    last = cl.index[-1]
+    rows = []
+    for s_ in stocks:
+        c_, v_ = cl[s_], vo[s_]
+        if pd.isna(c_.iloc[-1]) or pd.isna(v_.iloc[-1]) or pd.isna(c_.iloc[-2]):
+            continue
+        base = v_.iloc[-21:-1].dropna()
+        if len(base) < 15 or base.mean() <= 0:
+            continue
+        px_, ratio = float(c_.iloc[-1]), float(v_.iloc[-1] / base.mean())
+        dollar = float((v_.iloc[-21:-1] * c_.iloc[-21:-1]).mean())
+        if px_ < 3 or dollar < 5e6 or ratio < 2:
+            continue
+        d1 = (c_.iloc[-1] / c_.iloc[-2] - 1) * 100
+        if (view == UVOL_VIEWS[0] and d1 <= 0) or (view == UVOL_VIEWS[1] and d1 >= 0):
+            continue
+        rows.append({"t": s_, "name": names.get(s_, ""), "last": px_, "d1": d1, "vol": float(v_.iloc[-1]), "avg": float(base.mean()), "x": ratio, "_cmd": f"{s_} GP 3M"})
+    rows.sort(key=lambda r: -r["x"])
+    return {"title": "UVOL", "sub": "unusual volume", "tabs": [{"param": "view", "options": UVOL_VIEWS, "current": view}],
+            "notes": [f"{len(rows)} stocks traded at least 2 times their normal volume on {last:%b %d}. Big volume means big interest, often news, earnings or a large fund moving in or out. "
+                      "It says something is happening, not which way it goes next. Only stocks over $3 that normally trade $5M+ a day are shown."],
+            "blocks": [table(rows[:75], [("t", "Ticker", "cmd"), ("name", "Name", "text"), ("last", "Last", "num2"), ("d1", "Day", "spct1"),
+                                         ("vol", "Volume", "big"), ("avg", "Normal (20-day)", "big"), ("x", "x normal", "num1")], "Unusual volume")
+                       if rows else {"type": "text", "text": "Nothing unusual in this view on the last trading day."}],
+            "next": ["BREADTH", "SCR", "IBUY"],
+            "source": f"The terminal's end-of-day price store, close of {last:%b %d, %Y}. Volume compared with the 20 trading days before."}
+
+
+def sec_bytes(url, timeout=60):
+    ua = {"User-Agent": rt_config.edgar_identity(), "Accept-Encoding": "gzip, deflate"}
+    with _SEC_LOCK:
+        wait = 0.4 - (time.time() - _SEC_LAST[0])
+        if wait > 0:
+            time.sleep(wait)
+        _SEC_LAST[0] = time.time()
+    r = requests.get(url, headers=ua, timeout=timeout)
+    if r.status_code == 404:
+        return None
+    r.raise_for_status()
+    return r.content
+
+
+def ftd_latest():
+    """The newest half-month SEC fails-to-deliver file: {ticker: [latest date, latest fails, max fails, days listed, price]}."""
+    def load():
+        import zipfile
+        d0 = dt.date.today()
+        for back in range(0, 4):
+            y, m = d0.year, d0.month - back
+            while m <= 0:
+                y, m = y - 1, m + 12
+            for half in ("b", "a"):
+                raw = sec_bytes(f"https://www.sec.gov/files/data/fails-deliver-data/cnsfails{y}{m:02d}{half}.zip")
+                if not raw:
+                    continue
+                zf = zipfile.ZipFile(io.BytesIO(raw))
+                text = zf.read(zf.namelist()[0]).decode("latin-1")
+                agg = {}
+                for line in text.splitlines()[1:]:
+                    p = line.split("|")
+                    if len(p) < 6 or not p[2].strip():
+                        continue
+                    d_, sym, q = p[0].strip(), p[2].strip().upper(), num(p[3])
+                    if not q:
+                        continue
+                    a_ = agg.setdefault(sym, [d_, q, q, 0, num(p[5])])
+                    if d_ >= a_[0]:
+                        a_[0], a_[1], a_[4] = d_, q, num(p[5])
+                    a_[2], a_[3] = max(a_[2], q), a_[3] + 1
+                return {"file": f"{y}-{m:02d} {'second' if half == 'b' else 'first'} half", "rows": agg}
+        return None
+    return cached(("ftd",), 12 * 3600, load, disk=True)
+
+
+@fn("sqz", "Short squeeze watch: stocks with heavy failed trades, rising volume and price momentum", "SQZ", ticker=False, group="Markets")
+def sqz(t="", a="", **kw):
+    if not has_identity():
+        return sec_setup("SQZ", "short squeeze watch")
+    f = ftd_latest()
+    if not f:
+        raise RuntimeError("The SEC fails-to-deliver file could not be loaded right now. Try again later.")
+    cl, vo = store_matrix(60)
+    stocks, names = store_stocks(cl.columns)
+    rows = []
+    for s_ in stocks:
+        r_ = f["rows"].get(s_)
+        if not r_ or pd.isna(cl[s_].iloc[-1]):
+            continue
+        avgv = vo[s_].iloc[-21:-1].mean()
+        if not avgv or pd.isna(avgv) or cl[s_].iloc[-1] < 2:
+            continue
+        pct = r_[2] / avgv * 100
+        if pct < 5:
+            continue
+        c_ = cl[s_].dropna()
+        m1 = (c_.iloc[-1] / c_.iloc[-22] - 1) * 100 if len(c_) > 22 else None
+        vx = float(vo[s_].iloc[-5:].mean() / avgv)
+        score = min(pct, 100) * 0.5 + max(min(m1 or 0, 60), -20) * 0.4 + min(vx, 5) * 6
+        rows.append({"t": s_, "name": names.get(s_, ""), "last": float(c_.iloc[-1]), "fails": r_[2], "pct": pct, "days": r_[3], "m1": m1, "vx": vx, "score": score, "_cmd": f"{s_} GP 3M"})
+    rows.sort(key=lambda r: -r["score"])
+    return {"title": "SQZ", "sub": "short squeeze watch",
+            "notes": ["Fails to deliver are trades that did not settle on time, often because shares sold short could not be borrowed. Lots of them, next to rising price and volume, is one ingredient of a squeeze. "
+                      "This is a watch list, not a prediction: most names here never squeeze.",
+                      f"Fails data is from the SEC's {f['file']} file, which arrives two to four weeks late. Price and volume are from the last close."],
+            "blocks": [table(rows[:60], [("t", "Ticker", "cmd"), ("name", "Name", "text"), ("last", "Last", "num2"), ("fails", "Most fails in a day", "big"),
+                                         ("pct", "Fails vs daily volume", "pct1"), ("days", "Days with fails", "num0"), ("m1", "1M", "spct1"), ("vx", "Volume x normal (5d)", "num1"),
+                                         ("score", "Watch score", "num0")], "Squeeze watch list")
+                       if rows else {"type": "text", "text": "No stocks stand out in the latest fails file."}],
+            "next": ["UVOL", "BREADTH", "IBUY"],
+            "source": "SEC fails-to-deliver data (sec.gov) and the terminal's end-of-day price store. Watch score: 50% fails vs volume, 40% one-month move, 10% recent volume. Not advice."}
+
+
 # ------------------------------------------------------------------ WHATSNEW: release notes shown once after an update
 CHANGELOG = [
+    ["0.13.0", "2026-12-19", [("Jump to any page", "Press Ctrl+K (Cmd+K on a Mac) and type what you want: chart, insiders, calendar. Also under Help.", "PAGES"),
+                              ("Portfolio report card", "A new tab on your portfolio: you vs the S&P 500, return for the risk, worst drop, and whether one stock dominates.", "PORT"),
+                              ("Market breadth", "How many stocks are really rising. Shows if a rally is broad or just a few giants.", "BREADTH"),
+                              ("Unusual volume", "Stocks trading far more shares than normal today.", "UVOL"),
+                              ("Short squeeze watch", "Heavy failed trades plus rising price and volume, from SEC data.", "SQZ"),
+                              ("Earnings for everyone", "The calendar now shows the biggest companies' earnings, plus your own stocks.", "CAL")]],
     ["0.12.5", "2026-12-19", [("Stock screener works again", "The screener page was showing an error. It is fixed, saved screens included.", "SCREEN"),
                               ("Safer shared links", "Links people share only open pages now. A link can never change your portfolio, watchlist, notes or alerts.", ""),
                               ("Easier chart zoom", "On a computer, scroll to zoom and drag to move around on every chart, like TradingView. Double-click to reset.", "NVDA GEX"),
@@ -4376,7 +4665,8 @@ def warm():
 
     def go():
         try:
-            for job in (lambda: closes(WL_DEFAULT, "1y"), lambda: mkt(), lambda: rot()):
+            for job in (lambda: closes(WL_DEFAULT, "1y"), lambda: mkt(), lambda: rot(),
+                        lambda: [(earnings_date(n_), earn_session(n_)) for n_ in BIG_EARN], lambda: breadth()):
                 try:
                     job()
                 except Exception as e:
