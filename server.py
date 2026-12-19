@@ -859,10 +859,14 @@ def _dispatch(name, params):
     name = name.lower()
     if name == "_help":
         return {"funcs": [{"name": k.upper(), "desc": v["desc"], "usage": v["usage"], "ticker": v["ticker"], "group": v["group"]}
-                          for k, v in F.FUNCS.items() if not v.get("hidden")]}
-    f = F.FUNCS.get(name)
+                          for k, v in F.FUNCS.items() if not v.get("hidden")],
+                "aliases": {k.upper(): v.upper() for k, v in getattr(F, "FN_ALIAS", {}).items()}}
+    f = F.FUNCS.get(name) or F.FUNCS.get(getattr(F, "FN_ALIAS", {}).get(name, ""))
     if not f:
-        return {"error": f"Unknown function {name.upper()}. Type HELP."}
+        import difflib
+        near = difflib.get_close_matches(name, [k for k, v in F.FUNCS.items() if not v.get("hidden")], n=3, cutoff=0.6)
+        hint = (" Did you mean " + " or ".join(n_.upper() for n_ in near) + "?") if near else ""
+        return {"error": f"Unknown function {name.upper()}.{hint} Type HELP or press Ctrl+K for every page."}
     box = {}
     atok = S.ASOF.set(box) if hasattr(S, "ASOF") else None
     try:

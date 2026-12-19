@@ -1066,7 +1066,7 @@ def des(t="", a="", **kw):
     street = sec("Street view", [("Analysts", m["nan"], "num0"), ("Rating", (m["rec"] or "").replace("_", " "), "text"), ("Mean target", m["tgt"], "num2"),
                                  ("Target high", num(i.get("targetHighPrice")), "num2"), ("Target low", num(i.get("targetLowPrice")), "num2"),
                                  ("Upside to mean", up, "spct1"), ("EPS trailing", m["eps"], "num2"), ("EPS forward", m["feps"], "num2")])
-    k = [kpi(f"{t} price", m["price"]), kpi("Market cap", m["mcap"], "big"), kpi("P/E fwd", m["fpe"], "num1"), kpi("EV/EBITDA", m["evebitda"], "num1"),
+    k = [kpi(f"{t} price", m["price"]), kpi("Market cap", m["mcap"], "big"), kpi("P/E", m["pe"], "num1"), kpi("P/E fwd", m["fpe"], "num1"), kpi("EV/EBITDA", m["evebitda"], "num1"),
          kpi("Rev growth", m["revg"], "spct1"), kpi("Net margin", m["nm"], "pct1"), kpi("FCF yield", fcfy, "pct1")]
     blocks = [grid(val, prof), grid(bal, street)]
     if i.get("longBusinessSummary"):
@@ -1229,8 +1229,9 @@ def wacc_estimate(t, m):
         rf = float(yft("^TNX").history(period="5d")["Close"].dropna().iloc[-1])
     except Exception:
         rf = 4.5
-    beta = m.get("beta")
-    beta = min(max(beta, 0.5), 2.5) if beta else 1.0
+    raw = m.get("beta")
+    # Adjusted beta (Blume: 2/3 raw + 1/3 market), the same default Bloomberg shows; raw betas overshoot for big movers
+    beta = min(max(0.67 * raw + 0.33, 0.6), 2.0) if raw else 1.0
     erp = 5.0
     ke = rf + beta * erp
     kd = (rf + 1.5) * (1 - 0.21)
@@ -1295,6 +1296,16 @@ def dcf(t="", a="", r="", g="", gt="", fcf="", mode="", **kw):
     f_ = form("{t} DCF {r} {g} {gt} {fcf}", [("r", "WACC %", f"{rr * 100:g}"), ("g", "FCF growth, years 1-5 %", f"{gg * 100:g}"),
                                              ("gt", "Terminal growth %", f"{gtt * 100:g}"), ("fcf", "Starting FCF, $M (blank = last 12 months)", f"{fcf_in:g}" if fcf_in else "")], "Calculate fair value")
     notes = [f"At a {rr * 100:g}% WACC and {gg * 100:g}% growth, {t} is worth about {fv:,.2f} a share, {abs(up):.0f}% {'above' if up >= 0 else 'below'} today's price."]
+    if gv is None and revg is not None and revg > 20:
+        notes.append(f"Default growth is capped at 20% a year (last year's revenue grew {revg:.0f}%). If you expect faster growth to last, type your own number in the box.")
+    try:
+        imp = dcf_reverse(t, "", str(rr * 100), str(gtt * 100))
+        ig = next((k_["v"] for k_ in imp.get("kpis", []) if k_["k"] == "Implied 5y FCF growth"), None)
+        if ig is not None:
+            notes.append(f"Another way to read it: today's price makes sense if free cash flow grows about {ig:.0f}% a year for 5 years, then slows. "
+                         f"Ask yourself whether that is more or less likely than {gg * 100:g}%.")
+    except Exception:
+        pass
     if term_share is not None and term_share > 75:
         notes.append(f"{term_share:.0f}% of this value comes from after year 10, so small changes to WACC or terminal growth move it a lot. Check the grid.")
     sug = (f"Suggested WACC {w_sug:g}%: 10-year Treasury {wd['rf']:.2f}% + beta {wd['beta']:.2f} x {wd['erp']:g}% equity risk premium = {wd['ke']:.1f}% cost of equity, "
@@ -2261,6 +2272,8 @@ def port_read():
         pf["shares"] = pd.to_numeric(pf["shares"], errors="coerce")
         if "cost" in pf.columns:
             pf["cost"] = pd.to_numeric(pf["cost"], errors="coerce")
+        if "bought" in pf.columns:
+            pf["bought"] = pf["bought"].astype(str).str.strip().where(pf["bought"].astype(str).str.match(r"^\d{4}-\d{2}-\d{2}$"), None)
         pf = pf[pf["shares"] > 0].reset_index(drop=True)
     except Exception:
         pf = pd.DataFrame(columns=["ticker", "shares", "cost"])
@@ -2268,14 +2281,62 @@ def port_read():
 
 
 def port_write(pf):
-    cols = [c for c in ("ticker", "shares", "cost") if c in pf.columns]
+    cols = [c for c in ("ticker", "shares", "cost", "bought") if c in pf.columns]
     f_ = port_file()
     tmp = f_.with_name(f"{f_.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     tmp.write_text(pf[cols].to_csv(index=False), encoding="utf-8")
     os.replace(tmp, f_)
 
 
+FN_ALIAS = {'news': 'n', 'headlines': 'n', 'ecal': 'cal', 'calendar': 'cal', 'earnings': 'cal', 'portfolio': 'port', 'watchlist': 'wl', 'chart': 'gp', 'price': 'gp', 'financials': 'fa', 'valuation': 'dcf', 'insiders': 'ins', 'options': 'omon', 'holders': 'own', 'owners': 'own', 'dividend': 'div', 'dividends': 'div', 'screener': 'screen', 'ipos': 'ipo', 'debt': 'tsy', 'oil': 'energy', 'currencies': 'fx', 'yields': 'ycrv', 'curve': 'ycrv'}  # plain words people type, mapped to the page code
+
+
 PORT_VIEWS = ["Holdings", "Report card"]
+
+
+def split_history(t):
+    """[(YYYY-MM-DD, ratio)] stock splits for a ticker, from Yahoo; cached a day."""
+    def load():
+        import yfinance as yf
+        sp = yf.Ticker(t).splits
+        return [(d.strftime("%Y-%m-%d"), float(r)) for d, r in sp.items() if r and float(r) > 0 and float(r) != 1.0]
+    try:
+        return cached(("splits", t), 86400, load, disk=True, swr=7 * 86400)
+    except Exception:
+        return []
+
+
+def port_splits(pf):
+    """Prices are split-adjusted, typed-in shares and cost are not. With a buy date, apply later splits;
+    without one, flag splits in the last two years so the user can check."""
+    pf = pf.copy()
+    notes, adj = [], []
+    cut = (dt.date.today() - dt.timedelta(days=730)).isoformat()
+    for i, r in pf.iterrows():
+        sp = split_history(r["ticker"])
+        b = r.get("bought") if "bought" in pf.columns else None
+        if b and isinstance(b, str):
+            f = 1.0
+            for d, ratio in sp:
+                if d > b:
+                    f *= ratio
+            if f != 1.0:
+                pf.at[i, "shares"] = r["shares"] * f
+                if "cost" in pf.columns and pd.notna(r.get("cost")):
+                    pf.at[i, "cost"] = r["cost"] / f
+                adj.append(f"{r['ticker']} (x{f:g})")
+        else:
+            recent = [(d, ratio) for d, ratio in sp if d >= cut]
+            if recent:
+                d, ratio = recent[-1]
+                kind = f"{ratio:g}-for-1 split" if ratio >= 1 else f"1-for-{1 / ratio:g} reverse split"
+                c_ = r.get("cost") if "cost" in pf.columns else None
+                c_txt = "" if c_ is None or pd.isna(c_) else f"{c_:g} "
+                notes.append(f"{r['ticker']} had a {kind} on {d}. Prices here are in after-split terms. If the shares or cost you typed are from before the split, "
+                             f"re-add it with the date you bought (PORT ADD {r['ticker']} {r['shares']:g} {c_txt}YYYY-MM-DD) and it will convert them.")
+    if adj:
+        notes.insert(0, "Adjusted for splits since you bought: " + ", ".join(adj) + ". Shares and cost below are in today's terms.")
+    return pf, notes
 
 
 def port_card(pf, names, pr, spy, total, rets=None):
@@ -2335,7 +2396,10 @@ def port_card(pf, names, pr, spy, total, rets=None):
     summary = (f"{good} of {len(checks)} checks look healthy. " + ("You are beating the market with similar or less risk." if checks and checks[0][2] == "Good" and (sharpe or 0) >= (ssharpe or 0)
                else "Compare yourself with simply owning SPY: if you trail it for years, the extra work is not paying."))
     best, worst = mo.idxmax(), mo.idxmin()
-    k = [kpi("1-year return", y1, "spct1"), kpi("SPY 1-year", sy1, "spct1"), kpi("Sharpe", sharpe), kpi("Below last high now", dd_now, "spct1"),
+    cost = (pf["cost"] * pf["shares"]).sum() if "cost" in pf.columns and pf["cost"].notna().all() else None
+    mine = (total / cost - 1) * 100 if cost else None
+    k = [kpi("Your return since buying", mine, "spct1"), kpi("This mix, last 12 months", y1, "spct1"), kpi("SPY, last 12 months", sy1, "spct1"), kpi("Sharpe (this mix)", sharpe),
+         kpi("Below last high now", dd_now, "spct1"),
          kpi(f"Best month ({best:%b %y})", float(mo.max()) * 100, "spct1"), kpi(f"Worst month ({worst:%b %y})", float(mo.min()) * 100, "spct1"),
          kpi("Months up", float((mo > 0).mean() * 100), "pct1")]
     return k, summary, [table(rows, [("c", "Check", "text"), ("r", "Result", "text"), ("s", "Flag", "impact"), ("m", "What it means", "text")], "Report card"),
@@ -2347,7 +2411,8 @@ def port(t="", a="", view="", **kw):
     ar = args(a)
     view = view if view in PORT_VIEWS else PORT_VIEWS[0]
     pf, sample = port_read()
-    pform = form("PORT ADD {ticker} {shares} {cost}", [("ticker", "Ticker", ""), ("shares", "Shares", ""), ("cost", "Cost per share (optional)", "")], "Add or update position")
+    pform = form("PORT ADD {ticker} {shares} {cost} {bought}", [("ticker", "Ticker", ""), ("shares", "Shares", ""), ("cost", "Cost per share (optional)", ""),
+                 ("bought", "Date bought, YYYY-MM-DD (optional, fixes splits)", "")], "Add or update position")
     if ar and ar[0] in ("ADD", "DEL", "CLEAR"):
         with S.LOCK:
             pf, sample = port_read()
@@ -2360,11 +2425,20 @@ def port(t="", a="", view="", **kw):
             elif ar[0] == "ADD":
                 sh = num(ar[2]) if len(ar) > 2 else None
                 if len(ar) < 3 or sh is None or sh <= 0 or not all(ch.isalnum() or ch in "-.^=" for ch in ar[1]) or len(ar[1]) > 15:
-                    raise ValueError("Usage: PORT ADD AAPL 10 250   (ticker, shares, cost per share)")
+                    raise ValueError("Usage: PORT ADD AAPL 10 250 2023-05-01   (ticker, shares, cost per share, date bought; the last two are optional)")
+                rest = ar[3:]
+                bought = next((x_ for x_ in rest if re.match(r"^\d{4}-\d{2}-\d{2}$", x_)), None)
+                if bought:
+                    try:
+                        if dt.date.fromisoformat(bought) > dt.date.today():
+                            raise ValueError
+                    except ValueError:
+                        raise ValueError("Date bought must be a real past date like 2023-05-01.")
+                cost_ = next((num(x_) for x_ in rest if x_ != bought and num(x_) is not None), None)
                 pf = pf[pf["ticker"] != ar[1]]
                 if len(pf) >= 40:
                     raise ValueError("A portfolio can hold up to 40 positions here.")
-                pf = pd.concat([pf, pd.DataFrame([{"ticker": ar[1], "shares": sh, "cost": num(ar[3]) if len(ar) > 3 else None}])], ignore_index=True)
+                pf = pd.concat([pf, pd.DataFrame([{"ticker": ar[1], "shares": sh, "cost": cost_, "bought": bought}])], ignore_index=True)
             port_write(pf)
         pf, sample = port_read()
     if pf.empty:
@@ -2379,6 +2453,7 @@ def port(t="", a="", view="", **kw):
             return {"title": "PORT", "sub": "my portfolio", "notes": ["No price data found for: " + ", ".join(bad) + ". Check the tickers."],
                     "blocks": [pform, {"type": "text", "text": "Remove a wrong ticker with: PORT DEL TICKER"}], "source": ""}
         px = px[names]
+    pf, split_notes = port_splits(pf)
     last, prev = px.iloc[-1], px.iloc[-2]
     pf["price"] = pf["ticker"].map(last)
     pf["d1"] = pf["ticker"].map((last / prev - 1) * 100)
@@ -2417,7 +2492,7 @@ def port(t="", a="", view="", **kw):
     k = [kpi("Total value", total, "money"), kpi("Today", day, "smoney"), kpi("Total P&L", float(pf["pnl"].sum()) if "pnl" in pf else None, "smoney"),
          kpi("Ann. return 2y", float((curve.iloc[-1] ** (252 / len(pr)) - 1) * 100), "spct1"), kpi("Ann. volatility", float(pr.std() * math.sqrt(252) * 100), "pct1"),
          kpi("Max drawdown", float((curve / curve.cummax() - 1).min() * 100), "spct1"), kpi("Beta vs SPY", beta)]
-    cols = [("ticker", "Ticker", "cmd"), ("shares", "Shares", "num0"), ("price", "Price", "num2"), ("d1", "1D", "spct2"), ("value", "Value", "num2"), ("weight", "Weight %", "num1"),
+    cols = [("ticker", "Ticker", "cmd"), ("shares", "Shares", "num0"), ("cost", "Avg cost", "num2"), ("price", "Price", "num2"), ("d1", "1D", "spct2"), ("value", "Value", "num2"), ("weight", "Weight %", "num1"),
             ("pnl", "P&L", "snum2"), ("pnl_pct", "P&L %", "spct1"), ("mv", "Min-var %", "num1"), ("ms", "Max-Sharpe %", "num1"), ("rp", "Risk-parity %", "num1"), ("del", "", "cmdbtn")]
     bench = (1 + spy).cumprod()
     x = [d.strftime("%Y-%m-%d") for d in curve.index]
@@ -2431,12 +2506,13 @@ def port(t="", a="", view="", **kw):
     tabs = [{"param": "view", "options": PORT_VIEWS, "current": view}]
     if view == "Report card":
         ck, summary, cblocks = port_card(pf, names, pr, spy, total, rets)
-        return {"title": "PORT", "sub": "report card", "tabs": tabs, "kpis": ck, "notes": notes + [summary, "Uses today's weights over the last two years, so it shows how this mix has behaved, not your actual trades. Flags: red means worth a look, not that something is wrong."],
+        return {"title": "PORT", "sub": "report card", "tabs": tabs, "kpis": ck, "notes": split_notes + notes + [summary, "\"Your return since buying\" uses what you actually paid. Everything else asks a different question: how would today's exact mix have done if you had held it for the last year or two? "
+                "So if you bought after a big drop, you can be up while the mix shows a loss. Flags: orange or red means worth a look, not that something is wrong."],
                 "blocks": cblocks + [c1], "next": ["PORT", "CORR", "RISK"],
                 "source": "Prices: yfinance. Sharpe uses the 3-month T-bill rate. Not advice."}
     if onote:
         notes.append(onote)
-    return {"title": "PORT", "sub": "my portfolio", "tabs": tabs, "kpis": k, "notes": notes, "blocks": [pform, table(rows, cols), grid(c1, c2)],
+    return {"title": "PORT", "sub": "my portfolio", "tabs": tabs, "kpis": k, "notes": split_notes + notes, "blocks": [pform, table(rows, cols), grid(c1, c2)],
             "source": "Prices: yfinance. Min-variance, max-Sharpe and risk-parity columns are Riskfolio-Lib model outputs from 2 years of past returns, not recommendations."}
 
 
@@ -4183,6 +4259,29 @@ ENERGY_INV = [("WCESTUS1", "Crude oil (not counting the reserve)"), ("WGTSTUS1",
               ("WCSSTUS1", "Strategic Petroleum Reserve")]
 
 
+def eia_weekly(sid):
+    """Weekly EIA series from its public history page (no key): [(YYYY-MM-DD, thousand barrels)]."""
+    def load():
+        r = requests.get(f"https://www.eia.gov/dnav/pet/hist/LeafHandler.ashx?n=PET&s={sid}&f=W", timeout=40, headers=UA)
+        r.raise_for_status()
+        out = []
+        mon = {m: i for i, m in enumerate(["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"], 1)}
+        for row in re.findall(r'<td class="B6">(.*?)</tr>', r.text, re.S):
+            lab = re.search(r"(\d{4})-([A-Za-z]{3})", row)
+            if not lab:
+                continue
+            yr, m0 = int(lab.group(1)), mon.get(lab.group(2), 1)
+            for md, val in re.findall(r'<td class="B5">\s*(\d{2}/\d{2})(?:&nbsp;)?\s*</td>\s*<td class="B3">\s*([\d,]+)', row):
+                mm, dd = int(md[:2]), int(md[3:])
+                y_ = yr + 1 if mm < m0 else yr
+                out.append((f"{y_:04d}-{mm:02d}-{dd:02d}", float(val.replace(",", ""))))
+        out.sort()
+        if len(out) < 60:
+            raise RuntimeError(f"EIA page for {sid} had no data")
+        return out[-1200:]
+    return cached(("eia", sid), 6 * 3600, load, disk=True, swr=3 * 86400)
+
+
 @fn("energy", "Energy: oil, gas and gasoline prices plus weekly US inventories", "ENERGY", ticker=False, group="Macro")
 def energy(t="", a="", **kw):
     px = closes([c for c, _, _ in ENERGY_FUT], "1y").ffill()
@@ -4202,12 +4301,13 @@ def energy(t="", a="", **kw):
                              for c, nm in (("CL=F", "WTI"), ("BZ=F", "Brent"))], {"showlegend": True, "legend": {"orientation": "h", "y": 1.12},
                                                                               "yaxis": {"title": "$ per barrel"}}, 280, "Oil over the last year"))
     notes = []
-    if fred_key():
+    if True:
         inv, crude = [], None
         for sid, nm in ENERGY_INV:
             try:
-                obs = fred(sid)
-            except Exception:
+                obs = eia_weekly(sid)
+            except Exception as e:
+                loop_log(f"eia {sid}", e)
                 continue
             if len(obs) < 60:
                 continue
@@ -4230,10 +4330,10 @@ def energy(t="", a="", **kw):
         if crude:
             blocks.append(chart([{"type": "scatter", "x": [d_ for d_, _ in crude], "y": [round(v / 1e3, 1) for _, v in crude], "name": "Crude",
                                   "line": {"color": AMBER, "width": 2}}], {"yaxis": {"title": "million barrels"}}, 240, "US crude oil inventories, last 3 years"))
-    else:
-        notes.append("Weekly inventories switch on once the site owner adds a free FRED key.")
+        if not inv:
+            notes.append("Weekly inventories could not be loaded from the EIA right now.")
     return {"title": "ENERGY", "sub": "oil, gas and inventories", "kpis": k, "notes": notes, "blocks": blocks, "next": ["COT", "FX", "MKT"],
-            "source": "Futures prices: Yahoo Finance (delayed). Inventories: U.S. Energy Information Administration weekly data via FRED, Federal Reserve Bank of St. Louis."}
+            "source": "Futures prices: Yahoo Finance (delayed). Inventories: U.S. Energy Information Administration, Weekly Petroleum Status Report history."}
 
 
 # ---- DIV / DIVCAL: dividend safety and the dividend calendar (Yahoo Finance)
@@ -4467,9 +4567,16 @@ def score(t="", a="", **kw):
                                "OK" if fcf > 0 and (conv is None or conv >= 0.8) else ("Look" if fcf > 0 else "Risk"),
                                "Profits turn into real cash." if fcf > 0 and (conv is None or conv >= 0.8) else
                                "Makes cash, but less than its reported profit." if fcf > 0 else "Burns cash: it needs outside money or savings to keep going."))
-    pe = num(d.get("forwardPE")) or num(d.get("trailingPE"))
-    if pe and pe > 0:
-        checks.append(flag_row("Price: P/E (price / yearly profit per share)", f"{pe:.1f}", "OK" if pe < 30 else "Look",
+    tpe, fpe = num(d.get("trailingPE")), num(d.get("forwardPE"))
+    if not tpe and num(d.get("trailingEps")) and num(d.get("trailingEps")) > 0 and num(d.get("currentPrice")):
+        tpe = num(d.get("currentPrice")) / num(d.get("trailingEps"))
+    pe = tpe if tpe and tpe > 0 else None
+    fwd_txt = ""
+    if fpe and fpe > 0 and pe:
+        odd = fpe < pe * 0.35
+        fwd_txt = f" (forward {fpe:.1f}{', looks off: it would need profits to nearly triple next year' if odd else ''})"
+    if pe:
+        checks.append(flag_row("Price: P/E (price / last 12 months' profit per share)", f"{pe:.1f}{fwd_txt}", "OK" if pe < 30 else "Look",
                                "Cheap compared with the market (around 20)." if pe < 15 else "About average." if pe < 30 else
                                "Expensive: the price assumes strong growth ahead." if pe < 50 else "Very expensive: needs years of fast growth to justify."))
     else:
@@ -4508,8 +4615,15 @@ def cusip_map():
                         out.setdefault(p[1].strip().upper(), p[2].strip().upper())
         if not out:
             raise RuntimeError("no fails files")
+        try:
+            known = set(sec_tickers()[0])
+            for c_, s_ in list(out.items()):
+                if s_ not in known and len(s_) >= 3 and f"{s_[:-1]}-{s_[-1]}" in known:
+                    out[c_] = f"{s_[:-1]}-{s_[-1]}"
+        except Exception:
+            pass
         return out
-    return cached(("cusipmap",), 7 * 86400, load, disk=True, swr=60 * 86400)
+    return cached(("cusipmap2",), 7 * 86400, load, disk=True, swr=60 * 86400)
 
 
 NAME_STOP = {"INC", "CORP", "CORPORATION", "CO", "COMPANY", "LTD", "LIMITED", "PLC", "HOLDINGS", "HLDGS", "HLDG", "GROUP", "GRP", "THE", "NEW", "DEL", "LP", "LLC",
@@ -4540,7 +4654,7 @@ def ticker_for(cusip, name, cm=None, nm=None):
 
 
 def _maps():
-    cm = cache_peek(("cusipmap",)) or {}  # built in the background; never download inside a page request
+    cm = cache_peek(("cusipmap2",)) or cache_peek(("cusipmap",)) or {}  # built in the background; never download inside a page request
     if not cm and not hosted():
         try:
             cm = cusip_map()
@@ -4578,7 +4692,7 @@ F13_FUNDS = [
     ("FIRSTEAGLE", "First Eagle Investment", "global value", 1325447, "FIRST EAGLE"), ("DODGECOX", "Dodge & Cox", "value investors", 200217, "DODGE"),
     ("PRIMECAP", "Primecap Management", "growth investors", 763212, "PRIMECAP"), ("GOTHAM", "Gotham Asset Management", "Joel Greenblatt", 1510387, "GOTHAM"),
     ("DAVIS", "Davis Selected Advisers", "Chris Davis", 1036325, "DAVIS"), ("YACKTMAN", "Yacktman Asset Management", "value investors", 905567, "YACKTMAN"),
-    ("HARRIS", "Harris Associates (Oakmark)", "Bill Nygren's firm", 813917, "HARRIS"), ("DRAGONEER", "Dragoneer Investment Group", "Marc Stad", 1602119, "DRAGONEER"),
+    ("HARRIS", "Harris Associates (Oakmark)", "Bill Nygren's firm", 813917, "HARRIS"), ("DRAGONEER", "Dragoneer Investment Group", "Marc Stad", 1602189, "DRAGONEER"),
 ]
 F13_DIR = DATA / "f13"
 
@@ -4750,6 +4864,10 @@ def funds(t="", a="", view="", **kw):
         bad = [f_["name"] for f_ in summ if f_.get("error")]
         if bad:
             notes.append("Not loaded: " + ", ".join(bad) + ".")
+        seen_ = {f_["key"] for f_ in summ}
+        waiting = [f[1] for f in F13_FUNDS if f[0] not in seen_]
+        if waiting:
+            notes.append(f"Still reading {len(waiting)} more fund filings from the SEC; they appear within about 10 minutes.")
         blocks = [table(rows, [("name", "Fund", "cmd"), ("mgr", "Who", "text"), ("period", "As of", "date"), ("value", "US stocks held", "big"), ("n", "Holdings", "num0"),
                                ("top", "Top 3", "text"), ("moves", "Last quarter", "text")], "Tracked funds (tap one)")]
     else:
@@ -4767,6 +4885,7 @@ def funds(t="", a="", view="", **kw):
         agg.sort(key=lambda r: (-r["n"], -r["new"]))
         blocks = [table(agg[:60], [("t", "Ticker", "cmd"), ("name", "Name", "text"), ("n", "Funds", "num0"), ("new", "New / sold out" if view == "Most bought" else "Sold out", "num0"),
                                    ("who", "Who", "text")], view + " by the tracked funds last quarter")]
+    notes = notes + ["13F filings come out up to 45 days after each quarter ends, so they show what these funds held then, not what they hold today."]
     return {"title": "FUNDS", "sub": "big funds (13F)", "tabs": [{"param": "view", "options": FUNDS_VIEWS, "current": view}], "notes": notes, "blocks": blocks,
             "next": ["IBUY", "SCREEN"], "source": "SEC EDGAR 13F-HR filings for about 50 well-known managers. Tickers matched from SEC data, some may be missing."}
 
@@ -4851,21 +4970,50 @@ def diff(t="", a="", **kw):
     if not has_identity():
         return need_identity(f"{t} DIFF", "10-K changes", t)
 
+    def risk_text(f):
+        body = ""
+        try:
+            obj = f.obj()
+            body = str(obj.risk_factors or "")
+            if len(body) < 2000:
+                try:
+                    body = str(obj["Item 1A"] or "") or body
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        if len(body) < 2000:
+            try:
+                full = f.text() or ""
+                best = ""
+                for m in re.finditer(r"item\s*1a\.?\s*[\-:]?\s*risk\s+factors", full, re.I):
+                    end = re.search(r"item\s*1b\.?|item\s*1c\.?|item\s*2\.?\s*properties", full[m.end():], re.I)
+                    chunk = full[m.end(): m.end() + (end.start() if end else 200000)]
+                    if len(chunk) > len(best):
+                        best = chunk
+                if len(best) > len(body):
+                    body = best
+            except Exception:
+                pass
+        return body
+
     def load():
         fl = company(t).get_filings(form="10-K")
         out = []
-        for i in range(2):
+        for i in range(6):
+            if len(out) == 2:
+                break
             try:
                 f = fl[i]
             except Exception:
                 break
-            try:
-                body = str(f.obj().risk_factors or "")
-            except Exception:
-                body = ""
-            out.append([str(getattr(f, "filing_date", ""))[:10], body])
+            if str(getattr(f, "form", "10-K")).upper() != "10-K":
+                continue  # amendments (10-K/A) usually carry no risk factors
+            body = risk_text(f)
+            if len(body) >= 2000:
+                out.append([str(getattr(f, "filing_date", ""))[:10], body])
         return out
-    pair = cached(("diff10k", t), 7 * 86400, load, disk=True, swr=30 * 86400)
+    pair = cached(("diff10k2", t), 7 * 86400, load, disk=True, swr=30 * 86400)
     if len(pair) < 2 or not pair[0][1] or not pair[1][1]:
         return {"title": f"{t} DIFF", "sub": "10-K changes", "ctx": t, "blocks": [{"type": "text", "text": "Need two years of 10-K risk factors to compare, and they could not be found for this company."}],
                 "source": "SEC EDGAR via edgartools"}
@@ -5174,6 +5322,11 @@ def research_jobs():
 
 # ------------------------------------------------------------------ WHATSNEW: release notes shown once after an update
 CHANGELOG = [
+    ["0.16.1", "2026-12-19", [("Stock splits handled", "PORT now has an Avg cost column and an optional date bought. With a date, splits since then convert your shares and cost automatically; without one, recent splits are flagged.", "PORT"),
+                              ("Fairer DCF", "DCF uses an adjusted beta like Bloomberg's default, says when it capped your growth, and tells you what growth today's price assumes.", "NVDA DCF"),
+                              ("Scorecard P/E on real profits", "SCORE judges price on the last 12 months' profit and shows the forward P/E beside it. DES shows both.", "NVDA SCORE"),
+                              ("Clearer report card", "PORT's report card now shows your real return since buying first, and says plainly that the other numbers test today's mix over the past year.", "PORT"),
+                              ("Fixes", "Energy inventories now come straight from the EIA, 10-K changes works for more companies (like TSLA), Dragoneer loads, and BRK-B style tickers match.", "ENERGY")]],
     ["0.16.0", "2026-12-19", [("Big funds (13F)", "See what about 50 famous investors own, from Buffett to Burry, and what they bought and sold last quarter.", "FUNDS"),
                               ("Company scorecard", "Five plain checks on any stock: growth, profit, debt, cash and price.", "AAPL SCORE"),
                               ("Dividends", "A dividend calendar plus a safety check on any dividend stock.", "KO DIV"),

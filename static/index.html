@@ -737,7 +737,7 @@ function run(line){
   let fi=tk.findIndex(x=>FN[x]);
   if(fi===0&&tk.length>1&&FN[tk[1]]&&(FN[tk[1]].ticker||FN[tk[0]].ticker))fi=1;
   if(fi===-1)return open('DES',raw);
-  const f=tk[fi],before=tk.slice(0,fi),rest=tk.slice(fi+1);
+  const f=FN[tk[fi]].name||tk[fi],before=tk.slice(0,fi),rest=tk.slice(fi+1);
   let t=before[0]||(FN[f].ticker?ctx:'');let a=rest.join(' ');
   if(f==='COMP'||f==='CORR')a=before.slice(1).concat(rest).join(' ');
   open(f,t,a,{},raw.split(/\s+/).slice(fi+1).join(' '));}
@@ -809,7 +809,7 @@ $('logo').onclick=home;
 $('look').innerHTML=Object.entries(LOOKS).map(([k,v])=>`<option value="${k}"${k===LOOK?' selected':''}>Look: ${v[0]}</option>`).join('');
 $('look').onchange=e=>{LOOK=e.target.value;try{localStorage.setItem('rt_look',LOOK);}catch(_){}savePref({look:LOOK});applyLook();if(split)views.classList.add('split');V.forEach(p=>{if(p.fn==='SETTINGS')settings();else if(p.fn!=='HELP')load(p);});tabsBar();resize();};
 (async()=>{
-  let ok_=false;for(let i=0;i<3&&!ok_;i++){try{const d=await (await fetch('/api/fn/_help')).json();d.funcs.forEach(f=>FN[f.name]=f);ok_=true;}catch(e){await new Promise(z=>setTimeout(z,1500*(i+1)));}}if(!ok_){views.innerHTML=window.RT_HOSTED?'<div class="err">Could not reach the server. It may be restarting. Reload the page in a few seconds.</div>':'<div class="err">Cannot reach the terminal. Start it with start_terminal.bat, then reload this page.</div>';return;}
+  let ok_=false;for(let i=0;i<3&&!ok_;i++){try{const d=await (await fetch('/api/fn/_help')).json();d.funcs.forEach(f=>FN[f.name]=f);Object.entries(d.aliases||{}).forEach(([k,v])=>{if(FN[v]&&!FN[k])FN[k]=Object.assign({},FN[v],{alias:true});});ok_=true;}catch(e){await new Promise(z=>setTimeout(z,1500*(i+1)));}}if(!ok_){views.innerHTML=window.RT_HOSTED?'<div class="err">Could not reach the server. It may be restarting. Reload the page in a few seconds.</div>':'<div class="err">Cannot reach the terminal. Start it with start_terminal.bat, then reload this page.</div>';return;}
   {let g='';NAV.forEach(x=>{if(x.length===1){g+=(g?'</div></div>':'')+`<div class="grp"><div class="gh">${x[0]}<span class="car"> \u25BE</span></div><div class="gm">`;}else g+=`<div class="i" data-f="${x[0]}">${x[1]}<small>${x[0]}</small></div>`;});$('nav').innerHTML=g+'</div></div>';}
   await loadPrefs();
   const q=new URLSearchParams(location.search).get('q');
