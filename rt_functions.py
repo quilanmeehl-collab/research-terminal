@@ -7303,7 +7303,9 @@ def alrt(t="", a="", **kw):
     t = (t or "").upper().strip()
     if ar and ar[0] == "TEST":
         notify("Research terminal", "Test alert. Price levels will arrive like this.", "white_check_mark")
-        msg.append("Test notification sent.")
+        tp = ntfy_topic()
+        msg.append(f"Test sent to your private channel {tp}. Nothing on your phone? Install the free ntfy app, tap +, and subscribe to {tp} exactly. "
+                   "Every account has its own channel, so an older subscription will not get these.")
     elif ar and ar[0] == "DEL" and len(ar) > 1:
         with ulock():
             al = load_alerts()
