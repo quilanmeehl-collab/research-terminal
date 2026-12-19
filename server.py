@@ -556,7 +556,7 @@ LOCAL_FORM = """<div id="msg" style="min-height:22px;color:#ffb000;margin:10px 0
  <p style="margin:10px 0 4px;color:#8a8f98">Lost both? __SUPPORT__</p>
  <a href="/login" style="color:#8a8f98;font-size:13px;display:block;text-align:center;margin-top:14px">Back to sign in</a></div>
 <div id="done" style="display:none"><p>Save this recovery code somewhere safe (a notes app or password manager). It resets your password if you forget it, and it is shown once.</p>
-<input id="code" readonly onclick="this.select()" style="text-align:center;font:600 17px ui-monospace,monospace;letter-spacing:1px"><a class="b" href="/">I saved it, open the terminal</a></div>
+<input id="code" readonly onclick="this.select()" style="text-align:center;font:600 17px ui-monospace,monospace;letter-spacing:1px"><a class="b" href="/?new=1">I saved it, open the terminal</a></div>
 <script>
 const $=i=>document.getElementById(i);let resetMode=false,linkTok='';const EMAIL=__EMAIL__;function say(t){$('msg').textContent=t;}
 if(!EMAIL)$('femail').style.display='none';
@@ -575,7 +575,7 @@ async function go(e,mode){e.preventDefault();if(resetMode)mode='reset';if(linkTo
  say('Working...');
  try{const r=await fetch('/auth/local/'+mode,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json().catch(()=>({}));
   if(!r.ok||!d.ok){say(d.error||'That did not work. Try again.');return false;}
-  if(d.code){say('');$('forms').style.display='none';$('code').value=d.code;$('done').style.display='block';history.replaceState(null,'','/login');}else{location.href='/';}
+  if(d.code){say('');$('forms').style.display='none';$('code').value=d.code;$('done').style.display='block';history.replaceState(null,'','/login');}else{location.href='/?new=1';}
  }catch(x){say('Could not reach the server. Try again.');}
  return false;}
 </script>"""
