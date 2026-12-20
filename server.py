@@ -140,7 +140,7 @@ async def gate(request: Request, call_next):
 
 
 WRITE_FNS = {"NOTE", "SUPPORT", "ALRT", "PORT", "WL", "FOLLOW", "STORE", "PAPER", "FILTER"}
-WRITE_WORDS = re.compile(r"\b(ADD|DEL|CLEAR|RESET|DROP|NEW|USE|TEST|DIGEST|FDEL|NAME|RUN|ON|OFF|BUY|SELL|CANCEL|CONFIRM|HIDE|POST|LIKE|SHARE|UNSHARE|COPY|ANSWER|REPORT|RESTORE|REMOVE)\b")
+WRITE_WORDS = re.compile(r"\b(ADD|DEL|CLEAR|RESET|DROP|NEW|USE|TEST|DIGEST|FDEL|NAME|RUN|ON|OFF|BUY|SELL|CANCEL|CONFIRM|HIDE|POST|LIKE|SHARE|UNSHARE|COPY|ANSWER|REPORT|RESTORE|REMOVE|BAN|UNBAN|MILD|STAR)\b")
 
 
 def safe_cmd(cmd):
@@ -189,7 +189,7 @@ LOGIN_PAGE = """<!doctype html><html><head><meta charset="utf-8"><meta name="vie
 <style>body{margin:0;background:#0b0d10;color:#e6e6e6;font:15px system-ui,sans-serif;display:flex;min-height:100vh;align-items:center;justify-content:center}
 .c{max-width:360px;padding:28px;text-align:center}h1{font-size:22px;margin:0 0 6px;color:#ffb000;letter-spacing:.5px}p{color:#9aa0a6;line-height:1.5}
 a.b,button{display:block;width:100%;box-sizing:border-box;margin:18px 0 8px;padding:13px;border-radius:8px;border:0;background:#5865f2;color:#fff;font:600 15px system-ui;text-decoration:none;cursor:pointer}
-input{width:100%;box-sizing:border-box;padding:11px;border-radius:8px;border:1px solid #333;background:#14171c;color:#e6e6e6;font:15px system-ui}
+input{width:100%;box-sizing:border-box;padding:11px;border-radius:8px;border:1px solid #333;background:#14171c;color:#e6e6e6;font:16px system-ui}
 small{color:#6b7280;display:block;margin-top:18px;line-height:1.5}</style></head><body><div class="c">
 <h1>RESEARCH TERMINAL</h1><p>Charts, financials, valuation, filings, screens and price alerts. Free.</p>__BODY__
 <small>Your portfolio, watchlist, notes and alerts are private to your account.<br>Not financial advice. Free data can be delayed or wrong.</small></div></body></html>"""
@@ -541,6 +541,10 @@ async def account_action(action: str, request: Request):
                     return {"error": "Type DELETE to confirm."}, 400
                 del acc[name]
                 _save_accounts(acc)
+                try:
+                    F.forget_user(uid)
+                except Exception:
+                    pass
                 import shutil
                 shutil.rmtree(ROOT / "data" / "users" / uid, ignore_errors=True)
                 return {"ok": True, "deleted": True, "msg": "Account deleted."}, 200
@@ -673,7 +677,8 @@ def export_data(request: Request):
     return Response(buf.getvalue(), media_type="application/zip", headers={"Content-Disposition": 'attachment; filename="research-terminal-my-data.zip"', "Cache-Control": "no-store"})
 
 
-LOCAL_FORM = """<div id="msg" style="min-height:22px;color:#ffb000;margin:10px 0"></div>
+LOCAL_FORM = """<p style="color:#8a8f98;font-size:14px;line-height:1.45;margin:6px 0 0">New here? Pick a username and password, then tap <b style="color:#e6e6e6">Create account</b>. No email needed. Free: research, paper trading with $100,000 of pretend money, lessons and member ideas.</p>
+<div id="msg" style="min-height:22px;color:#ffb000;margin:10px 0"></div>
 <div id="forms"><form id="f1" onsubmit="return go(event,'signin')"><input id="un" placeholder="Username" autocomplete="username" autocapitalize="none" required>
 <input id="pw" type="password" placeholder="Password (8+ characters)" autocomplete="current-password" required style="margin-top:8px">
 <input id="rc" placeholder="Recovery code (like ABCD-EFGH-JKLM-NPQR)" autocapitalize="characters" style="margin-top:8px;display:none">

@@ -34,6 +34,10 @@ def main():
                 u = acc.pop(n, None)
                 if u:
                     shutil.rmtree(S.ROOT / "data" / "users" / u["uid"], ignore_errors=True)
+                    try:
+                        S.F.forget_user(u["uid"])
+                    except Exception:
+                        pass
             S._save_accounts(acc)
         print(f"Deleted {len(names)} account(s).")
         return

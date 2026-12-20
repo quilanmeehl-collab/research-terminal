@@ -907,6 +907,8 @@ def wl(t="", a="", **kw):
             w[:] = list(WL_DEFAULT) if d["active"] == "MAIN" or len(d["lists"]) == 1 else []
         for x in ar[1:]:
             if ar[0] == "ADD" and x not in w:
+                if not ok_ticker_text(x):
+                    raise ValueError(f"{x[:20]} does not look like a ticker. Use letters and numbers, for example AAPL or BRK-B.")
                 if len(w) >= 40:
                     raise ValueError("A watchlist holds up to 40 tickers. Make another list with WL NEW name.")
                 w.append(x)
@@ -1032,7 +1034,36 @@ def metrics(t):
             "shares": num(i.get("sharesOutstanding")), "hi": num(i.get("fiftyTwoWeekHigh")), "lo": num(i.get("fiftyTwoWeekLow")),
             "tgt": num(i.get("targetMeanPrice")), "rec": i.get("recommendationKey"), "nan": num(i.get("numberOfAnalystOpinions")),
             "si": pct(i.get("shortPercentOfFloat")), "eps": num(i.get("trailingEps")), "feps": num(i.get("forwardEps")),
-            "sector": i.get("sector"), "industry": i.get("industry"), "ikey": i.get("industryKey"), "qtype": i.get("quoteType")}
+            "sector": i.get("sector"), "industry": i.get("industry"), "ikey": i.get("industryKey"), "qtype": i.get("quoteType")} | fx_fix(i)
+
+
+def fx_rate(frm, to):
+    """How many `to` per one `frm` (for example TWD to USD), from Yahoo, cached a day."""
+    frm, to = str(frm or "").upper(), str(to or "").upper()
+    if not frm or not to or frm == to:
+        return 1.0
+    def load():
+        try:
+            return float(last_price(f"{frm}{to}=X"))
+        except Exception:
+            return 1.0 / float(last_price(f"{to}{frm}=X"))
+    return cached(("fx", frm, to), 86400, load, disk=True)
+
+
+def fx_fix(i):
+    """Foreign companies (TSM, BABA, ASML...) report cash flow, cash and debt in their own currency while the price is in dollars.
+    Convert those to the price's currency so per-share maths (DCF, FCF yield) is not off by the exchange rate."""
+    fin, cur = (i.get("financialCurrency") or "").upper(), (i.get("currency") or "").upper()
+    if not fin or not cur or fin == cur:
+        return {}
+    try:
+        r = fx_rate(fin, cur)
+    except Exception:
+        return {"fx_bad": f"Reports in {fin}, trades in {cur}, and the exchange rate could not be loaded."}
+    out = {k_: num(i.get(src)) * r if num(i.get(src)) is not None else None
+           for k_, src in (("rev", "totalRevenue"), ("ebitda", "ebitda"), ("fcf", "freeCashflow"), ("ocf", "operatingCashflow"), ("cash", "totalCash"), ("debt", "totalDebt"))}
+    out["fx_note"] = f"Reported in {fin}; money figures converted to {cur} at {r:.4g} {cur} per {fin}."
+    return out
 
 
 @fn("des", "Company snapshot: valuation, margins, growth, balance sheet", "AAPL DES")
@@ -1240,6 +1271,16 @@ def wacc_estimate(t, m):
     return round(w, 1), {"rf": rf, "beta": beta, "erp": erp, "ke": ke, "kd": kd, "we": e_ / (e_ + d_) * 100 if e_ + d_ > 0 else 100}
 
 
+def dcf_guard(t, m):
+    """Cash-flow valuation does not fit banks and insurers (their cash flow is mostly customers' money)."""
+    ind = (m.get("industry") or "").lower()
+    if (m.get("sector") or "") == "Financial Services" and any(w in ind for w in ("bank", "insurance", "mortgage")):
+        raise ValueError(f"{t} is a bank or insurer ({m.get('industry') or 'financial'}). A cash-flow valuation does not work for banks and insurers, because their cash flow "
+                         f"is mostly customers' money moving in and out. Look at {t} RV (price to book and P/E against peers) or {t} SCORE instead.")
+    if m.get("fx_bad"):
+        raise ValueError(f"{t}: {m['fx_bad']} Try again in a minute.")
+
+
 @fn("dcf", "DCF fair value: pick WACC and growth, get a value per share", "AAPL DCF · AAPL DCF wacc% growth% terminal%   e.g. META DCF 9 12 2.5 · AAPL DCF IMPLIED")
 def dcf(t="", a="", r="", g="", gt="", fcf="", mode="", **kw):
     t = T(t)
@@ -1251,8 +1292,9 @@ def dcf(t="", a="", r="", g="", gt="", fcf="", mode="", **kw):
     nums = [num(x) for x in ar]
     pick = lambda named, i: num(named) if num(named) is not None else (nums[i] if len(nums) > i else None)
     m = metrics(t)
+    dcf_guard(t, m)
     price, shares = m["price"], m["shares"]
-    base = m["fcf"] or fcf_ttm(t)
+    base = m["fcf"] or ((fcf_ttm(t) or 0) * fx_rate(info(t).get("financialCurrency"), info(t).get("currency")) or None)
     fcf_in = pick(fcf, 3)
     f0 = fcf_in * 1e6 if fcf_in else base
     if not (f0 and price and shares):
@@ -1308,6 +1350,8 @@ def dcf(t="", a="", r="", g="", gt="", fcf="", mode="", **kw):
         pass
     if term_share is not None and term_share > 75:
         notes.append(f"{term_share:.0f}% of this value comes from after year 10, so small changes to WACC or terminal growth move it a lot. Check the grid.")
+    if m.get("fx_note"):
+        notes.append(m["fx_note"])
     sug = (f"Suggested WACC {w_sug:g}%: 10-year Treasury {wd['rf']:.2f}% + beta {wd['beta']:.2f} x {wd['erp']:g}% equity risk premium = {wd['ke']:.1f}% cost of equity, "
            f"blended with {wd['kd']:.1f}% after-tax cost of debt ({wd['we']:.0f}% equity weight). Default growth is last year's revenue growth, capped at 0 to 20%.")
     return {"title": f"{t} DCF", "sub": "fair value", "ctx": t, "kpis": k, "notes": notes,
@@ -1325,9 +1369,10 @@ def dcf_reverse(t="", a="", r="", gt="", **kw):
     r = (num(r) or (ar[0] if len(ar) > 0 and ar[0] else 9.0)) / 100
     gt = (num(gt) if num(gt) is not None else (ar[1] if len(ar) > 1 and ar[1] is not None else 2.5)) / 100
     m = metrics(t)
+    dcf_guard(t, m)
     fcf, price, shares = m["fcf"], m["price"], m["shares"]
     if not fcf:
-        fcf = fcf_ttm(t)
+        fcf = (fcf_ttm(t) or 0) * fx_rate(info(t).get("financialCurrency"), info(t).get("currency")) or None
     if not (fcf and price and shares):
         raise ValueError(f"Yahoo did not return enough data to value {t} right now (free cash flow, price or share count is missing). Click Refresh in a minute, or try the Peers tab.")
     if fcf <= 0:
@@ -5327,6 +5372,8 @@ PAPER_START = 100000.0
 PAPER_MAX_POS = 50
 PAPER_MAX_OPEN = 20
 PAPER_MIN_TRADES = 3  # trades before someone shows on the leaderboard
+PAPER_MIN_DAYS = 7  # days since the account started (or was last reset) before it is ranked
+PAPER_MIN_TICKERS = 3  # different stocks traded before it is ranked
 PAPER_HOLIDAYS = {  # NYSE full-day closures
     "2026-01-01", "2026-01-19", "2026-02-16", "2026-04-03", "2026-05-25", "2026-06-19", "2026-07-03", "2026-09-07", "2026-11-26", "2026-12-25",
     "2027-01-01", "2027-01-18", "2027-02-15", "2027-03-26", "2027-05-31", "2027-06-18", "2027-07-05", "2027-09-06", "2027-11-25", "2027-12-24"}
@@ -5457,8 +5504,20 @@ def paper_try_orders(p, px, now=None):
     if not market_open(now):
         return []
     done, keep = [], []
+    et = et_now()
     for o in p["orders"]:
         price = px.get(o["t"])
+        if o.get("at_open") and o.get("limit") is None:
+            # Placed while the market was closed: wait for the first minute to print, then fill at today's opening price,
+            # never at yesterday's close.
+            if (et.hour, et.minute) < (9, 31):
+                keep.append(o)
+                continue
+            op_ = paper_open_price(o["t"], et.date().isoformat())
+            if not op_:
+                keep.append(o)
+                continue
+            price = op_
         if not price:
             keep.append(o)
             continue
@@ -5471,6 +5530,49 @@ def paper_try_orders(p, px, now=None):
             o["status"] = "Canceled: " + err
         done.append(o)
     p["orders"] = [o for o in p["orders"] if o not in done]
+    return done
+
+
+def paper_open_price(t, day):
+    """Today's opening price (first one-minute bar dated today, New York time), or None until it exists."""
+    def load():
+        h = yft(t).history(period="1d", interval="1m")
+        if h is None or h.empty:
+            return None
+        idx = h.index.tz_convert("America/New_York") if getattr(h.index, "tz", None) is not None else h.index
+        h = h[[d.date().isoformat() == day for d in idx]]
+        return float(h["Open"].iloc[0]) if len(h) else None
+    try:
+        v = cached(("paperopen", t, day), 3600, load)
+        if v is None:
+            S.CACHE.pop(("paperopen", t, day), None)
+        return v
+    except Exception:
+        return None
+
+
+def paper_splits(p, today):
+    """Apply stock splits since the last check to positions and open orders (shares times ratio, prices divided by it)."""
+    ck = p.get("split_ck") or p.get("created", today)[:10]
+    if ck >= today:
+        return []
+    done = []
+    for t_ in sorted(set(p["pos"]) | {o["t"] for o in p["orders"]}):
+        for d, r in split_history(t_):
+            if ck < d <= today and r > 0:
+                if t_ in p["pos"]:
+                    v = p["pos"][t_]
+                    v["sh"], v["cost"] = round(v["sh"] * r, 4), v["cost"] / r
+                for o in p["orders"]:
+                    if o["t"] == t_:
+                        o["sh"] = round(o["sh"] * r, 4)
+                        if o.get("limit"):
+                            o["limit"] = o["limit"] / r
+                        if o.get("ref"):
+                            o["ref"] = o["ref"] / r
+                p.setdefault("splits", []).append([d, t_, r])
+                done.append(f"{t_} {r:g}-for-1" if r >= 1 else f"{t_} 1-for-{1 / r:g}")
+    p["split_ck"] = today
     return done
 
 
@@ -5631,6 +5733,8 @@ def paper_cmd(ar, raw=""):
             if sh > have - pending:
                 raise ValueError(f"You own {have:g} {t_}" + (f" and {pending:g} are already in sell orders." if pending else ".") + " No shorting here.")
         o = {"id": p.get("next_id", 1), "side": op, "t": t_, "sh": sh, "limit": lim, "ref": price, "ts": dt.datetime.now().isoformat(timespec="seconds")}
+        if not market_open():
+            o["at_open"] = True
         p["next_id"] = o["id"] + 1
         p["last_cmd"] = {"sig": sig, "at": now}
         if op == "BUY":
@@ -5656,6 +5760,8 @@ def paper_set_name(name, raw=""):
     raw_parts = str(raw or "").split()
     shown = raw_parts[1] if len(raw_parts) > 1 and raw_parts[0].upper() == "NAME" and raw_parts[1].upper() == name else name  # keep the case the user typed
     me = uid() or "local"
+    if name not in ("OFF", ""):
+        no_banned()
     with glock("paper_names"):
         names = paper_names()
         mine = [n_ for n_, u_ in names.items() if u_ == me]
@@ -5695,11 +5801,22 @@ def _paper_board_read():
 def paper_board_rebuild():
     """Value every named account at current prices and rank by return. Run in the background every few minutes."""
     names = paper_names()
-    accts = []
+    accts, waiting = [], 0
+    bn = banned()
     for n_, u_ in names.items():
+        if u_ in bn:
+            continue
         p = _f13_json_path(DATA / "paper.json") if u_ == "local" else paper_read(u_)
-        if p and len(p.get("trades", [])) >= PAPER_MIN_TRADES:
-            accts.append((n_, p))
+        if not p or len(p.get("trades", [])) < PAPER_MIN_TRADES:
+            continue
+        try:
+            age = (dt.datetime.now() - dt.datetime.fromisoformat(p["created"])).days
+        except Exception:
+            age = 999
+        if age < PAPER_MIN_DAYS or len({x["t"] for x in p.get("trades", [])}) < PAPER_MIN_TICKERS:
+            waiting += 1
+            continue
+        accts.append((n_, p))
     tick = sorted({t_ for _, p in accts for t_ in p["pos"]})
     px = {}
     if tick:
@@ -5715,7 +5832,7 @@ def paper_board_rebuild():
         rows.append({"name": n_, "ret": (val / p["start"] - 1) * 100, "val": val, "n": len(p["pos"]), "trades": len(p["trades"]),
                      "top": top or "cash", "since": p["created"][:10], "resets": p.get("resets", 0)})
     rows.sort(key=lambda r: -r["ret"])
-    wjson(DATA / "paper_board.json", {"at": dt.datetime.now().isoformat(timespec="seconds"), "rows": rows})
+    wjson(DATA / "paper_board.json", {"at": dt.datetime.now().isoformat(timespec="seconds"), "rows": rows, "waiting": waiting})
     return len(rows)
 
 
@@ -5748,8 +5865,10 @@ def leaders(t="", a="", **kw):
     out = []
     for i, r in enumerate(rows[:100]):
         out.append({**r, "rank": i + 1, "_cls": "total" if r["name"] == me else ""})
-    notes = [f"Everyone starts with $100,000 of pretend money. Ranked by return since they started (or last reset). You appear after {PAPER_MIN_TRADES} trades "
-             "once you pick a name on the PAPER page. Updated every few minutes."]
+    notes = [f"Everyone starts with $100,000 of pretend money. Ranked by return since they started (or last reset). You appear once your account is {PAPER_MIN_DAYS} days old "
+             f"and you have traded {PAPER_MIN_TICKERS} different stocks, after you pick a name on the PAPER page. Resets start the clock again and are shown. Updated every few minutes."]
+    if b and b.get("waiting"):
+        notes.append(f"{b['waiting']} more traders will appear once they meet those rules.")
     if b:
         notes.append(f"Last update {b['at'][11:16]} server time, {len(rows)} traders.")
     k = [kpi("Traders", len(rows), "num0")]
@@ -5757,7 +5876,7 @@ def leaders(t="", a="", **kw):
         k += [kpi("Best return", rows[0]["ret"], "spct1"), kpi("Median return", float(np.median([r["ret"] for r in rows])), "spct1"),
               kpi("Beating zero", sum(1 for r in rows if r["ret"] > 0) / len(rows) * 100, "pct1")]
     blocks = [table(out, [("rank", "#", "num0"), ("name", "Trader", "text"), ("ret", "Return", "spct1"), ("val", "Account value", "money"), ("n", "Stocks", "num0"),
-                          ("trades", "Trades", "num0"), ("top", "Biggest holding", "text"), ("since", "Started", "text")], "Top 100")
+                          ("trades", "Trades", "num0"), ("top", "Biggest holding", "text"), ("since", "Started", "text"), ("resets", "Resets", "num0")], "Top 100")
               if out else {"type": "text", "text": "Nobody on the board yet. Be the first: open PAPER, make a few trades and pick a name."}]
     return {"title": "LEADERS", "sub": "paper trading leaderboard", "kpis": k, "notes": notes, "blocks": blocks, "next": ["PAPER"],
             "source": "Pretend money only. Values use the latest prices from Yahoo Finance. Not advice."}
@@ -5780,7 +5899,8 @@ def paper_jobs():
                 continue
             want_fill = is_open and p["orders"]
             want_snap = snap and (not p.get("hist") or p["hist"][-1][0] != now.date().isoformat())
-            if not (want_fill or want_snap):
+            want_split = is_open and (p["pos"] or p["orders"]) and p.get("split_ck", "") < now.date().isoformat()
+            if not (want_fill or want_snap or want_split):
                 continue
             tick = set(p["pos"]) | {o["t"] for o in p["orders"]}
             px = {}
@@ -5791,6 +5911,8 @@ def paper_jobs():
                     pass
             with ulock("paper"):
                 p = paper_read()
+                if want_split:
+                    paper_splits(p, now.date().isoformat())
                 if want_fill:
                     paper_try_orders(p, px)
                 if want_snap:
@@ -6018,9 +6140,16 @@ def _list_tickers(rec):
     tok = S.USER.set(None if rec["owner"] == "local" else rec["owner"])
     try:
         d = wls_load()
-        return list(d["lists"].get(rec["list"], []))
+        return [x for x in d["lists"].get(rec["list"], []) if ok_ticker_text(x)]
     finally:
         S.USER.reset(tok)
+
+
+def ok_ticker_text(x):
+    """A watchlist entry that is safe to show on a public page: ticker-shaped, short, and no hidden words."""
+    x = str(x or "")
+    return (bool(re.fullmatch(r"[A-Z0-9.\-^=]{1,12}", x)) and x.count(".") <= 1 and not re.search(r"\.(COM|NET|ORG|IO|GG|XYZ|APP)$", x)
+            and not clean_text(x, "ticker")[1])
 
 
 @fn("lists", "Shared watchlists: publish yours, browse other members' lists and copy them", "LISTS · LISTS SHARE · LISTS 3 · LISTS COPY 3", ticker=False, group="Community")
@@ -6034,6 +6163,7 @@ def lists(t="", a="", raw="", **kw):
         msg = paper_set_name(ar[1] if len(ar) > 1 else "", raw)
         ar = []
     if ar[:1] == ["SHARE"]:
+        no_banned()
         nm = my_name()
         if not nm:
             raise ValueError("Pick a public name first (box below), so people know whose list it is.")
@@ -6130,6 +6260,67 @@ def lists(t="", a="", raw="", **kw):
             "blocks": blocks, "next": ["WL", "IDEAS"], "source": "Members' own lists. Not advice."}
 
 
+# ---------- Moderation helpers: banned members, account age, owner pushes, forgetting a deleted account
+REPORT_MIN_DAYS = 3
+
+
+def banned():
+    return _gread("banned.json", {})
+
+
+def is_banned(u=None):
+    u = u or uid() or "local"
+    return u in banned()
+
+
+def no_banned():
+    if is_banned():
+        raise ValueError("Your account can no longer post, like, report or share here.")
+
+
+def acct_age_days(u=None):
+    """Days since the account was made, from accounts.json. Unknown (local use, old accounts) counts as old."""
+    u = u or uid()
+    if not u:
+        return 999
+    c = S.CACHE.get(("acct_created",))
+    if not c or time.time() - c[0] > 120:
+        m = {}
+        for v in (_gread("accounts.json", {}) or {}).values():
+            if isinstance(v, dict) and v.get("uid"):
+                m[v["uid"]] = v.get("created", "")
+        c = (time.time(), m)
+        S.CACHE[("acct_created",)] = c
+    cr = c[1].get(u, "")
+    try:
+        return (dt.datetime.now() - dt.datetime.fromisoformat(cr)).days
+    except Exception:
+        return 999
+
+
+def owner_push(title, msg):
+    """Phone push to the site owner (RT_ALERT_TOPIC), for reports and other things that need a look."""
+    topic = os.environ.get("RT_ALERT_TOPIC", "").strip()
+    if not topic:
+        return
+    try:
+        requests.post(f"https://ntfy.sh/{topic}", data=msg[:300].encode("utf-8"), headers={"Title": title, "Tags": "triangular_flag_on_post"}, timeout=10)
+    except Exception:
+        pass
+
+
+def forget_user(u):
+    """Called when an account is deleted: remove its posts, public name and shared lists."""
+    if not u:
+        return
+    with glock("ideas"):
+        wjson(DATA / "ideas.json", [x for x in _ideas() if x.get("u") != u])
+    with glock("paper_names"):
+        wjson(DATA / "paper_names.json", {n_: v for n_, v in paper_names().items() if v != u})
+    with glock("shared_lists"):
+        wjson(DATA / "shared_lists.json", {k_: v for k_, v in _lists().items() if v.get("owner") != u})
+
+
 # ---------- IDEAS: idea posts with the price when posted
 IDEA_VIEWS = {"BULL": "Bullish", "BULLISH": "Bullish", "LONG": "Bullish", "BEAR": "Bearish", "BEARISH": "Bearish", "SHORT": "Bearish", "WATCH": "Watching", "WATCHING": "Watching"}
 IDEA_DAY = 5
@@ -6151,6 +6342,8 @@ def ideas(t="", a="", raw="", **kw):
     if ar[:1] == ["NAME"]:
         msg = paper_set_name(ar[1] if len(ar) > 1 else "", raw)
         ar = []
+    if ar[:1] in (["POST"], ["LIKE"], ["REPORT"]):
+        no_banned()
     if ar[:1] == ["POST"]:
         nm = my_name()
         if not nm:
@@ -6199,12 +6392,18 @@ def ideas(t="", a="", raw="", **kw):
             if x["u"] == me:
                 raise ValueError("You cannot report your own idea. Delete it instead.")
             x.setdefault("reports", [])
+            first = not x["reports"]
             if me not in x["reports"]:
                 x["reports"].append(me)
-            if len(x["reports"]) >= 3:
+            x.setdefault("weight", [])
+            if (is_owner() or acct_age_days() >= REPORT_MIN_DAYS) and me not in x["weight"]:
+                x["weight"].append(me)
+            if is_owner() or (len(x["weight"]) >= 3 and not x.get("cleared")):
                 x["hidden"] = True
             wjson(DATA / "ideas.json", L)
-        msg, ar = "Thanks, reported. The owner will look at it. Posts with 3 reports are hidden until then.", []
+        if first:
+            owner_push("Idea reported", f"#{x['id']} by {x['name']} on {x['t']}: {x['text'][:200]}  (open FILTER to restore or remove)")
+        msg, ar = "Thanks, reported. The owner will look at it.", []
     if ar[:1] in (["LIKE"], ["DEL"], ["HIDE"]) and len(ar) > 1 and num(ar[1]):
         iid = int(num(ar[1]))
         with glock("ideas"):
@@ -6228,7 +6427,8 @@ def ideas(t="", a="", raw="", **kw):
                 msg = "Idea removed."
             wjson(DATA / "ideas.json", L)
         ar = []
-    L = [x for x in _ideas() if not x.get("hidden")]
+    bn = banned()
+    L = [x for x in _ideas() if not x.get("hidden") and x.get("u") not in bn]
     view = "Latest"
     if ar[:1] == ["TOP"]:
         cut = (dt.datetime.now() - dt.timedelta(days=30)).isoformat()
@@ -6287,9 +6487,27 @@ MILD = {"fuck", "fucking", "fucked", "fucker", "fuckin", "fucks", "shit", "shitt
         "bastard", "bitch", "bitches", "dick", "wtf", "stfu", "goddamn", "motherfucker", "dumbass", "jackass",
         "shitshow", "shitpost", "shitposting", "shithead", "shitcoin", "shitcoins", "shitstorm", "shitter", "shitting", "shitload", "bullshitting"}
 MILD_STEMS = ("fuck",)
-THREATS = ["kill yourself", "kill urself", "kys", "go die", "i will kill you", "ill kill you", "i'll kill you", "shoot you", "doxx", "dox you", "hang yourself"]
-SCAM = ["dm me", "dm for", "message me", "text me", "telegram", "whatsapp", "signal group", "join my", "my discord", "free signals", "vip group", "vip signals",
-        "guaranteed return", "guaranteed profit", "guaranteed gains", "send me money", "cashapp", "cash app", "venmo", "zelle", "paypal me"]
+THREATS = ["kill yourself", "kill your self", "kill urself", "kill ur self", "kys", "go die", "i will kill you", "ill kill you", "i'll kill you", "shoot you", "doxx", "dox you",
+           "hang yourself", "hang your self", "neck yourself"]
+# Brand names alone (Venmo, Cash App, Telegram...) are fine to talk about as stocks; only asking people to pay or contact you is blocked.
+_PAYS = ("telegram", "whatsapp", "cashapp", "cash app", "venmo", "zelle", "paypal", "signal", "snapchat", "snap")
+SCAM = ["dm me", "dm for", "message me", "text me", "signal group", "join my", "join our", "my discord", "free signals", "free signalz", "vip group", "vip signals",
+        "guaranteed return", "guaranteed returns", "guaranteed profit", "guaranteed gains", "send me money", "send me", "hit me up", "add me on",
+        "dot com", "dot net", "dot io", "dot gg", "dot org", "dot co"] + \
+       [f"{p} me" for p in _PAYS] + [f"my {p}" for p in _PAYS] + [f"{p} group" for p in _PAYS] + [f"{p} channel" for p in _PAYS] + [f"on {p} at" for p in _PAYS]
+# The worst slurs and hate words, also caught inside longer words in names (NiggerKiller, xXfaggotXx) and across spaces in posts (ni gger).
+SEVERE = ["nigger", "nigga", "niggah", "faggot", "fagot", "kike", "tranny", "trannie", "wetback", "raghead", "towelhead", "beaner", "chink", "gook", "spick",
+          "coon", "retard", "retards", "whitepower", "heilhitler", "siegheil", "kkk", "rapist", "1488", "jewkiller", "gaskike"]
+SEVERE_SUB = ["nigg", "faggot", "fagot", "kike", "tranny", "wetback", "raghead", "towelhead", "whitepower", "whitepride", "heilhitler", "siegheil", "hitler",
+              "nazi", "kkk", "rapist", "1488", "jewkill", "gaskike", "beaner", "chink", "gook"]
+RESERVED = ["admin", "administrator", "moderator", "mod", "mods", "owner", "staff", "support", "official", "system", "terminal", "quilan", "giggy", "lex",
+            "anthropic", "claude", "helpdesk", "team", "security"]
+# Look-alike letters from other alphabets that pass for English ones (Cyrillic and Greek)
+CONFUSE = str.maketrans({"а": "a", "е": "e", "о": "o", "р": "p", "с": "c", "у": "y", "х": "x", "і": "i", "ј": "j", "ѕ": "s", "ԁ": "d", "ɡ": "g", "һ": "h", "ӏ": "l",
+                         "А": "A", "В": "B", "Е": "E", "К": "K", "М": "M", "Н": "H", "О": "O", "Р": "P", "С": "C", "Т": "T", "Х": "X", "І": "I", "Ј": "J", "Ѕ": "S",
+                         "α": "a", "ο": "o", "ν": "v", "ι": "i", "κ": "k", "τ": "t", "ρ": "p", "Α": "A", "Β": "B", "Ε": "E", "Η": "H", "Ι": "I", "Κ": "K", "Μ": "M",
+                         "Ν": "N", "Ο": "O", "Ρ": "P", "Τ": "T", "Χ": "X", "Υ": "Y", "Ζ": "Z"})
+_ZW = re.compile("[\u00ad\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]")
 LEET = str.maketrans({"0": "o", "1": "i", "!": "i", "3": "e", "4": "a", "@": "a", "5": "s", "$": "s", "7": "t", "8": "b", "|": "i", "+": "t"})
 _WF = {"at": 0, "block": set(), "phr": [], "c1": set()}
 
@@ -6347,8 +6565,22 @@ def _hit(tok, L):
 def clean_text(text, kind="post"):
     """Returns (cleaned text, problem). problem is '' when the text is fine (mild swears get starred out)."""
     L = _wf_lists()
-    raw = str(text or "")
+    raw = _ZW.sub("", str(text or "")).translate(CONFUSE)
     n = _norm(raw)
+    if kind in ("name", "ticker"):
+        squash = re.sub(r"[^a-z0-9]", "", n).replace("nazir", "")
+        squash_l = re.sub(r"[^a-z]", "", n).replace("nazir", "")
+        if any(s in squash or s in squash_l for s in SEVERE_SUB):
+            return raw, "That has language that is not allowed here."
+        if kind == "name":
+            parts = [_norm(p) for p in re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|\d+", raw)]
+            if is_owner():
+                pass
+            elif squash_l in RESERVED or (parts and _norm(re.sub(r"[\d_]+$", "", raw)).replace("_", "") in RESERVED):
+                return raw, "That name is kept for the site's staff. Pick another one."
+            for p in parts + [squash_l]:
+                if _hit(re.sub(r"[^a-z]", "", p), L) == "block" or re.sub(r"[^a-z]", "", p) in ("rape", "rapes", "raper", "nazi", "nazis"):
+                    return raw, "That has language that is not allowed here."
     flat = " " + re.sub(r"[^a-z0-9']+", " ", n).strip() + " "
     if re.search(r"[\w.+-]+@[\w-]+\.[a-z]{2,}", raw, re.I):
         return raw, "Please do not post email addresses."
@@ -6366,8 +6598,21 @@ def clean_text(text, kind="post"):
     # letters spaced out to dodge the filter: f u c k, f.u.c.k, s-h-i-t
     for m in re.finditer(r"(?:\b[a-z]\b[\s.\-_*]*){3,}", n):
         joined = re.sub(r"[^a-z]", "", m.group(0))
-        if _hit(joined, L):
+        if joined in THREATS:
+            return raw, "Threats and telling people to hurt themselves are not allowed."
+        if _hit(joined, L) or joined in SEVERE:
             return raw, "That has language that is not allowed here. Please reword it."
+    # a slur split across two or three pieces: "ni gger", "n-i-gger"
+    toks = re.findall(r"[a-z]+", re.sub(r"[^a-z ]", " ", re.sub(r"(?<=[a-z])[.\-_*](?=[a-z])", "", n)))
+    for i in range(len(toks)):
+        for k in (2, 3):
+            if i + k <= len(toks) and "".join(toks[i:i + k]) in SEVERE and min(len(x) for x in toks[i:i + k]) <= 4:
+                return raw, "That has language that is not allowed here. Please reword it."
+    for tok in toks:
+        if tok in SEVERE or _c2(tok) in SEVERE or re.sub(r"(es|s)$", "", tok) in SEVERE:
+            return raw, "That has language that is not allowed here. Please reword it."
+    if kind == "post" and any(re.search(r"[A-Za-z]", w) and any(c.isalpha() and not _ud.name(c, "LATIN").startswith("LATIN") for c in w) for w in re.findall(r"\w+", raw)):
+        return raw, "Please use plain letters. Mixing in letters from other alphabets is not allowed."
     out, bad = [], False
     pos = 0
     for m in re.finditer(r"[A-Za-z0-9@$!|+]+", raw):
@@ -6389,7 +6634,7 @@ def clean_text(text, kind="post"):
     return cleaned, ""
 
 
-@fn("filter", "Owner only: word filter and reported posts", "FILTER · FILTER ADD word · FILTER ALLOW word · FILTER DEL word · FILTER TEST some text · FILTER RESTORE 12",
+@fn("filter", "Owner only: word filter and reported posts", "FILTER · FILTER ADD word · FILTER ALLOW word · FILTER DEL word · FILTER TEST some text · FILTER RESTORE 12 · FILTER BAN name",
     ticker=False, group="Community", hidden=True)
 def filter_page(t="", a="", raw="", **kw):
     if not is_owner():
@@ -6432,12 +6677,33 @@ def filter_page(t="", a="", raw="", **kw):
             if ar[0] == "RESTORE":
                 for x in L:
                     if x["id"] == iid:
-                        x["hidden"], x["reports"] = False, []
-                msg = "Post restored."
+                        x["hidden"], x["reports"], x["weight"], x["cleared"] = False, [], [], True
+                msg = "Post restored. Reports can no longer hide it."
             else:
                 L = [x for x in L if x["id"] != iid]
                 msg = "Post removed."
             wjson(DATA / "ideas.json", L)
+    if ar[:1] in (["BAN"], ["UNBAN"]) and len(ar) > 1:
+        who = str(raw or "").split()[1] if len(str(raw or "").split()) > 1 else ar[1]
+        with glock("banned"):
+            bn = banned()
+            if ar[0] == "BAN":
+                u_ = next((v for n_, v in paper_names().items() if n_.lower() == who.lower()), None)
+                if not u_:
+                    raise ValueError(f"No member with the public name {who}.")
+                if u_ == (uid() or "local"):
+                    raise ValueError("You cannot ban yourself.")
+                bn[u_] = who
+                with glock("shared_lists"):
+                    wjson(DATA / "shared_lists.json", {k_: v for k_, v in _lists().items() if v.get("owner") != u_})
+                msg = f"Banned {who}: their posts are hidden, their lists unshared, and they cannot post, like, report or share. Their name stays taken."
+            else:
+                u_ = next((k_ for k_, v in bn.items() if v.lower() == who.lower()), None)
+                if not u_:
+                    raise ValueError(f"{who} is not banned.")
+                bn.pop(u_)
+                msg = f"Unbanned {who}."
+            wjson(DATA / "banned.json", bn)
     own = _gread("word_filter.json", {"block": [], "allow": []})
     mild_on = own.get("mild", "allow") == "star"
     rep = [x for x in reversed(_ideas()) if x.get("reports")]
@@ -6446,6 +6712,9 @@ def filter_page(t="", a="", raw="", **kw):
     blocks = [table(rows, [("id", "#", "num0"), ("who", "By", "text"), ("t", "Ticker", "text"), ("text", "Post", "text"), ("n", "Reports", "num0"), ("st", "Status", "text"),
                            ("a1", "", "cmdbtn"), ("a2", "", "cmdbtn")], "Reported posts") if rows else {"type": "text", "title": "Reported posts", "text": "Nothing reported."},
               form("FILTER TEST {text}", [("text", "Try a sentence", "")], "Test", "Test the filter"),
+              form("FILTER BAN {name}", [("name", "Public name to ban", "")], "Ban", "Ban a member"),
+              table([{"n": v, "b": f"unban|FILTER UNBAN {v}"} for v in banned().values()], [("n", "Banned", "text"), ("b", "", "cmdbtn")], "Banned members")
+              if banned() else {"type": "text", "title": "Banned members", "text": "Nobody is banned."},
               form("FILTER ADD {word}", [("word", "Word or phrase to block", "")], "Block it", "Your own rules"),
               form("FILTER ALLOW {word}", [("word", "Word the filter wrongly blocks", "")], "Allow it", ""),
               table([{"x": "Mild swearing (fuck, shit and the like): " + ("starred out" if mild_on else "shown as written"),
@@ -6453,12 +6722,17 @@ def filter_page(t="", a="", raw="", **kw):
               {"type": "text", "title": "Your rules", "text": ("Blocking: " + (", ".join(own.get("block", [])) or "none") + "\nAllowing: " + (", ".join(own.get("allow", [])) or "none"))}]
     return {"title": "FILTER", "sub": "word filter (owner)", "notes": ([msg] if msg else []) + [
         "Posts with slurs, sexual content, threats, contact details or promotions are refused with a short reason. Mild swearing is allowed unless you switch on stars below. "
-        "Three reports from different members hide a post until you restore or remove it here."],
+        f"You get a phone push (RT_ALERT_TOPIC) on a post's first report. Three reports from accounts at least {REPORT_MIN_DAYS} days old hide a post until you restore or remove it here; "
+        "a post you restore cannot be hidden by reports again. Your own report hides a post at once."],
             "blocks": blocks, "next": ["IDEAS"], "source": "Built-in list based on LDNOOBW (CC BY 4.0), changed for this terminal, plus your own rules."}
 
 
 # ------------------------------------------------------------------ WHATSNEW: release notes shown once after an update
 CHANGELOG = [
+    ["0.17.8", "2026-12-19", [("Fairer leaderboard", "Paper accounts now follow stock splits, orders placed while the market is closed fill at the next day's opening price, and the board ranks accounts at least 7 days old that have traded 3 different stocks. Resets are shown.", "LEADERS"),
+                              ("Safer community", "Names, shared lists and posts get a stronger filter. Talking about Venmo, Cash App or Telegram as companies is fine now; asking people to pay or message you still is not.", "IDEAS"),
+                              ("Phone fixes", "Scorecard and lesson quizzes read properly on phones, index cards show names like S&P 500, the tour fits the phone layout, and a stretched chart can be dragged up and down. Reset or double tap fits it again.", "LEARN"),
+                              ("Foreign company valuations", "DCF now converts cash flow for companies that report in other currencies (TSM, BABA, ASML) and explains why banks need a different method.", "TSM DCF")]],
     ["0.17.7", "2026-12-19", [("Phone charts: pinch and stretch", "Pinch-to-zoom on phone charts now stays zoomed instead of snapping back, and you can drag the price axis up or down with one finger to stretch or squeeze the prices, like TradingView. Double tap still resets.", "SPY GP")]],
     ["0.17.3", "2026-12-19", [("New phone layout", "On phones: a bottom bar (Home, Markets, Search, Trade, More), a one-row header, and wide tables shown as easy-to-read cards. The calendar is grouped by day and ideas read like posts. Computers look the same.", "MKT")]],
     ["0.17.2", "2026-12-19", [("Settings fix", "On phones you could get stuck in Settings. It now has Done buttons, and tapping the gear again takes you back. Clearing your portfolio or watchlist from Settings now asks first.", "SETTINGS")]],
