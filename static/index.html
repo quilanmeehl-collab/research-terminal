@@ -150,7 +150,7 @@ tr:last-child td{border-bottom:none}
 #glpop{position:fixed;z-index:90;max-width:300px;background:var(--panel2);border:1px solid var(--amber);border-radius:8px;padding:10px 12px;font-size:13px;line-height:1.45;color:var(--text);box-shadow:0 10px 30px rgba(0,0,0,.4);display:none}
 .xgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:14px;margin-bottom:16px}.xcol{border:1px solid var(--line);border-radius:var(--r);padding:8px;background:var(--panel2);min-height:200px;overflow:hidden}
 .xh{display:flex;justify-content:space-between;align-items:center;padding:2px 4px 8px;font-size:13px}.xh a{color:var(--amber);text-decoration:none;font-size:12px}
-.lwwrap>div[id]:not(.lwleg),.lwwrap .tv-lightweight-charts,.lwwrap .tv-lightweight-charts canvas{touch-action:pan-y}.lwz{display:inline-flex;gap:8px;margin-right:10px;vertical-align:middle}.lwz .mini{min-width:40px;min-height:36px;display:inline-flex;align-items:center;justify-content:center;font-size:16px}.lwleg{position:absolute;left:8px;top:4px;z-index:3;font-size:12px;pointer-events:none;line-height:1.5;max-width:calc(100% - 80px)}.lwhint{font-size:11px;margin-top:4px}
+.lwwrap>div[id]:not(.lwleg),.lwwrap .tv-lightweight-charts,.lwwrap .tv-lightweight-charts canvas{touch-action:pan-y}.lwwrap .tv-lightweight-charts tr>td:last-child,.lwwrap .tv-lightweight-charts tr>td:last-child canvas{touch-action:none}.lwz{display:inline-flex;gap:8px;margin-right:10px;vertical-align:middle}.lwz .mini{min-width:40px;min-height:36px;display:inline-flex;align-items:center;justify-content:center;font-size:16px}.lwleg{position:absolute;left:8px;top:4px;z-index:3;font-size:12px;pointer-events:none;line-height:1.5;max-width:calc(100% - 80px)}.lwhint{font-size:11px;margin-top:4px}
 tr.hi td{background:rgba(255,80,70,.06)}tr.hi td:first-child{box-shadow:inset 3px 0 #ff6b61}
 .imp{display:inline-block;min-width:64px;text-align:center;padding:1px 8px;border-radius:5px;font-size:12px;font-weight:650;letter-spacing:.2px}
 .imp-h{background:rgba(255,80,70,.18);color:#ff6b61;border:1px solid rgba(255,80,70,.45)}.imp-m{background:rgba(255,150,40,.16);color:#ffa040;border:1px solid rgba(255,150,40,.4)}
@@ -441,7 +441,20 @@ function lwChart(id,b){const LW=window.LightweightCharts,el=$(id),tr=recolor(b.t
   (window.__lw=window.__lw||{})[id]=ch;
   ch.timeScale().fitContent();requestAnimationFrame(()=>requestAnimationFrame(()=>ch.timeScale().fitContent()));
   el.addEventListener('dblclick',()=>ch.timeScale().fitContent());
-  let lastTap=0;el.addEventListener('touchend',e=>{const n=Date.now();if(n-lastTap<300&&e.changedTouches.length===1)ch.timeScale().fitContent();lastTap=n;},{passive:true});
+  // The chart library stretches the price axis only with a mouse drag, so a one-finger drag on the price axis is passed on as one.
+  let ax=null;const onAxis=t=>{const td=t&&t.closest&&t.closest('td');if(!td||td!==td.parentElement.lastElementChild)return null;const tb=td.closest('table');return td.parentElement===tb.rows[tb.rows.length-1]?null:td.querySelector('canvas:last-of-type')||t;};
+  const mouse=(tg,type,x,y,b)=>tg.dispatchEvent(new MouseEvent(type,{bubbles:true,cancelable:true,clientX:x,clientY:y,button:0,buttons:b,view:window}));
+  el.addEventListener('touchstart',e=>{if(e.touches.length!==1){if(ax){mouse(ax,'mouseup',0,0,0);ax=null;}return;}const tg=onAxis(e.target);if(!tg)return;const t=e.touches[0];ax=tg;mouse(ax,'mousedown',t.clientX,t.clientY,1);},{passive:true});
+  el.addEventListener('touchmove',e=>{if(!ax||e.touches.length!==1)return;const t=e.touches[0];mouse(ax,'mousemove',t.clientX,t.clientY,1);},{passive:true});
+  el.addEventListener('touchend',e=>{if(!ax)return;const t=e.changedTouches[0];mouse(ax,'mouseup',t.clientX,t.clientY,0);ax=null;},{passive:true});
+  el.addEventListener('touchcancel',()=>{if(ax){mouse(ax,'mouseup',0,0,0);ax=null;}},{passive:true});
+  // Double-tap resets the view. A pinch also ends with two quick finger lifts, so only count a real tap:
+  // one finger the whole time, barely moved, lifted quickly.
+  let lastTap=0,g=null;
+  el.addEventListener('touchstart',e=>{const t=e.touches[0];if(!g)g={multi:false,x:t.clientX,y:t.clientY,t:Date.now(),moved:false};if(e.touches.length>1)g.multi=true;},{passive:true});
+  el.addEventListener('touchmove',e=>{if(!g)return;if(e.touches.length>1)g.multi=true;const t=e.touches[0];if(Math.abs(t.clientX-g.x)>10||Math.abs(t.clientY-g.y)>10)g.moved=true;},{passive:true});
+  el.addEventListener('touchend',e=>{if(!g||e.touches.length>0)return;const tap=!g.multi&&!g.moved&&Date.now()-g.t<250;g=null;
+    if(!tap){lastTap=0;return;}const n=Date.now();if(n-lastTap<300){ch.timeScale().fitContent();lastTap=0;}else lastTap=n;},{passive:true});
   return ch;}
 function layout(u,h){const AX={gridcolor:css('--grid'),linecolor:css('--line'),zerolinecolor:css('--line')};
   const L={paper_bgcolor:css('--chart')||css('--panel'),plot_bgcolor:css('--chart')||css('--panel'),font:{color:css('--text'),family:'Segoe UI,Arial,sans-serif',size:12},margin:{l:56,r:18,t:10,b:34},
@@ -453,7 +466,7 @@ function renderBlock(b,charts){
   if(!b)return '';
   const title=b.title?`<div class="btitle">${esc(b.title)}</div>`:'';
   if(b.type==='grid')return `<div class="g">${b.blocks.map(x=>`<div>${renderBlock(x,charts)}</div>`).join('')}</div>`;
-  if(b.type==='chart'){const id='c'+(++pid);charts.push([id,b]);if(b.kind==='price'&&window.LightweightCharts)return `${title}<div class="lwwrap" style="position:relative"><div class="lwleg" id="${id}_l"></div><div id="${id}" style="height:${(b.h||320)+60}px"></div><div class="lwhint dim">${matchMedia('(pointer: coarse)').matches?'<span class="lwz"><span class="mini" data-lwz="in" aria-label="Zoom in">+</span><span class="mini" data-lwz="out" aria-label="Zoom out">&minus;</span><span class="mini" data-lwz="reset">Reset</span></span>Pinch or use + to zoom in, then swipe sideways to move.':'Scroll to zoom, drag to move, drag the price axis to stretch it, double-click to reset.'}</div></div>`;return `${title}<div id="${id}" style="height:${b.h||320}px"></div>`;}
+  if(b.type==='chart'){const id='c'+(++pid);charts.push([id,b]);if(b.kind==='price'&&window.LightweightCharts)return `${title}<div class="lwwrap" style="position:relative"><div class="lwleg" id="${id}_l"></div><div id="${id}" style="height:${(b.h||320)+60}px"></div><div class="lwhint dim">${matchMedia('(pointer: coarse)').matches?'<span class="lwz"><span class="mini" data-lwz="in" aria-label="Zoom in">+</span><span class="mini" data-lwz="out" aria-label="Zoom out">&minus;</span><span class="mini" data-lwz="reset">Reset</span></span>Pinch or + to zoom, swipe sideways to move, drag the price axis up or down to stretch it.':'Scroll to zoom, drag to move, drag the price axis to stretch it, double-click to reset.'}</div></div>`;return `${title}<div id="${id}" style="height:${b.h||320}px"></div>`;}
   if(b.type==='text')return `${title}<div class="txt${b.mono?' mono':''}">${esc(b.text)}</div>`;
   if(b.type==='embed')return `${title}<div style="display:flex;flex-wrap:wrap;gap:10px;margin:6px 0 14px">${b.items.filter(i=>String(i.src).startsWith('https://embed.polymarket.com/')).map(i=>`<iframe title="${esc(i.title||'')}" src="${esc(i.src)}" width="400" height="300" frameborder="0" scrolling="no" loading="lazy" referrerpolicy="no-referrer" style="max-width:100%;border-radius:10px"></iframe>`).join('')}</div>`;
   if(b.type==='xembed'){if(!b.handles.length)return '<div class="note">You are not following anyone yet. Add an account below.</div>';
