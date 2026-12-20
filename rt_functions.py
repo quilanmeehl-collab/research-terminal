@@ -6729,6 +6729,7 @@ def filter_page(t="", a="", raw="", **kw):
 
 # ------------------------------------------------------------------ WHATSNEW: release notes shown once after an update
 CHANGELOG = [
+    ["0.17.9", "2026-12-19", [("Discord posts", "The terminal can now post the weekly paper trading leaderboard (Fridays after the close) and member ideas the community likes into a Discord channel.", "LEADERS")]],
     ["0.17.8", "2026-12-19", [("Fairer leaderboard", "Paper accounts now follow stock splits, orders placed while the market is closed fill at the next day's opening price, and the board ranks accounts at least 7 days old that have traded 3 different stocks. Resets are shown.", "LEADERS"),
                               ("Safer community", "Names, shared lists and posts get a stronger filter. Talking about Venmo, Cash App or Telegram as companies is fine now; asking people to pay or message you still is not.", "IDEAS"),
                               ("Phone fixes", "Scorecard and lesson quizzes read properly on phones, index cards show names like S&P 500, the tour fits the phone layout, and a stretched chart can be dragged up and down. Reset or double tap fits it again.", "LEARN"),
@@ -7512,6 +7513,123 @@ def warm():
     threading.Thread(target=go, daemon=True).start()
 
 
+# ---------- Discord feed: the weekly paper leaderboard and hot member ideas, posted to one channel
+# Settings (settings.txt on the VPS): DISCORD_BOT_TOKEN + DISCORD_FEED_CHANNEL (channel id), or DISCORD_FEED_WEBHOOK instead.
+# Optional: DISCORD_HOT_LIKES (likes before an idea is posted, default 5).
+def discord_feed_on():
+    return bool(os.environ.get("DISCORD_FEED_WEBHOOK", "").strip() or (os.environ.get("DISCORD_BOT_TOKEN", "").strip() and os.environ.get("DISCORD_FEED_CHANNEL", "").strip()))
+
+
+def site_url(q=""):
+    base = os.environ.get("PUBLIC_URL", "").strip().rstrip("/") or "https://giggy-terminal.vercel.app"
+    return base + ("/?q=" + requests.utils.quote(q) if q else "")
+
+
+def discord_send(payload):
+    """Post one message. Mentions are always switched off so a member's text can never ping @everyone."""
+    payload = dict(payload, allowed_mentions={"parse": []})
+    hook = os.environ.get("DISCORD_FEED_WEBHOOK", "").strip()
+    for _ in range(2):
+        if hook:
+            if not re.match(r"^https://(discord\.com|discordapp\.com)/api/webhooks/\d+/[\w-]+$", hook):
+                raise ValueError("DISCORD_FEED_WEBHOOK does not look like a Discord webhook address.")
+            r = requests.post(hook, json=payload, timeout=20)
+        else:
+            tok, ch = os.environ.get("DISCORD_BOT_TOKEN", "").strip(), os.environ.get("DISCORD_FEED_CHANNEL", "").strip()
+            if not (tok and ch.isdigit()):
+                raise ValueError("Discord feed is not set up: add DISCORD_BOT_TOKEN and DISCORD_FEED_CHANNEL (or DISCORD_FEED_WEBHOOK) to settings.txt.")
+            r = requests.post(f"https://discord.com/api/v10/channels/{ch}/messages", json=payload, timeout=20,
+                              headers={"Authorization": "Bot " + tok, "User-Agent": "GiggysTerminal (https://giggy-terminal.vercel.app, 1.0)"})
+        if r.status_code == 429:
+            time.sleep(min(10.0, float((r.json() or {}).get("retry_after", 2))))
+            continue
+        if r.status_code >= 300:
+            raise ValueError(f"Discord said {r.status_code}: {r.text[:160]}")
+        return True
+    raise ValueError("Discord is rate limiting right now. Try again in a minute.")
+
+
+def discord_lb_payload():
+    b = _paper_board_read() or {}
+    rows = (b.get("rows") or [])[:10]
+    if not rows:
+        return None
+    medal = {0: "🥇", 1: "🥈", 2: "🥉"}
+    lines = [f"{medal.get(i, f'`{i + 1:>2}.`')} **{r['name']}**  {r['ret']:+.1f}%  (${r['val']:,.0f})  · biggest: {r['top']}" for i, r in enumerate(rows)]
+    return {"embeds": [{"title": "Weekly paper trading leaderboard", "url": site_url("LEADERS"), "color": 0xF5B544,
+                        "description": "\n".join(lines) + f"\n\nEveryone starts with $100,000 of pretend money. [Start trading]({site_url('PAPER')})",
+                        "footer": {"text": "Paper trading only, not real money or advice. Ranked by return since start or last reset."}}]}
+
+
+def discord_idea_payload(x):
+    emoji = {"Bullish": "🟢", "Bearish": "🔴", "Watching": "👀"}.get(x.get("v"), "💡")
+    return {"embeds": [{"title": f"{emoji} {x['t']} · {x.get('v', 'Idea')} idea by {x['name']}", "url": site_url(f"IDEAS {x['t']}"), "color": 0x5B8DEF,
+                        "description": x["text"][:600],
+                        "fields": [{"name": "Price when posted", "value": f"${x['px']:,.2f}" if x.get("px") else "-", "inline": True},
+                                   {"name": "Likes", "value": str(len(x.get("likes", []))), "inline": True}],
+                        "footer": {"text": "Member idea, not advice. Like or post your own on the terminal."}}]}
+
+
+def discord_jobs():
+    """Run from the background job loop. Friday after the close: weekly leaderboard. Any time: ideas that cross the like threshold (3 a day at most)."""
+    if not discord_feed_on():
+        return
+    hot = int(os.environ.get("DISCORD_HOT_LIKES", "5") or 5)
+    et = et_now()
+    with glock("discord_feed"):
+        st = _gread("discord_feed.json", {})
+        changed = False
+        wk = f"{et.isocalendar()[0]}-W{et.isocalendar()[1]:02d}"
+        if et.weekday() == 4 and (et.hour, et.minute) >= (16, 20) and st.get("lb_week") != wk:
+            pl = discord_lb_payload()
+            if pl:
+                discord_send(pl)
+            st["lb_week"], changed = wk, True
+        day = et.date().isoformat()
+        if st.get("day") != day:
+            st["day"], st["n_today"], changed = day, 0, True
+        cut = (dt.datetime.now() - dt.timedelta(days=3)).isoformat()
+        posted = set(st.get("ideas", []))
+        bn = banned()
+        for x in sorted(_ideas(), key=lambda x: x["ts"]):
+            if st["n_today"] >= 3:
+                break
+            if x["id"] in posted or x.get("hidden") or x.get("u") in bn or x["ts"] < cut or len(x.get("likes", [])) < hot:
+                continue
+            discord_send(discord_idea_payload(x))
+            posted.add(x["id"])
+            st["n_today"] += 1
+            changed = True
+        st["ideas"] = sorted(posted)[-500:]
+        if changed:
+            wjson(DATA / "discord_feed.json", st)
+
+
+@fn("discord", "Owner: Discord feed status and test posts", "DISCORD · DISCORD TEST · DISCORD LB", ticker=False, group="Owner", hidden=True)
+def discord_page(t="", a="", **kw):
+    if not is_owner():
+        raise ValueError("Only the site owner can use this page.")
+    ar = str(a or "").upper().split()
+    msg = ""
+    if ar[:1] == ["TEST"]:
+        discord_send({"content": "Test post from Giggy's Terminal. If you can read this, the feed works."})
+        msg = "Sent a test message."
+    elif ar[:1] == ["LB"]:
+        pl = discord_lb_payload()
+        if not pl:
+            raise ValueError("Nobody is on the leaderboard yet.")
+        discord_send(pl)
+        msg = "Posted the leaderboard now (the Friday post still happens)."
+    st = _gread("discord_feed.json", {})
+    how = "webhook" if os.environ.get("DISCORD_FEED_WEBHOOK", "").strip() else "bot" if discord_feed_on() else "off"
+    return {"title": "Discord feed", "sub": "Owner only",
+            "kpis": [{"l": "Feed", "v": how}, {"l": "Leaderboard last posted", "v": st.get("lb_week", "never")},
+                     {"l": "Ideas posted", "v": len(st.get("ideas", []))}, {"l": "Likes to post an idea", "v": os.environ.get("DISCORD_HOT_LIKES", "5") or "5"}],
+            "notes": ([msg] if msg else []) + ["The weekly leaderboard posts Friday after 4:20pm New York time. Ideas post when they reach the like count, at most 3 a day.",
+                      "Set it up in settings.txt: DISCORD_BOT_TOKEN and DISCORD_FEED_CHANNEL, or DISCORD_FEED_WEBHOOK. Restart the site after changing it."],
+            "blocks": [], "next": ["DISCORD TEST", "DISCORD LB", "LEADERS"], "source": "Discord API"}
+
+
 def check_alerts_once():
     if os.environ.get("RT_MODE", "").strip().lower() == "hosted":
         warm()
@@ -7522,6 +7640,10 @@ def check_alerts_once():
         paper_jobs()
     except Exception as e:
         loop_log("paper jobs", e)
+    try:
+        discord_jobs()
+    except Exception as e:
+        loop_log("discord feed", e)
     users = [None]
     ud = DATA / "users"
     if ud.exists():
