@@ -612,7 +612,7 @@ async def share_discord(request: Request):
     return {"ok": True}
 
 
-PREF_KEYS = {"look", "layout", "start", "chart_add", "compact", "strip", "news", "tz", "beginner"}
+PREF_KEYS = {"look", "layout", "start", "chart_add", "compact", "strip", "news", "tz", "beginner", "autorefresh"}
 
 
 def _prefs_file(request):
@@ -880,6 +880,11 @@ def _dispatch(name, params):
             F.track(name)
         except Exception:
             pass
+        if isinstance(out, dict):
+            try:
+                out["_mkt"] = 1 if F.market_open() else 0  # stock market really open (weekends, holidays and early closes counted)
+            except Exception:
+                pass
         if isinstance(out, dict) and box.get("t"):
             out["_asof"] = int(box["t"])
             if box.get("stale"):

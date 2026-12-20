@@ -6729,6 +6729,9 @@ def filter_page(t="", a="", raw="", **kw):
 
 # ------------------------------------------------------------------ WHATSNEW: release notes shown once after an update
 CHANGELOG = [
+    ["0.17.10", "2026-12-19", [("New phone home", "On phones, Home now opens with big tiles for what most people come for: look up a stock, practice trading, lessons and member ideas. New members also get a Start here checklist that ticks off as they go.", "LEARN"),
+                               ("Honest Live label", "Live now means the price itself is fresh: stocks only while the market is really open (holidays counted), futures marked Delayed 10 to 15 min, crypto live around the clock. Charts and quotes refresh every minute while the market is open (Settings to turn off), and a chart you have zoomed is left alone.", "NQ=F GP 1D"),
+                               ("Short phone guide", "Help on a phone is now a short guide written for the phone layout.", "HELP")]],
     ["0.17.9", "2026-12-19", [("Discord posts", "The terminal can now post the weekly paper trading leaderboard (Fridays after the close) and member ideas the community likes into a Discord channel.", "LEADERS")]],
     ["0.17.8", "2026-12-19", [("Fairer leaderboard", "Paper accounts now follow stock splits, orders placed while the market is closed fill at the next day's opening price, and the board ranks accounts at least 7 days old that have traded 3 different stocks. Resets are shown.", "LEADERS"),
                               ("Safer community", "Names, shared lists and posts get a stronger filter. Talking about Venmo, Cash App or Telegram as companies is fine now; asking people to pay or message you still is not.", "IDEAS"),

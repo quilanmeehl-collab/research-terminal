@@ -442,6 +442,7 @@ function lwChart(id,b){const LW=window.LightweightCharts,el=$(id),tr=recolor(b.t
   ch.timeScale().fitContent();requestAnimationFrame(()=>requestAnimationFrame(()=>ch.timeScale().fitContent()));
   // Free mode: once the price axis is stretched, auto-fit is off, so one finger can drag the chart up and down as well as sideways.
   // Reset or a double tap puts auto-fit back and lets the page scroll over the chart again.
+  ch.__el=el;
   ch.__free=on=>{const w=el.closest('.lwwrap');if(w)w.classList.toggle('lwfree',!!on);ch.applyOptions({handleScroll:{vertTouchDrag:!!on}});};
   ch.__reset=()=>{ch.timeScale().fitContent();for(let i=0;i<4;i++){try{ch.priceScale('right',i).applyOptions({autoScale:true});}catch(_){}}ch.__free(false);};
   el.addEventListener('dblclick',()=>ch.__reset());
@@ -454,6 +455,7 @@ function lwChart(id,b){const LW=window.LightweightCharts,el=$(id),tr=recolor(b.t
   el.addEventListener('touchcancel',()=>{if(ax){mouse(ax,'mouseup',0,0,0);ax=null;}},{passive:true});
   // Double-tap resets the view. A pinch also ends with two quick finger lifts, so only count a real tap:
   // one finger the whole time, barely moved, lifted quickly.
+  ['pointerdown','wheel','touchstart'].forEach(ev=>el.addEventListener(ev,()=>{el.dataset.touched=1;},{passive:true}));   // auto-refresh leaves a chart you have touched alone
   let lastTap=0,g=null;
   el.addEventListener('touchstart',e=>{const t=e.touches[0];if(!g)g={multi:false,x:t.clientX,y:t.clientY,t:Date.now(),moved:false};if(e.touches.length>1)g.multi=true;},{passive:true});
   el.addEventListener('touchmove',e=>{if(!g)return;if(e.touches.length>1)g.multi=true;const t=e.touches[0];if(Math.abs(t.clientX-g.x)>10||Math.abs(t.clientY-g.y)>10)g.moved=true;},{passive:true});
@@ -519,14 +521,15 @@ function mk(p){const el=document.createElement('div');el.className='panel';p.el=
 function closeView(p){p.el.remove();V=V.filter(x=>x!==p);if(V.length<2&&split){split=false;views.classList.remove('split');}if(!V.length)home();tabsBar();save();resize();}
 function resize(){setTimeout(()=>document.querySelectorAll('.js-plotly-plot').forEach(c=>Plotly.Plots.resize(c)),60);}
 function title(p,d){const n=NAME[p.fn]||p.fn;const tk=FN[p.fn]&&FN[p.fn].ticker?(d&&d.ctx||p.t):'';return (tk?tk+' · ':'')+n;}
-async function load(p){
+async function load(p){p.busy=true;setTimeout(()=>{p.busy=false;},20000);
   const body=p.el.querySelector('.pbody');p.el.querySelector('.t').textContent=title(p);
   if(!body.querySelector('table,.js-plotly-plot,form'))body.innerHTML='<span class="dim">Loading...</span>';else p.el.style.opacity=.6;
   let d;try{d=await call(p.fn,{t:p.t,a:p.a,raw:p.raw,...p.params});}catch(e){d={error:window.RT_HOSTED?'RuntimeError: Could not reach the server after 3 tries. It may be restarting or busy. Wait a few seconds and tap Refresh.':'Cannot reach the terminal. Is the black Research Terminal window still open?'};}
-  p.el.style.opacity=1;p.asof=d._asof||0;p.stale=!!d._stale;fresh(p);
+  p.busy=false;p.el.style.opacity=1;p.asof=d._asof||0;p.stale=!!d._stale;if(d._mkt!=null)MKT_OPEN=!!d._mkt;fresh(p);
   if(d.open_url){try{window.open(d.open_url,'_blank','noopener');}catch(e){}}
   if(d.redirect){p.fn=d.redirect;p.t=d.ctx||p.t;p.a='';setCtx(p.t);return load(p);}
   if(d.error){const soft=/^(ValueError|RuntimeError): /.test(d.error);body.innerHTML=soft?`<div class="note">${esc(d.error.replace(/^(ValueError|RuntimeError): /,''))}</div>`:`<div class="err">Something went wrong loading this. Click Refresh to try again.\n\n${esc(d.error)}</div>`;tabsBar();return;}
+  try{if(p.t&&FN[p.fn]&&FN[p.fn].ticker)startMark('stock');if(p.fn==='PAPER'&&/^(BUY|SELL)\b/i.test(p.a||''))startMark('trade');if(p.fn==='LEARN'&&/^ANSWER\b/i.test(p.a||''))startMark('lesson');}catch(_){}   // phone start-here checklist
   if(d.ctx){p.t=d.ctx;setCtx(d.ctx);}if(d.params)Object.assign(p.params,d.params);
   p.el.querySelector('.t').textContent=title(p,d);{const n_=(NAME[p.fn]||'').toLowerCase(),s_=(d.sub||'');p.el.querySelector('.sub').textContent=(s_.toLowerCase()===n_||n_.includes(s_.toLowerCase()))?'':s_;}
   const charts=[];let h='';
@@ -568,13 +571,59 @@ function toggleSplit(){split=!split;views.classList.toggle('split',split);
   if(!split&&V.length===2){V[0].el.remove();V=[V[1]];}
   tabsBar();save();resize();}
 function home(){V.forEach(x=>x.el.remove());V=[];views.classList.remove('split');split=false;
+  if(innerWidth<=820){phoneHome();return;}
   const cards=[['MKT','Market overview','Indices, futures, rates, currencies, commodities and sectors on one page.'],['SCR','Find ideas','Ready-made screens: cheap large caps, growth at a fair price, most shorted.'],
     ['ECO','Economy','Fed funds, inflation, jobs. The numbers that move the Nasdaq.'],['YCRV','Interest rates','The Treasury yield curve and how it has shifted.'],
     ['PORT','My portfolio','Value, profit and loss, risk, and how concentrated you are.'],['ALRT','Price alerts','Get a push on your phone when a price level is hit.'],
     ['HELP','New here? Read the guide','A short walkthrough of every screen, in plain English. Type /help any time.']];
   views.innerHTML=`<div class="home" style="grid-column:1/-1">${cards.map(c=>`<div class="card" data-run="${c[0]}"><b>${c[1]}</b><span>${c[2]}</span></div>`).join('')}</div>`;
   const p={fn:'MKT',t:'',a:'',params:{},raw:'',home:true};mk(p);views.appendChild(p.el);V=[p];load(p);tabsBar();}
-function help(){const p={fn:'HELP',t:'',a:'',params:{}};mk(p);views.querySelector('.home')?.remove();V.forEach(x=>x.el.remove());V=[p];split=false;views.classList.remove('split');views.appendChild(p.el);
+// ---------- Phone home: a start-here checklist for new people (until its 3 steps are done), then big tiles for what members come for
+const PI={search:'<path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/>',
+ cap:'<path d="M21.42 10.922a1 1 0 0 0-.019-1.838L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.832l8.57 3.908a2 2 0 0 0 1.66 0z"/><path d="M22 10v6"/><path d="M6 12.5V16a6 3 0 0 0 12 0v-3.5"/>',
+ bulb:'<path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/>',
+ trophy:'<path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/>',
+ done:'<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',todo:'<circle cx="12" cy="12" r="10"/>',chev:'<path d="m9 18 6-6-6-6"/>',
+ wallet:'<path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/>',
+ trend:'<path d="M16 7h6v6"/><path d="m22 7-8.5 8.5-5-5L2 17"/>'};
+const psv=(k,c='')=>`<svg class="vi ${c}" viewBox="0 0 24 24" aria-hidden="true">${PI[k]}</svg>`;
+function startGet(){try{return JSON.parse(localStorage.getItem('rt_start')||'{}')||{};}catch(e){return {};}}
+function startMark(k){const st=startGet();if(st[k])return;st[k]=1;try{localStorage.setItem('rt_start',JSON.stringify(st));}catch(e){}}
+function phoneHome(){const st=startGet(),n=['stock','trade','lesson'].filter(k=>st[k]).length,showList=n<3&&!st.hide;
+  const h=new Date().getHours(),hi=h<12?'Good morning':h<18?'Good afternoon':'Good evening';
+  const step=(k,cmd,title,todo,done)=>`<div class="vstep" data-run="${cmd}">${psv(st[k]?'done':'todo',st[k]?'ok':'no')}<div class="grow"><b>${title}</b><small>${st[k]?done:todo}</small></div>${psv('chev','no')}</div>`;
+  const tile=(cmd,ic,t,sub)=>`<div class="vtile" ${cmd?`data-run="${cmd}"`:'data-k="find"'}>${psv(ic)}<b>${t}</b><small>${sub}</small></div>`;
+  const beg=PREFS.beginner==='on';
+  views.innerHTML=`<div class="home vhome" style="grid-column:1/-1">
+   <div class="vhello"><h2>${hi}</h2><div>What do you want to do?</div></div>
+   ${showList?`<div class="vstart"><div class="vsh"><h3>Start here</h3><span class="mini" data-k="hide">Hide</span></div><div class="sub">Three quick things and you know your way around. ${n} of 3 done.</div>
+     <div class="vbar"><i style="width:${Math.max(4,n/3*100)}%"></i></div>
+     ${step('stock','AAPL DES','Look up a stock','Try Apple: price, chart, financials','Done. Search any company the same way.')}
+     ${step('trade','PAPER','Make a practice trade','You have $100,000 of pretend money','Done. Watch it on the leaderboard.')}
+     ${step('lesson','LEARN A1','Take lesson 1','2 minutes: what market cap means','Done. 15 more in Learn.')}
+     <div class="vtog" data-k="beg"><span><b>Explain every number</b><br><small>Plain-English notes under the numbers</small></span><span class="vsw${beg?' on':''}"></span></div></div>`:''}
+   <div class="vtiles vbig">${tile('','search','Look up a stock','Price, chart, financials, value')}${tile('PAPER','wallet','Practice trading','$100,000 of pretend money')}
+     ${tile('LEARN','cap','Learn the basics','16 short lessons with quizzes')}${tile('IDEAS','bulb','Member ideas','What people are watching')}</div>
+   <div class="vtiles">${tile('MKT','trend','Markets today','Indexes, sectors, rates')}${tile('LEADERS','trophy','Leaderboard','Who is up the most')}</div></div>`;
+  views.querySelector('.vhome').addEventListener('click',e=>{const k=e.target.closest('[data-k]')?.dataset.k;if(!k)return;e.stopPropagation();
+    if(k==='find'){const c=$('cmd');c.focus();c.scrollIntoView({block:'nearest'});}
+    if(k==='hide'){const s2=startGet();s2.hide=1;try{localStorage.setItem('rt_start',JSON.stringify(s2));}catch(_){}phoneHome();}
+    if(k==='beg'){savePref({beginner:PREFS.beginner==='on'?'off':'on'}).then(phoneHome);}});
+  const p={fn:'MKT',t:'',a:'',params:{},raw:'',home:true};mk(p);views.appendChild(p.el);V=[p];load(p);tabsBar();}
+function phoneHelp(){const p={fn:'HELP',t:'',a:'',params:{}};mk(p);V.forEach(x=>x.el.remove());V=[p];views.innerHTML='';views.appendChild(p.el);
+  const q=(t,b,cmd)=>`<div class="vq"><b>${t}</b><p>${b}</p>${cmd?`<span class="mini" data-run="${esc(cmd)}">${cmd.split('|')[1]||'Open'}</span>`.replace(/data-run="([^"|]*)\|[^"]*"/,'data-run="$1"'):''}</div>`;
+  p.el.querySelector('.t').textContent='How it works';
+  p.el.querySelector('.pbody').innerHTML=`<div class="vguide">
+   ${q('Find a company','Tap the search box at the top and type a name or ticker, like apple or NVDA. The tabs under its name switch between overview, chart, financials and value.','AAPL DES|Open Apple')}
+   ${q('The bottom bar','Home brings you back here. Markets is the big picture for today. Search jumps to the search box. Trade is paper trading. More has every other page.','')}
+   ${q('Practice trading','Everyone gets $100,000 of pretend money. Buy and sell real stocks at real prices and climb the leaderboard. Nothing real is at risk.','PAPER|Open paper trading')}
+   ${q('Learn as you go','Short lessons with a one-question check, each tied to a real page. Turn on Beginner mode in Settings and every number gets a plain-English note.','LEARN|Open lessons')}
+   ${q('Member ideas and lists','Post a bull or bear take on a stock, like the good ones, and copy watchlists other members share. Keep it clean: no ads, links or slurs.','IDEAS|Open ideas')}
+   ${q('Charts','Pinch or tap + to zoom, swipe sideways to move. Drag the price axis on the right to stretch prices, then drag the chart any way. Reset or double tap fits it again.','SPY GP|Open a chart')}
+   ${q('Is the price live?','The dot next to a page title says it: Live, Delayed (futures run 10 to 15 minutes behind) or Market closed. Charts and quotes refresh every minute while the market is open.','')}
+   ${q('Alerts','Price alerts go to your phone through the free ntfy app. Settings shows your private channel name and how to subscribe.','ALRT|Open alerts')}
+   <p class="dim" style="margin:14px 2px">Research and education only, not financial advice. On a computer, Help has the full guide with every page.</p></div>`;}
+function help(){if(innerWidth<=820)return phoneHelp();const p={fn:'HELP',t:'',a:'',params:{}};mk(p);views.querySelector('.home')?.remove();V.forEach(x=>x.el.remove());V=[p];split=false;views.classList.remove('split');views.appendChild(p.el);
   const T_=/^[A-Z0-9.^=&\/-]{1,20}$/.test(ctx||'')?ctx:'AAPL';const row=(a,b,c)=>`<tr><td>${a}</td><td>${b}</td><td class="try" data-run="${esc(c)}">try it</td></tr>`;
   const g=(a,b)=>`<tr><td>${a}</td><td>${b}</td></tr>`;
   p.el.querySelector('.pbody').innerHTML=`<div class="guide">
@@ -687,13 +736,31 @@ function applyStrips(){$('strip').style.display=PREFS.strip==='off'?'none':'';if
 async function savePref(o){Object.assign(PREFS,o);applyStrips();try{await fetch('/api/prefs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(o)});}catch(e){}}
 function etOpen(){const f=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short',hour:'numeric',minute:'numeric',hour12:false}).formatToParts(new Date());
   const g=k=>(f.find(x=>x.type===k)||{}).value;const wd=g('weekday'),m=(+g('hour')%24)*60+(+g('minute'));return !['Sat','Sun'].includes(wd)&&m>=570&&m<960;}
+let MKT_OPEN=null;   // from the server: is the US stock market really open (holidays and early closes included)
+function etParts(){const f=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short',hour:'numeric',minute:'numeric',hour12:false}).formatToParts(new Date());
+  const g=k=>(f.find(x=>x.type===k)||{}).value;return {wd:g('weekday'),m:(+g('hour')%24)*60+(+g('minute'))};}
+function futOpen(){const {wd,m}=etParts();if(wd==='Sat')return false;if(wd==='Sun')return m>=1080;if(wd==='Fri')return m<1020;return !(m>=1020&&m<1080);}   // CME: Sun 6pm to Fri 5pm, daily 5 to 6pm break
+function fxOpen(){const {wd,m}=etParts();if(wd==='Sat')return false;if(wd==='Sun')return m>=1020;if(wd==='Fri')return m<1020;return true;}
+function kindOf(p){const t=(p.t||'').toUpperCase();if(/=F$/.test(t))return 'fut';if(/-USD$/.test(t))return 'crypto';if(/=X$/.test(t))return 'fx';if(/^\^/.test(t))return 'index';return t?'stock':'page';}
 function fresh(p){const el=p.el&&p.el.querySelector('.fresh');if(!el)return;if(!p.asof){el.style.display='none';return;}
   const s_=Math.max(0,Math.round(Date.now()/1000-p.asof)),age=s_<90?s_+'s ago':s_<5400?Math.round(s_/60)+' min ago':Math.round(s_/3600)+' h ago';
-  let cls='',txt='';if(p.stale){cls='stale';txt='Delayed: source not answering, showing data from '+age;}
-  else if(!etOpen()){cls='';txt='Market closed · updated '+age;}
+  const k=kindOf(p),stockOpen=MKT_OPEN==null?etOpen():MKT_OPEN;let cls='',txt='',tip='';
+  if(p.stale){cls='stale';txt='Delayed: source not answering, showing data from '+age;}
+  else if(k==='fut'){if(futOpen()){cls='old';txt='Delayed 10 to 15 min · updated '+age;tip='Free futures prices from Yahoo run about 10 to 15 minutes behind the exchange.';}else{txt='Futures closed · updated '+age;}}
+  else if(k==='crypto'){cls=s_<180?'live':'old';txt=(s_<180?'Live':'Delayed')+' · '+age;tip='Crypto trades around the clock.';}
+  else if(k==='fx'){if(fxOpen()){cls=s_<300?'live':'old';txt=(s_<300?'Live':'Delayed')+' · '+age;}else txt='Currency markets closed · updated '+age;}
+  else if(!stockOpen){txt='Market closed · updated '+age;}
+  else if(k==='index'){cls='old';txt='Delayed a few min · updated '+age;tip='Free index levels can run a few minutes behind.';}
   else if(s_<180){cls='live';txt='Live · '+age;}else{cls='old';txt='Delayed · '+age;}
   el.className='fresh '+cls;el.innerHTML='<span class="dot"></span>'+esc(txt);el.style.display='';
-  el.title='When this page last got fresh data. Prices come from Yahoo: US stocks are close to real time, futures and some indexes can lag 10 to 15 minutes. Tap Refresh to update.';}
+  el.title=(tip?tip+' ':'')+'Shows how fresh this page is. US stock prices from Yahoo are close to real time during the session. Pages with charts and quotes refresh on their own every minute while the market is open (Settings to turn off).';}
+// Auto-refresh: chart, quote and market pages reload every 60 s while their market is open and the tab is visible.
+// A chart you have zoomed, moved or stretched is left alone so the view does not jump.
+const AUTO_FN=new Set(['GP','DES','MKT','WL','TAPE','QUOTE','GEX','FLOW','UVOL','SCR','BREADTH']);
+setInterval(()=>{if(document.hidden||PREFS.autorefresh==='off')return;
+  (typeof V!=='undefined'?V:[]).forEach(p=>{if(!p.el||!p.el.isConnected||!AUTO_FN.has(p.fn)||p.busy||p.el.querySelector('[data-touched]')||p.el.contains(document.activeElement)&&/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName))return;
+    const k=kindOf(p),open_=k==='fut'?futOpen():k==='crypto'?true:k==='fx'?fxOpen():(MKT_OPEN==null?etOpen():MKT_OPEN);
+    if(!open_||Date.now()/1000-(p.asof||0)<55)return;try{load(p);}catch(e){}});},60000);
 async function panelImage(p){try{if(p.lw&&p.lw[0])return p.lw[0].takeScreenshot().toDataURL('image/png');
   const g=p.el.querySelector('.js-plotly-plot');if(g)return await Plotly.toImage(g,{format:'png',width:1100,height:Math.max(360,g.offsetHeight)});}catch(e){}return '';}
 async function shareDiscord(p,btn){const note=prompt('Post this to the Discord server. Add a short comment (optional):','');if(note===null)return;
@@ -714,6 +781,7 @@ function settings(){if(V.length===1&&V[0].fn==='SETTINGS')return;window.__prevVi
   <div class="row"><span>Menu</span><select id="s_layout">${opt([['side','Sidebar (shrinks to icons)'],['top','Menu bar across the top']],LAYOUT)}</select></div>
   <div class="row"><span>When I open the terminal</span><select id="s_start">${opt(starts,PREFS.start||'last')}</select></div>
   <div class="row"><span>Charts open with</span><select id="s_add">${opt(adds,PREFS.chart_add||'')}</select></div>
+  <div class="row"><span>Auto-refresh</span><select id="s_auto">${opt([['on','On: charts and quotes update every minute while the market is open'],['off','Off: only when I tap Refresh']],PREFS.autorefresh||'on')}</select></div>
   <div class="row"><span>Beginner mode</span><select id="s_beg">${opt([['off','Off'],['on','On: explain every number and page']],PREFS.beginner||'off')}</select><span class="dim">Tip: tap or hover any underlined label for its meaning.</span></div>
   <div class="row"><span>Moving price strip</span><select id="s_strip">${opt([['on','Show'],['off','Hide']],PREFS.strip||'on')}</select></div>
   <div class="row"><span>Headline crawl</span><select id="s_news">${opt([['on','Show'],['off','Hide']],PREFS.news||'on')}</select></div>
@@ -740,6 +808,7 @@ function settings(){if(V.length===1&&V[0].fn==='SETTINGS')return;window.__prevVi
   $('s_look').onchange=e=>{$('look').value=e.target.value;$('look').onchange({target:e.target});m1.textContent='Saved.';};
   $('s_start').onchange=e=>{savePref({start:e.target.value});m1.textContent='Saved. This is what opens next time.';};
   $('s_add').onchange=e=>{savePref({chart_add:e.target.value});m1.textContent='Saved. New charts open with this.';};
+  $('s_auto').onchange=e=>savePref({autorefresh:e.target.value});
   $('s_beg').onchange=e=>{savePref({beginner:e.target.value});m1.textContent=e.target.value==='on'?'Beginner mode on. Pages now explain themselves.':'Beginner mode off.';};
   $('s_strip').onchange=e=>{savePref({strip:e.target.value});m1.textContent='Saved.';if(e.target.value!=='off')tick();};
   $('s_news').onchange=e=>{savePref({news:e.target.value});newsKey='';m1.textContent='Saved.';if(e.target.value!=='off')tick();};
@@ -856,7 +925,7 @@ document.addEventListener('click',e=>{const cs=e.target.closest('[data-csv]');if
 window.addEventListener('scroll',closeMenus,{passive:true});
 document.addEventListener('click',e=>{const z=e.target.closest('[data-lwz]');if(!z)return;e.stopPropagation();
   const w=z.closest('.lwwrap');const id=w&&w.querySelector('div[id^="c"]:not(.lwleg)')?.id;const ch=id&&window.__lw&&window.__lw[id];if(!ch)return;const ts=ch.timeScale();
-  if(z.dataset.lwz==='reset'){ch.__reset();return;}const r=ts.getVisibleLogicalRange();if(!r)return;const span=r.to-r.from,to=r.to;
+  if(z.dataset.lwz==='reset'){ch.__reset();return;}if(ch.__el)ch.__el.dataset.touched=1;const r=ts.getVisibleLogicalRange();if(!r)return;const span=r.to-r.from,to=r.to;
   const ns=z.dataset.lwz==='in'?Math.max(10,span*0.6):span/0.6;ts.setVisibleLogicalRange({from:to-ns,to});},true);
 document.addEventListener('submit',e=>{const f=e.target.closest('form.form');if(!f)return;e.preventDefault();
   const pe=f.closest('.panel');const p=V.find(q=>q.el===pe);let c=f.dataset.cmd.replace('{t}',(p&&p.t)||ctx||'');
@@ -939,7 +1008,22 @@ section.main{padding:6px 6px calc(88px + env(safe-area-inset-bottom))!important}
 .mday{margin:14px 2px 4px;font-weight:600;color:var(--amber);font-size:14px}
 .mev{display:flex;gap:10px;align-items:center;padding:10px 12px;border:1px solid var(--line);border-radius:14px;background:rgba(255,255,255,.04);margin-bottom:6px}
 .mev .tm{color:var(--dim);font-size:12px;width:74px;flex:none;display:flex;flex-direction:column;gap:5px;align-items:flex-start}.mev .tm .imp .imp{font-size:11px}.mev .mini{flex:none;padding:7px 10px}.mev .ev{flex:1;font-size:14px;color:var(--text);min-width:0}.mev .ev small{display:block;color:var(--dim);font-size:12px}.mev .imp{flex:none}
-.midea .who{color:var(--dim);font-size:12px;font-weight:400}.mcard .mt .who{color:var(--dim);font-size:12px;font-weight:400;margin-left:4px}.mq{font-weight:600;font-size:15px;line-height:1.4;margin:2px 2px 10px}.mcard>.ma{margin-top:8px}.midea .txt{margin-top:6px;font-size:14px;line-height:1.45;color:var(--body)}
+.midea .who{color:var(--dim);font-size:12px;font-weight:400}.vi{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.vhome{display:block!important}.vhello{margin:4px 2px 12px}.vhello h2{margin:0;font-size:24px}.vhello div{color:var(--dim);font-size:14px;margin-top:2px}
+.vstart{padding:16px;border-radius:22px;background:linear-gradient(160deg,rgba(255,255,255,.10),rgba(255,255,255,.03));border:1px solid rgba(255,255,255,.14);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);margin-bottom:12px}
+.vsh{display:flex;justify-content:space-between;align-items:center}.vstart h3{margin:0;font-size:19px}.vstart .sub{color:var(--dim);font-size:14px;margin:2px 0 10px}
+.vstep{display:flex;align-items:center;gap:12px;padding:12px 4px;border-top:1px solid rgba(255,255,255,.08);cursor:pointer}
+.vstep b{display:block;font-size:15px}.vstep small{color:var(--dim);font-size:13px}.vstep .grow{flex:1}.vstep .vi.ok{color:#5fd39a}.vstep .vi.no{color:var(--dim)}
+.vbar{height:6px;border-radius:9px;background:rgba(255,255,255,.08);margin:4px 0 10px;overflow:hidden}.vbar i{display:block;height:100%;background:var(--amber);border-radius:9px}
+.vtog{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px;padding:12px;border-radius:14px;background:rgba(0,0,0,.25);font-size:14px;cursor:pointer}.vtog small{color:var(--dim)}
+.vsw{width:46px;height:28px;border-radius:99px;background:rgba(255,255,255,.18);position:relative;flex:none;transition:background .2s}.vsw:after{content:'';position:absolute;left:3px;top:3px;width:22px;height:22px;border-radius:50%;background:#fff;transition:left .2s}
+.vsw.on{background:var(--amber)}.vsw.on:after{left:21px}
+.vtiles{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}
+.vtile{padding:14px;border-radius:18px;background:linear-gradient(160deg,rgba(255,255,255,.09),rgba(255,255,255,.025));border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);cursor:pointer}
+.vtile .vi{color:var(--amber);margin-bottom:8px;display:block}.vtile b{display:block;font-size:15px}.vtile small{color:var(--dim);font-size:12.5px;line-height:1.35;display:block;margin-top:3px}
+.vbig .vtile{padding:18px 16px;min-height:118px}.vbig .vtile .vi{width:28px;height:28px}.vbig .vtile b{font-size:17px}
+.vguide .vq{padding:14px 2px;border-bottom:1px solid var(--line)}.vguide .vq b{font-size:16px}.vguide .vq p{margin:4px 0 8px;color:var(--body);font-size:14.5px;line-height:1.5}
+.mcard .mt .who{color:var(--dim);font-size:12px;font-weight:400;margin-left:4px}.mq{font-weight:600;font-size:15px;line-height:1.4;margin:2px 2px 10px}.mcard>.ma{margin-top:8px}.midea .txt{margin-top:6px;font-size:14px;line-height:1.45;color:var(--body)}
 .mtab{position:fixed;left:0;right:0;bottom:0;z-index:50;display:flex;justify-content:space-around;padding:8px 6px calc(8px + env(safe-area-inset-bottom));background:rgba(12,14,28,.97);border-top:1px solid rgba(255,255,255,.12)}
 .mtab div{display:flex;flex-direction:column;align-items:center;gap:3px;font-size:11px;color:var(--dim);cursor:pointer;min-width:58px;padding:4px 0}
 .mtab div.on{color:var(--amber)}.mtab svg{width:24px;height:24px;stroke:currentColor;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
