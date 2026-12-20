@@ -150,7 +150,7 @@ tr:last-child td{border-bottom:none}
 #glpop{position:fixed;z-index:90;max-width:300px;background:var(--panel2);border:1px solid var(--amber);border-radius:8px;padding:10px 12px;font-size:13px;line-height:1.45;color:var(--text);box-shadow:0 10px 30px rgba(0,0,0,.4);display:none}
 .xgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:14px;margin-bottom:16px}.xcol{border:1px solid var(--line);border-radius:var(--r);padding:8px;background:var(--panel2);min-height:200px;overflow:hidden}
 .xh{display:flex;justify-content:space-between;align-items:center;padding:2px 4px 8px;font-size:13px}.xh a{color:var(--amber);text-decoration:none;font-size:12px}
-.lwleg{position:absolute;left:8px;top:4px;z-index:3;font-size:12px;pointer-events:none;line-height:1.5;max-width:calc(100% - 80px)}.lwhint{font-size:11px;margin-top:4px}
+.lwwrap>div[id]:not(.lwleg),.lwwrap .tv-lightweight-charts,.lwwrap .tv-lightweight-charts canvas{touch-action:pan-y}.lwz{display:inline-flex;gap:8px;margin-right:10px;vertical-align:middle}.lwz .mini{min-width:40px;min-height:36px;display:inline-flex;align-items:center;justify-content:center;font-size:16px}.lwleg{position:absolute;left:8px;top:4px;z-index:3;font-size:12px;pointer-events:none;line-height:1.5;max-width:calc(100% - 80px)}.lwhint{font-size:11px;margin-top:4px}
 tr.hi td{background:rgba(255,80,70,.06)}tr.hi td:first-child{box-shadow:inset 3px 0 #ff6b61}
 .imp{display:inline-block;min-width:64px;text-align:center;padding:1px 8px;border-radius:5px;font-size:12px;font-weight:650;letter-spacing:.2px}
 .imp-h{background:rgba(255,80,70,.18);color:#ff6b61;border:1px solid rgba(255,80,70,.45)}.imp-m{background:rgba(255,150,40,.16);color:#ffa040;border:1px solid rgba(255,150,40,.4)}
@@ -438,6 +438,7 @@ function lwChart(id,b){const LW=window.LightweightCharts,el=$(id),tr=recolor(b.t
       if(k==='ohlc'&&last.open!=null){const up=last.close>=last.open;return `<b>${esc(n)}</b> O <span class="${up?'up':'dn'}">${nf(last.open,2)}</span> H <span class="${up?'up':'dn'}">${nf(last.high,2)}</span> L <span class="${up?'up':'dn'}">${nf(last.low,2)}</span> C <span class="${up?'up':'dn'}">${nf(last.close,2)}</span>`;}
       return last.value==null?'':`<span class="dim">${esc(n)}</span> ${fmtv(last.value)}`;}).filter(Boolean);leg.innerHTML=out.join('&nbsp;&nbsp; ');};
   ch.subscribeCrosshairMove(show);show(null);
+  (window.__lw=window.__lw||{})[id]=ch;
   ch.timeScale().fitContent();requestAnimationFrame(()=>requestAnimationFrame(()=>ch.timeScale().fitContent()));
   el.addEventListener('dblclick',()=>ch.timeScale().fitContent());
   let lastTap=0;el.addEventListener('touchend',e=>{const n=Date.now();if(n-lastTap<300&&e.changedTouches.length===1)ch.timeScale().fitContent();lastTap=n;},{passive:true});
@@ -452,7 +453,7 @@ function renderBlock(b,charts){
   if(!b)return '';
   const title=b.title?`<div class="btitle">${esc(b.title)}</div>`:'';
   if(b.type==='grid')return `<div class="g">${b.blocks.map(x=>`<div>${renderBlock(x,charts)}</div>`).join('')}</div>`;
-  if(b.type==='chart'){const id='c'+(++pid);charts.push([id,b]);if(b.kind==='price'&&window.LightweightCharts)return `${title}<div class="lwwrap" style="position:relative"><div class="lwleg" id="${id}_l"></div><div id="${id}" style="height:${(b.h||320)+60}px"></div><div class="lwhint dim">${matchMedia('(pointer: coarse)').matches?'Pinch to zoom, swipe sideways to move, double-tap to reset.':'Scroll to zoom, drag to move, drag the price axis to stretch it, double-click to reset.'}</div></div>`;return `${title}<div id="${id}" style="height:${b.h||320}px"></div>`;}
+  if(b.type==='chart'){const id='c'+(++pid);charts.push([id,b]);if(b.kind==='price'&&window.LightweightCharts)return `${title}<div class="lwwrap" style="position:relative"><div class="lwleg" id="${id}_l"></div><div id="${id}" style="height:${(b.h||320)+60}px"></div><div class="lwhint dim">${matchMedia('(pointer: coarse)').matches?'<span class="lwz"><span class="mini" data-lwz="in" aria-label="Zoom in">+</span><span class="mini" data-lwz="out" aria-label="Zoom out">&minus;</span><span class="mini" data-lwz="reset">Reset</span></span>Pinch or use + to zoom in, then swipe sideways to move.':'Scroll to zoom, drag to move, drag the price axis to stretch it, double-click to reset.'}</div></div>`;return `${title}<div id="${id}" style="height:${b.h||320}px"></div>`;}
   if(b.type==='text')return `${title}<div class="txt${b.mono?' mono':''}">${esc(b.text)}</div>`;
   if(b.type==='embed')return `${title}<div style="display:flex;flex-wrap:wrap;gap:10px;margin:6px 0 14px">${b.items.filter(i=>String(i.src).startsWith('https://embed.polymarket.com/')).map(i=>`<iframe title="${esc(i.title||'')}" src="${esc(i.src)}" width="400" height="300" frameborder="0" scrolling="no" loading="lazy" referrerpolicy="no-referrer" style="max-width:100%;border-radius:10px"></iframe>`).join('')}</div>`;
   if(b.type==='xembed'){if(!b.handles.length)return '<div class="note">You are not following anyone yet. Add an account below.</div>';
@@ -830,6 +831,10 @@ async function checkNew(){try{const d=await call('whatsnew',{});if(!d.releases||
 function closeMenus(){document.querySelectorAll('nav .grp.open').forEach(g=>g.classList.remove('open'));}
 document.addEventListener('click',e=>{const cs=e.target.closest('[data-csv]');if(cs){csv(cs.dataset.csv);return;}const gh=e.target.closest('nav .gh');if(gh&&document.body.classList.contains('rail')){const g=gh.parentNode;g.classList.toggle('open');try{localStorage.setItem('rt_railopen',JSON.stringify([...document.querySelectorAll('nav .grp.open')].map(x=>x.dataset.g)));}catch(_){}return;}if(gh&&document.body.classList.contains('topnav')){const g=gh.parentNode,was=g.classList.contains('open');closeMenus();if(!was){const r=gh.getBoundingClientRect(),m=g.querySelector('.gm');m.style.top=(r.bottom+4)+'px';m.style.left=Math.max(8,Math.min(r.left,innerWidth-248))+'px';g.classList.add('open');}return;}closeMenus();},true);
 window.addEventListener('scroll',closeMenus,{passive:true});
+document.addEventListener('click',e=>{const z=e.target.closest('[data-lwz]');if(!z)return;e.stopPropagation();
+  const w=z.closest('.lwwrap');const id=w&&w.querySelector('div[id^="c"]:not(.lwleg)')?.id;const ch=id&&window.__lw&&window.__lw[id];if(!ch)return;const ts=ch.timeScale();
+  if(z.dataset.lwz==='reset'){ts.fitContent();return;}const r=ts.getVisibleLogicalRange();if(!r)return;const span=r.to-r.from,to=r.to;
+  const ns=z.dataset.lwz==='in'?Math.max(10,span*0.6):span/0.6;ts.setVisibleLogicalRange({from:to-ns,to});},true);
 document.addEventListener('submit',e=>{const f=e.target.closest('form.form');if(!f)return;e.preventDefault();
   const pe=f.closest('.panel');const p=V.find(q=>q.el===pe);let c=f.dataset.cmd.replace('{t}',(p&&p.t)||ctx||'');
   new FormData(f).forEach((v,k)=>{c=c.replace('{'+k+'}',String(v).trim()||'-');});c=c.replace(/(\s+-)+\s*$/,'');
