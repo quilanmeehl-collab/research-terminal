@@ -7321,6 +7321,7 @@ def filter_page(t="", a="", raw="", **kw):
 
 # ------------------------------------------------------------------ WHATSNEW: release notes shown once after an update
 CHANGELOG = [
+    ["0.17.18", "2026-12-20", [("Menu remembers what you closed", "Opening \"more\" or pinning a page no longer pops other menu groups (like Markets) back open.", "")]],
     ["0.17.17", "2026-12-20", [("Smoother menu", "The extra pages in each menu group now open from a quiet \"5 more\" line, show under a thin divider, and close with \"Show less\" at the bottom.", "")]],
     ["0.17.16", "2026-12-20", [("A tidier menu you can pin", "The menu now has five groups: Markets, Research, Macro, Community and Portfolio. Each shows the everyday pages first, with the rest under More. Tap the star next to any page to pin it to the top (up to 6). Help is at the bottom of the menu.", "")]],
     ["0.17.15", "2026-12-20", [("Market map", "A new Market map page shows every stock as a box: bigger box, bigger company; green is up, red is down. Switch between the S&P 500, the Nasdaq 100 and your own stocks (watchlists and paper trades). Tap a sector to zoom in, tap a stock to open it. On a computer, the home page shows the S&P 500 map too.", "MAP")]],
