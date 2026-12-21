@@ -7522,6 +7522,7 @@ def filter_page(t="", a="", raw="", **kw):
 
 # ------------------------------------------------------------------ WHATSNEW: release notes shown once after an update
 CHANGELOG = [
+    ["0.18.7", "2026-12-21", [("Daily Discord update", "The Discord feed is now one post each trading day after the close: the top of the paper leaderboard and the ideas members liked most. An idea needs at least 3 likes to be shared.", "")]],
     ["0.18.6", "2026-12-21", [("The new phone layout is now standard", "On a phone you now get the new layout by default: tabs along the bottom, your watchlist on Home, and stocks that slide up as a sheet. Prefer the old one? Open Settings and set Phone layout to Classic. Computer layout is unchanged.", "SETTINGS")]],
     ["0.18.5", "2026-12-21", [("Cleaner lists on your phone", "In the new phone layout, tables like Peers, Earnings, Estimates, Seasonality, Insiders and Holders are now simple rows: the name on the left, the number that matters and a green or red pill on the right. Tap a row for the rest. On a stock, More now opens a sheet of pages instead of stretching the tab row.", "")]],
     ["0.18.4", "2026-12-21", [("Put your watchlist in your order", "In the new phone layout, tap Edit above your watchlist, then hold the grip on the right of a row and slide it up or down. The order is saved to your account and the price strip follows it.", "")]],
@@ -8328,11 +8329,26 @@ def warm():
     threading.Thread(target=go, daemon=True).start()
 
 
-# ---------- Discord feed: the weekly paper leaderboard and hot member ideas, posted to one channel
+# ---------- Discord feed: one daily post with the paper leaderboard and the ideas members liked, sent to one or more channels
 # Settings (settings.txt on the VPS): DISCORD_BOT_TOKEN + DISCORD_FEED_CHANNEL (channel id), or DISCORD_FEED_WEBHOOK instead.
-# Optional: DISCORD_HOT_LIKES (likes before an idea is posted, default 5).
+# Both DISCORD_FEED_CHANNEL and DISCORD_FEED_WEBHOOK take several values separated by commas, one per server.
+# Optional: DISCORD_HOT_LIKES (likes an idea needs before it is broadcast, default 3).
+def _feed_targets():
+    hooks = [h for h in re.split(r"[,\s]+", os.environ.get("DISCORD_FEED_WEBHOOK", "").strip()) if h]
+    tok = os.environ.get("DISCORD_BOT_TOKEN", "").strip()
+    chans = [c for c in re.split(r"[,\s]+", os.environ.get("DISCORD_FEED_CHANNEL", "").strip()) if c] if tok else []
+    return [("hook", h) for h in hooks] + [("bot", c) for c in chans]
+
+
 def discord_feed_on():
-    return bool(os.environ.get("DISCORD_FEED_WEBHOOK", "").strip() or (os.environ.get("DISCORD_BOT_TOKEN", "").strip() and os.environ.get("DISCORD_FEED_CHANNEL", "").strip()))
+    return bool(_feed_targets())
+
+
+def discord_hot_likes():
+    try:
+        return max(1, int(os.environ.get("DISCORD_HOT_LIKES", "3") or 3))
+    except ValueError:
+        return 3
 
 
 def site_url(q=""):
@@ -8340,21 +8356,17 @@ def site_url(q=""):
     return base + ("/?q=" + requests.utils.quote(q) if q else "")
 
 
-def discord_send(payload):
-    """Post one message. Mentions are always switched off so a member's text can never ping @everyone."""
-    payload = dict(payload, allowed_mentions={"parse": []})
-    hook = os.environ.get("DISCORD_FEED_WEBHOOK", "").strip()
+def _discord_post(kind, where, payload):
     for _ in range(2):
-        if hook:
-            if not re.match(r"^https://(discord\.com|discordapp\.com)/api/webhooks/\d+/[\w-]+$", hook):
-                raise ValueError("DISCORD_FEED_WEBHOOK does not look like a Discord webhook address.")
-            r = requests.post(hook, json=payload, timeout=20)
+        if kind == "hook":
+            if not re.match(r"^https://(discord\.com|discordapp\.com)/api/webhooks/\d+/[\w-]+$", where):
+                raise ValueError("A DISCORD_FEED_WEBHOOK value does not look like a Discord webhook address.")
+            r = requests.post(where, json=payload, timeout=20)
         else:
-            tok, ch = os.environ.get("DISCORD_BOT_TOKEN", "").strip(), os.environ.get("DISCORD_FEED_CHANNEL", "").strip()
-            if not (tok and ch.isdigit()):
-                raise ValueError("Discord feed is not set up: add DISCORD_BOT_TOKEN and DISCORD_FEED_CHANNEL (or DISCORD_FEED_WEBHOOK) to settings.txt.")
-            r = requests.post(f"https://discord.com/api/v10/channels/{ch}/messages", json=payload, timeout=20,
-                              headers={"Authorization": "Bot " + tok, "User-Agent": "GiggysTerminal (https://giggy-terminal.vercel.app, 1.0)"})
+            if not where.isdigit():
+                raise ValueError("A DISCORD_FEED_CHANNEL value is not a channel ID (numbers only).")
+            r = requests.post(f"https://discord.com/api/v10/channels/{where}/messages", json=payload, timeout=20,
+                              headers={"Authorization": "Bot " + os.environ.get("DISCORD_BOT_TOKEN", "").strip(), "User-Agent": "GiggysTerminal (https://giggy-terminal.vercel.app, 1.0)"})
         if r.status_code == 429:
             time.sleep(min(10.0, float((r.json() or {}).get("retry_after", 2))))
             continue
@@ -8364,85 +8376,128 @@ def discord_send(payload):
     raise ValueError("Discord is rate limiting right now. Try again in a minute.")
 
 
-def discord_lb_payload():
+def discord_send(payload):
+    """Post one message to every channel that is set up. Mentions are always switched off so a member's text can never ping anyone.
+    Returns how many channels took it; raises only when none did."""
+    payload = dict(payload, allowed_mentions={"parse": []})
+    tg = _feed_targets()
+    if not tg:
+        raise ValueError("Discord feed is not set up: add DISCORD_BOT_TOKEN and DISCORD_FEED_CHANNEL (or DISCORD_FEED_WEBHOOK) to settings.txt.")
+    ok, err = 0, None
+    for kind, where in tg:
+        try:
+            _discord_post(kind, where, payload)
+            ok += 1
+        except Exception as e:
+            err = e
+            loop_log("discord channel", e)
+    if not ok:
+        raise err
+    return ok
+
+
+def discord_lb_payload(n=10, title="Paper trading leaderboard"):
     b = _paper_board_read() or {}
-    rows = (b.get("rows") or [])[:10]
+    rows = (b.get("rows") or [])[:n]
     if not rows:
         return None
-    medal = {0: "🥇", 1: "🥈", 2: "🥉"}
-    lines = [f"{medal.get(i, f'`{i + 1:>2}.`')} **{r['name']}**  {r['ret']:+.1f}%  (${r['val']:,.0f})  · biggest: {r['top']}" for i, r in enumerate(rows)]
-    return {"embeds": [{"title": "Weekly paper trading leaderboard", "url": site_url("LEADERS"), "color": 0xF5B544,
+    lines = [f"`{i + 1:>2}.` **{r['name']}**  {r['ret']:+.1f}%  (${r['val']:,.0f})  · biggest: {r['top']}" for i, r in enumerate(rows)]
+    return {"embeds": [{"title": title, "url": site_url("LEADERS"), "color": 0xF5B544,
                         "description": "\n".join(lines) + f"\n\nEveryone starts with $100,000 of pretend money. [Start trading]({site_url('PAPER')})",
                         "footer": {"text": "Paper trading only, not real money or advice. Ranked by return since start or last reset."}}]}
 
 
 def discord_idea_payload(x):
-    emoji = {"Bullish": "🟢", "Bearish": "🔴", "Watching": "👀"}.get(x.get("v"), "💡")
-    return {"embeds": [{"title": f"{emoji} {x['t']} · {x.get('v', 'Idea')} idea by {x['name']}", "url": site_url(f"IDEAS {x['t']}"), "color": 0x5B8DEF,
+    return {"embeds": [{"title": f"{x['t']} · {x.get('v', 'Idea')} idea by {x['name']}", "url": site_url(f"IDEAS {x['t']}"), "color": 0x5B8DEF,
                         "description": x["text"][:600],
                         "fields": [{"name": "Price when posted", "value": f"${x['px']:,.2f}" if x.get("px") else "-", "inline": True},
                                    {"name": "Likes", "value": str(len(x.get("likes", []))), "inline": True}],
                         "footer": {"text": "Member idea, not advice. Like or post your own on the terminal."}}]}
 
 
+def discord_liked_ideas(posted=(), limit=3, days=7):
+    """Ideas worth broadcasting: enough likes, from the last week, not hidden, not from a banned member, not sent before. Most liked first."""
+    hot, bn = discord_hot_likes(), banned()
+    cut = (dt.datetime.now() - dt.timedelta(days=days)).isoformat()
+    L = [x for x in _ideas() if x["id"] not in posted and not x.get("hidden") and x.get("u") not in bn and x["ts"] >= cut and len(x.get("likes", [])) >= hot]
+    return sorted(L, key=lambda x: (-len(x.get("likes", [])), x["ts"]))[:limit]
+
+
+def discord_daily_payload(ideas=None, friday=False):
+    """The one daily post: top of the leaderboard, then any ideas that earned their likes. None when there is nothing to say."""
+    rows = ((_paper_board_read() or {}).get("rows") or [])[:10 if friday else 5]
+    ideas = discord_liked_ideas() if ideas is None else ideas
+    if not rows and not ideas:
+        return None
+    parts = []
+    if rows:
+        parts.append("**" + ("This week's final standings" if friday else "Leaderboard") + "**\n" +
+                     "\n".join(f"`{i + 1:>2}.` **{r['name']}**  {r['ret']:+.1f}%  (${r['val']:,.0f})" for i, r in enumerate(rows)))
+    if ideas:
+        out = []
+        for x in ideas:
+            since = ""
+            try:
+                now = paper_price(x["t"])
+                if now and x.get("px"):
+                    since = f" · {(now / x['px'] - 1) * 100:+.1f}% since posted"
+            except Exception:
+                pass
+            n = len(x.get("likes", []))
+            text = " ".join(str(x.get("text", "")).split())
+            out.append(f"**{x['t']}** {x.get('v', 'Idea')} by {x['name']} · {n} like{'s' if n != 1 else ''}{since}\n> {text[:220]}{'...' if len(text) > 220 else ''}")
+        parts.append("**Ideas members liked**\n" + "\n\n".join(out))
+    parts.append(f"[Open the leaderboard]({site_url('LEADERS')}) · [Read and like ideas]({site_url('IDEAS')})")
+    return {"embeds": [{"title": "Giggy's Terminal: daily update", "url": site_url(), "color": 0xF5B544, "description": "\n\n".join(parts)[:3900],
+                        "footer": {"text": "Paper trading with pretend money. Member ideas are opinions, not advice."}}]}
+
+
 def discord_jobs():
-    """Run from the background job loop. Friday after the close: weekly leaderboard. Any time: ideas that cross the like threshold (3 a day at most)."""
+    """Run from the background job loop. Every trading day after the close: one post with the leaderboard and the ideas that reached the like count."""
     if not discord_feed_on():
         return
-    hot = int(os.environ.get("DISCORD_HOT_LIKES", "5") or 5)
     et = et_now()
+    day = et.date().isoformat()
+    if not _trading_day(et.date()) or (et.hour, et.minute) < (16, 20):
+        return
     with glock("discord_feed"):
         st = _gread("discord_feed.json", {})
-        changed = False
-        wk = f"{et.isocalendar()[0]}-W{et.isocalendar()[1]:02d}"
-        if et.weekday() == 4 and (et.hour, et.minute) >= (16, 20) and st.get("lb_week") != wk:
-            pl = discord_lb_payload()
-            if pl:
-                discord_send(pl)
-            st["lb_week"], changed = wk, True
-        day = et.date().isoformat()
-        if st.get("day") != day:
-            st["day"], st["n_today"], changed = day, 0, True
-        cut = (dt.datetime.now() - dt.timedelta(days=3)).isoformat()
+        if st.get("daily") == day:
+            return
         posted = set(st.get("ideas", []))
-        bn = banned()
-        for x in sorted(_ideas(), key=lambda x: x["ts"]):
-            if st["n_today"] >= 3:
-                break
-            if x["id"] in posted or x.get("hidden") or x.get("u") in bn or x["ts"] < cut or len(x.get("likes", [])) < hot:
-                continue
-            discord_send(discord_idea_payload(x))
-            posted.add(x["id"])
-            st["n_today"] += 1
-            changed = True
-        st["ideas"] = sorted(posted)[-500:]
-        if changed:
-            wjson(DATA / "discord_feed.json", st)
+        ideas = discord_liked_ideas(posted)
+        pl = discord_daily_payload(ideas, friday=et.weekday() == 4)
+        if pl:
+            discord_send(pl)
+            posted.update(x["id"] for x in ideas)
+            st["last_sent"] = day
+        st["daily"], st["ideas"] = day, sorted(posted)[-500:]
+        wjson(DATA / "discord_feed.json", st)
 
 
-@fn("discord", "Owner: Discord feed status and test posts", "DISCORD · DISCORD TEST · DISCORD LB", ticker=False, group="Owner", hidden=True)
+@fn("discord", "Owner: Discord feed status and test posts", "DISCORD · DISCORD TEST · DISCORD DAILY", ticker=False, group="Owner", hidden=True)
 def discord_page(t="", a="", **kw):
     if not is_owner():
         raise ValueError("Only the site owner can use this page.")
     ar = str(a or "").upper().split()
     msg = ""
     if ar[:1] == ["TEST"]:
-        discord_send({"content": "Test post from Giggy's Terminal. If you can read this, the feed works."})
-        msg = "Sent a test message."
-    elif ar[:1] == ["LB"]:
-        pl = discord_lb_payload()
+        n = discord_send({"content": "Test post from Giggy's Terminal. If you can read this, the feed works."})
+        msg = f"Sent a test message to {n} channel{'s' if n != 1 else ''}."
+    elif ar[:1] in (["DAILY"], ["LB"]):
+        pl = discord_daily_payload()
         if not pl:
-            raise ValueError("Nobody is on the leaderboard yet.")
-        discord_send(pl)
-        msg = "Posted the leaderboard now (the Friday post still happens)."
+            raise ValueError("Nothing to post yet: nobody is on the leaderboard and no idea has enough likes.")
+        n = discord_send(pl)
+        msg = f"Posted today's update now to {n} channel{'s' if n != 1 else ''} (the scheduled post still happens)."
     st = _gread("discord_feed.json", {})
-    how = "webhook" if os.environ.get("DISCORD_FEED_WEBHOOK", "").strip() else "bot" if discord_feed_on() else "off"
+    tg = _feed_targets()
     return {"title": "Discord feed", "sub": "Owner only",
-            "kpis": [{"l": "Feed", "v": how}, {"l": "Leaderboard last posted", "v": st.get("lb_week", "never")},
-                     {"l": "Ideas posted", "v": len(st.get("ideas", []))}, {"l": "Likes to post an idea", "v": os.environ.get("DISCORD_HOT_LIKES", "5") or "5"}],
-            "notes": ([msg] if msg else []) + ["The weekly leaderboard posts Friday after 4:20pm New York time. Ideas post when they reach the like count, at most 3 a day.",
-                      "Set it up in settings.txt: DISCORD_BOT_TOKEN and DISCORD_FEED_CHANNEL, or DISCORD_FEED_WEBHOOK. Restart the site after changing it."],
-            "blocks": [], "next": ["DISCORD TEST", "DISCORD LB", "LEADERS"], "source": "Discord API"}
+            "kpis": [{"l": "Channels", "v": len(tg) or "off"}, {"l": "Last daily post", "v": st.get("last_sent", "never")},
+                     {"l": "Ideas broadcast", "v": len(st.get("ideas", []))}, {"l": "Likes an idea needs", "v": discord_hot_likes()}],
+            "notes": ([msg] if msg else []) + ["One post every trading day after 4:20pm New York time: the top 5 on the leaderboard (top 10 on Fridays) and up to 3 ideas that reached the like count. Ideas with fewer likes are never sent.",
+                      "Set it up in settings.txt: DISCORD_BOT_TOKEN and DISCORD_FEED_CHANNEL, or DISCORD_FEED_WEBHOOK. Separate several channels or webhooks with commas. Change the like count with DISCORD_HOT_LIKES. Restart the site after changing it."],
+            "blocks": [], "next": ["DISCORD TEST", "DISCORD DAILY", "LEADERS"], "source": "Discord API"}
 
 
 def check_alerts_once():
