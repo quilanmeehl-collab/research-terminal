@@ -6910,6 +6910,9 @@ def sheet(t="", **kw):
               ("52-week range", f"{m['lo']:,.0f} to {m['hi']:,.0f}" if m.get("lo") and m.get("hi") and m["hi"] >= 20 else (f"{m['lo']:.2f} to {m['hi']:.2f}" if m.get("lo") and m.get("hi") else None)),
               ("Volume", _big(vol)), ("Net debt / EBITDA", "net cash" if nd is not None and nd < 0 else (f"{nd:.1f}x" if nd is not None else None)), ("Next earnings", ed),
               ("Dividend yield", f"{m['dy']:.2f}%" if m.get("dy") else None), ("Sector", m.get("sector"))]
+        f2 = lambda v: None if v is None else (f"{v:,.0f}" if abs(v) >= 1000 else f"{v:,.2f}")
+        op, dh, dl, pc, a50, a200 = (num(i.get(k_)) for k_ in ("regularMarketOpen", "dayHigh", "dayLow", "regularMarketPreviousClose", "fiftyDayAverage", "twoHundredDayAverage"))
+        st += [("Open", f2(op)), ("Day range", f"{f2(dl)} to {f2(dh)}" if dl and dh else None), ("Previous close", f2(pc)), ("50-day average", f2(a50)), ("200-day average", f2(a200))]
         out["stats"] = [{"l": a_, "v": b_} for a_, b_ in st if b_][:6]
     except Exception as e:
         loop_log("sheet stats", e)
@@ -7511,6 +7514,7 @@ def filter_page(t="", a="", raw="", **kw):
 
 # ------------------------------------------------------------------ WHATSNEW: release notes shown once after an update
 CHANGELOG = [
+    ["0.18.2", "2026-12-21", [("New phone layout fixes", "In the new phone layout: the bottom tabs now respond to taps (they were dead), every page for a stock or index (options, gamma, flow, estimates, filings and the rest) is one tap away at the bottom of its sheet, and the full chart is a clean full-screen view with one bar for the time range, indicators, chart type and a tools menu, plus a button to get back out.", "")]],
     ["0.18.1", "2026-12-21", [("New phone layout: Trade and Community", "With the new phone layout turned on in Settings: the Trade tab shows your account value, rank, cash, positions, orders and history, with a + button for a quick practice trade. Community is a feed of member ideas with how each call has done, a leaderboard, and a + button to post. Add or remove watchlist stocks right from Home.", "SETTINGS")]],
     ["0.18.0", "2026-12-21", [("New phone layout (beta)", "On a phone, open Settings and turn on \"New phone layout (beta)\". Tap any stock and it slides up as a sheet: big price, a clean chart you can press and slide on, key numbers, your scorecard, your paper position, what members think, and one-tap paper Buy and Sell. Home shows your watchlist as simple rows, and a new Markets tab has index cards, sector moves and prediction odds. Computer layout is unchanged.", "SETTINGS")]],
     ["0.17.20", "2026-12-21", [("Phone clean-up", "On a phone, financial statements now show the numbers next to each line (long labels wrap instead of pushing the numbers off screen). Title bars stay on one line, chart indicator chips scroll sideways in one row, the pop-up explanations close when you scroll, and Settings and lesson buttons no longer run off the edge.", "AAPL FA")]],
