@@ -6665,6 +6665,205 @@ def _ideas():
     return _gread("ideas.json", [])
 
 
+# ------------------------------------------------------------------ MAP: market heatmap (S&P 500, Nasdaq 100, my stocks)
+HEAT_SP_URL = "https://raw.githubusercontent.com/datasets/s-and-p-500-companies/main/data/constituents.csv"
+HEAT_NDX_URL = "https://en.wikipedia.org/wiki/Nasdaq-100"
+NDX_FALLBACK = ("ADBE AMD ABNB ALNY GOOGL GOOG AMZN AEP AMGN ADI AAPL AMAT APP ARM ASML ALAB ADSK ADP AXON BKR BKNG AVGO CDNS CTAS CSCO CCEP CMCSA CEG CPRT CRWV "
+                "COST CRWD CSX DDOG DXCM FANG DASH EA EXC FAST FER FTNT GEHC GILD HON IDXX INTC INTU ISRG KDP KLAC KHC LRCX LIN LITE MAR MRVL MELI META MCHP MU MSFT "
+                "MSTR MDLZ MPWR MNST NBIS NFLX NVDA NXPI ORLY ODFL PCAR PLTR PANW PAYX PYPL PDD PEP QCOM REGN RKLB ROP ROST SNDK STX SHOP SBUX SNPS TMUS TTWO TER "
+                "TSLA TXN TRI VRTX WMT WBD WDC WDAY XEL").split()
+HEAT_DUP = {"GOOG", "FOX", "NWS"}  # second share classes: Yahoo gives the whole company's value for both, so keep one
+HEAT_SECT = {"Information Technology": "Technology", "Technology": "Technology", "Communication Services": "Communication", "Consumer Discretionary": "Consumer Cyclical",
+             "Consumer Cyclical": "Consumer Cyclical", "Consumer Staples": "Consumer Defensive", "Consumer Defensive": "Consumer Defensive", "Health Care": "Healthcare",
+             "Healthcare": "Healthcare", "Financials": "Financial", "Financial Services": "Financial", "Industrials": "Industrials", "Energy": "Energy",
+             "Utilities": "Utilities", "Real Estate": "Real Estate", "Materials": "Materials", "Basic Materials": "Materials"}
+
+
+def heat_lists():
+    """S&P 500 members with their sectors, and Nasdaq 100 members. Refreshed weekly, kept on disk."""
+    def load():
+        out = {"sp": {}, "ndx": []}
+        r = requests.get(HEAT_SP_URL, timeout=20, headers=UA)
+        r.raise_for_status()
+        import io as _io
+        df = pd.read_csv(_io.StringIO(r.text))
+        for _, row in df.iterrows():
+            t_ = str(row["Symbol"]).strip().upper().replace(".", "-")
+            out["sp"][t_] = {"n": str(row.get("Security", t_)), "s": HEAT_SECT.get(str(row.get("GICS Sector", "")), "Other")}
+        try:
+            import io as _io
+            h = requests.get(HEAT_NDX_URL, timeout=20, headers={"User-Agent": "Mozilla/5.0 (research-terminal)"}).text
+            for tb in pd.read_html(_io.StringIO(h)):
+                col = next((c for c in tb.columns if str(c).strip().lower() in ("ticker", "symbol")), None)
+                if col is not None and 90 <= len(tb) <= 110:
+                    out["ndx"] = [str(x).strip().upper().replace(".", "-") for x in tb[col]]
+                    break
+        except Exception as e:
+            loop_log("map ndx list", e)
+        if not out["ndx"]:
+            out["ndx"] = list(NDX_FALLBACK)
+        return out
+    return cached(("heat_lists",), 7 * 86400, load, disk=True, swr=30 * 86400)
+
+
+def heat_meta_read():
+    return _gread("heat_meta.json", {})
+
+
+def heat_meta_fill(tickers, limit=12):
+    """Look up company value (as shares, so it follows the price), sector and name for tickers that are missing or older than a week."""
+    meta = heat_meta_read()
+    now = time.time()
+    todo = [t_ for t_ in tickers if now - meta.get(t_, {}).get("at", 0) > 7 * 86400][:limit]
+    if not todo:
+        return 0
+    got = {}
+    for t_ in todo:
+        try:
+            i = info(t_)
+            cap, px = num(i.get("marketCap")), num(i.get("currentPrice")) or num(i.get("regularMarketPrice")) or num(i.get("previousClose"))
+            got[t_] = {"sh": cap / px if cap and px else None, "s": HEAT_SECT.get(i.get("sector") or "", "Other"),
+                       "n": i.get("shortName") or i.get("longName") or t_, "at": now}
+        except Exception as e:
+            got[t_] = {**meta.get(t_, {}), "at": now - 6 * 86400}  # try again in a day
+            loop_log(f"map meta {t_}", e)
+    with glock("heat_meta"):
+        meta = heat_meta_read()
+        meta.update(got)
+        wjson(DATA / "heat_meta.json", meta)
+    return len(got)
+
+
+def heat_jobs():
+    """Background: fill company values for the S&P 500 and Nasdaq 100, a dozen per run."""
+    if time.time() - S.CACHE.get(("heat_job",), (0, 0))[0] < 50:
+        return
+    S.CACHE[("heat_job",)] = (time.time(), 0)
+    L = heat_lists()
+    uni = [t_ for t_ in list(L["sp"]) + L["ndx"] if t_ not in HEAT_DUP]
+    heat_meta_fill(list(dict.fromkeys(uni)), limit=12)
+
+
+def _heat_color(c):
+    """Red to grey to green, full color at 3%, like the usual market maps."""
+    if c is None:
+        return "#3a3d46"
+    x = max(-1.0, min(1.0, c / 3.0))
+    base, up, dn = (65, 69, 84), (48, 204, 90), (246, 53, 56)
+    tgt = up if x > 0 else dn
+    a = abs(x) ** 0.8
+    return "#%02x%02x%02x" % tuple(int(base[i] + (tgt[i] - base[i]) * a) for i in range(3))
+
+
+def heat_build(which, limit=None):
+    L = heat_lists()
+    meta = heat_meta_read()
+    if which == "NDX":
+        uni, title = [t_ for t_ in L["ndx"] if t_ not in HEAT_DUP], "Nasdaq 100"
+    elif which == "MY":
+        mine = []
+        try:
+            mine += list(wl_all())
+        except Exception:
+            pass
+        try:
+            p = paper_read(uid()) if uid() else paper_read()
+            mine += list((p or {}).get("pos", {}))
+        except Exception:
+            pass
+        uni = [t_ for t_ in dict.fromkeys(x.upper() for x in mine) if paper_ok_ticker(t_)][:80]
+        title = "My stocks"
+        heat_meta_fill(uni, limit=15)
+        meta = heat_meta_read()
+    else:
+        uni, title = [t_ for t_ in L["sp"] if t_ not in HEAT_DUP], "S&P 500"
+    if not uni:
+        return {"title": title, "rows": [], "sect": [], "ready": 0, "of": 0}
+    c = closes(uni, "5d")
+    rows = []
+    for t_ in uni:
+        m_ = meta.get(t_, {})
+        if t_ not in c.columns or not m_.get("sh"):
+            continue
+        col = c[t_].dropna()
+        if len(col) < 2:
+            continue
+        last, prev = float(col.iloc[-1]), float(col.iloc[-2])
+        sp = L["sp"].get(t_, {})
+        rows.append({"t": t_, "n": sp.get("n") or m_.get("n") or t_, "s": sp.get("s") or m_.get("s") or "Other",
+                     "cap": m_["sh"] * last, "chg": (last / prev - 1) * 100 if prev else None, "px": last})
+    rows.sort(key=lambda r: -r["cap"])
+    if limit:
+        rows = rows[:limit]
+    sect = {}
+    for r in rows:
+        d = sect.setdefault(r["s"], [0.0, 0.0])
+        d[0] += r["cap"]
+        d[1] += r["cap"] * (r["chg"] or 0)
+    sl = sorted(({"s": k_, "cap": v[0], "chg": v[1] / v[0] if v[0] else None} for k_, v in sect.items()), key=lambda x: -x["cap"])
+    return {"title": title, "rows": rows, "sect": sl, "ready": len(rows), "of": len(uni)}
+
+
+def heat_chart(H, h=640):
+    rows, sl = H["rows"], H["sect"]
+    root = H["title"]
+    tot = sum(r["cap"] for r in rows) or 1
+    totchg = sum(r["cap"] * (r["chg"] or 0) for r in rows) / tot
+    sg = lambda v: "" if v is None else f"{'+' if v >= 0 else '−'}{abs(v):.2f}%"
+    ids = [root] + ["S:" + x["s"] for x in sl] + [r["t"] for r in rows]
+    labels = [root] + [x["s"] for x in sl] + [r["t"] for r in rows]
+    parents = [""] + [root] * len(sl) + ["S:" + r["s"] for r in rows]
+    values = [0] + [0] * len(sl) + [round(r["cap"]) for r in rows]
+    chg = [totchg] + [x["chg"] for x in sl] + [r["chg"] for r in rows]
+    names = [root] + [x["s"] for x in sl] + [r["n"] for r in rows]
+    return {"type": "chart", "kind": "heat", "h": h, "title": "",
+            "traces": [{"type": "treemap", "ids": ids, "labels": labels, "parents": parents, "values": values, "branchvalues": "remainder",
+                        "marker": {"colors": [_heat_color(x) for x in chg], "line": {"width": 1, "color": "#0b0d14"}, "pad": {"t": 22, "l": 2, "r": 2, "b": 2}},
+                        "customdata": [[sg(x), n_] for x, n_ in zip(chg, names)],
+                        "texttemplate": "<b>%{label}</b><br>%{customdata[0]}", "textposition": "middle center",
+                        "hovertemplate": "<b>%{label}</b> %{customdata[1]}<br>%{customdata[0]}<extra></extra>",
+                        "textfont": {"color": "#ffffff", "family": "Inter, Segoe UI, Arial"}, "insidetextfont": {"color": "#ffffff"},
+                        "outsidetextfont": {"color": "#e8eaf0", "size": 12}, "pathbar": {"visible": True, "thickness": 22},
+                        "tiling": {"pad": 1}, "root": {"color": "rgba(0,0,0,0)"}, "sort": True}],
+            "layout": {"margin": {"l": 0, "r": 0, "t": 0, "b": 0}, "paper_bgcolor": "rgba(0,0,0,0)"}}
+
+
+@fn("map", "Market map: every stock as a box sized by company value and colored by today's move. S&P 500, Nasdaq 100 or your own stocks",
+    "MAP · MAP NDX · MAP MY", ticker=False, group="Markets")
+def market_map(t="", a="", **kw):
+    ar = args(a)
+    which = ar[0] if ar and ar[0] in ("SP", "NDX", "MY", "HOME") else "SP"
+    if which == "MY" and hosted() and not uid():
+        raise ValueError("Sign in to see a map of your own stocks.")
+    H = heat_build("SP" if which == "HOME" else which, limit=150 if which == "HOME" else None)
+    rows = H["rows"]
+    out = {"title": "MAP", "sub": H["title"] + " market map", "set_a": "" if which in ("SP", "HOME") else which,
+           "next": [x for x in ("MAP", "MAP NDX", "MAP MY") if x != ("MAP" if which in ("SP", "HOME") else "MAP " + which)] + ["MKT", "BREADTH"],
+           "source": "Prices from Yahoo (close to real time in the session). Company values from Yahoo, refreshed weekly. S&P 500 list and sectors: datasets/s-and-p-500-companies (GICS). Nasdaq 100 list: Wikipedia."}
+    out["sect"] = [{"s": x["s"], "chg": x["chg"]} for x in H["sect"]]
+    if not rows:
+        if which == "MY":
+            out.update(kpis=[], notes=["Add stocks to a watchlist or make a practice trade, and they show up here."], blocks=[])
+        else:
+            out.update(kpis=[], notes=["The map is being built: company values load in the background, a dozen a minute. Check back in a few minutes."], blocks=[])
+        return out
+    up_ = sum(1 for r in rows if (r["chg"] or 0) > 0)
+    dn_ = sum(1 for r in rows if (r["chg"] or 0) < 0)
+    best = max(H["sect"], key=lambda x: x["chg"] or -99)
+    worst = min(H["sect"], key=lambda x: x["chg"] if x["chg"] is not None else 99)
+    mover = max(rows, key=lambda r: abs(r["chg"] or 0))
+    out["kpis"] = [kpi("Up / down", f"{up_} / {dn_}", "text")] + ([kpi("Best sector", f"{best['s']} {best['chg']:+.2f}%", "text"),
+                   kpi("Worst sector", f"{worst['s']} {worst['chg']:+.2f}%", "text")] if len(H["sect"]) > 1 else []) + [kpi("Biggest mover", f"{mover['t']} {mover['chg']:+.2f}%", "text")]
+    notes = ["Box size is the company's value, color is the move since the last close. Tap a sector to zoom in, tap the name at the top to go back, tap a stock to open it."]
+    if not market_open():
+        notes.append("The market is closed, so this shows the last session's moves.")
+    if H["ready"] < H["of"] and which != "MY":
+        notes.append(f"{H['ready']} of {H['of']} companies loaded so far. The rest fill in over the next few minutes.")
+    out["notes"] = notes
+    out["blocks"] = [heat_chart(H, h=380 if which == "HOME" else 660)]
+    return out
+
+
 def _today_mood():
     """S&P 500 and Nasdaq 100 day moves (via SPY and QQQ) for the greeting line."""
     def load():
@@ -7122,6 +7321,7 @@ def filter_page(t="", a="", raw="", **kw):
 
 # ------------------------------------------------------------------ WHATSNEW: release notes shown once after an update
 CHANGELOG = [
+    ["0.17.15", "2026-12-20", [("Market map", "A new Market map page shows every stock as a box: bigger box, bigger company; green is up, red is down. Switch between the S&P 500, the Nasdaq 100 and your own stocks (watchlists and paper trades). Tap a sector to zoom in, tap a stock to open it. On a computer, the home page shows the S&P 500 map too.", "MAP")]],
     ["0.17.14", "2026-12-20", [("Clearer page labels after hours", "On a stock page outside regular hours, the label in the title bar now shows the session pill (like the moon for Overnight) and says the price is the last close, instead of \"updated 0s ago\".", "")]],
     ["0.17.13", "2026-12-20", [("Market session at a glance", "A small pill shows whether US stocks are in Market open, Pre-market, After hours, Overnight or Market closed. On a stock, outside regular hours you also see the last close time, the after-hours or pre-market price, and how Nasdaq futures are moving right now.", "AAPL DES")]],
     ["0.17.12", "2026-12-20", [("A home page that changes every day", "Home now opens with how the market is doing today, your paper account and leaderboard rank, your next lesson with your streak, and the top member idea this week. Tap any card to jump in.", "HOME"),
@@ -8046,6 +8246,10 @@ def check_alerts_once():
         discord_jobs()
     except Exception as e:
         loop_log("discord feed", e)
+    try:
+        heat_jobs()
+    except Exception as e:
+        loop_log("map values", e)
     users = [None]
     ud = DATA / "users"
     if ud.exists():
