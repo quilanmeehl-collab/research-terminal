@@ -1539,6 +1539,11 @@ body.m2 .m2last.show~.m2fab,body.m2.haslast .m2fab{bottom:calc(146px + env(safe-
 #m2act .go{all:unset;box-sizing:border-box;display:block;width:100%;text-align:center;padding:15px 0;border-radius:999px;font-weight:700;font-size:16px;cursor:pointer;margin-top:16px;background:#f5b942;color:#1d1405}
 #m2act .x{all:unset;display:block;width:100%;text-align:center;padding:14px 0 0;color:#9aa3b8;font-size:14px;cursor:pointer}
 .m2rows.edit .m2row .r{display:none}.m2rows:not(.edit) .m2row .m2x{display:none}
+.m2rows:not(.edit) .m2row .m2grip{display:none}
+.m2grip{flex:0 0 44px;height:44px;margin-right:-8px;display:flex;align-items:center;justify-content:center;touch-action:none;cursor:grab;-webkit-user-select:none;user-select:none}
+.m2grip svg{width:22px;height:22px;fill:none;stroke:#9aa3b8;stroke-width:2;stroke-linecap:round}
+.m2row.drag{position:relative;z-index:5;background:#1a2032;border-radius:14px;border-bottom-color:transparent;box-shadow:0 10px 28px rgba(0,0,0,.5);padding-left:10px;padding-right:10px;margin:0 -10px;transition:none}
+.m2rows.edit .m2row{cursor:default}
 body.m2[data-m2fn="GP"] .top,body.m2[data-m2fn="GP"] .stripwrap{display:none!important}
 
 /* full-screen chart mode */
@@ -1601,7 +1606,7 @@ function buildTabs(){const tb=document.querySelector('.mtab'),I=window.ICN;if(!t
   [900,2500].forEach(ms=>setTimeout(()=>{if(m2on()&&!tb.querySelector('[data-n="Community"]'))buildTabs();},ms));}
 
 // ----- Home: daily cards, then your watchlist as plain rows
-function rowsHTML(q){return q.map(x=>`<div class="m2row" data-sheet="${esc(x.t)}" role="button"><span class="m2av">${av(/[\^=.\-]/.test(x.t)?(x.name||x.t):x.t)}</span><span class="mg"><b>${esc(/[\^=.\-]/.test(x.t)&&x.name?x.name:x.t)}</b><small>${esc(/[\^=.\-]/.test(x.t)&&x.name?x.t.replace(/^\^/,''):(x.name||''))}</small></span><span class="r"><b>${x.last==null?'':nf(x.last,2)}</b><small class="${cls(x.chg)}">${sg(x.chg)}</small></span><button class="m2x" data-m2rm="${esc(x.t)}">Remove</button></div>`).join('');}
+function rowsHTML(q){return q.map(x=>`<div class="m2row" data-sheet="${esc(x.t)}" role="button"><span class="m2av">${av(/[\^=.\-]/.test(x.t)?(x.name||x.t):x.t)}</span><span class="mg"><b>${esc(/[\^=.\-]/.test(x.t)&&x.name?x.name:x.t)}</b><small>${esc(/[\^=.\-]/.test(x.t)&&x.name?x.t.replace(/^\^/,''):(x.name||''))}</small></span><span class="r"><b>${x.last==null?'':nf(x.last,2)}</b><small class="${cls(x.chg)}">${sg(x.chg)}</small></span><button class="m2x" data-m2rm="${esc(x.t)}">Remove</button><span class="m2grip" role="button" aria-label="Hold and slide to move ${esc(x.t)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9h14M5 15h14"/></svg></span></div>`).join('');}
 async function m2Home(){setTab('Home',false);
   views.innerHTML=`<div class="home vhome m2home" style="grid-column:1/-1">${todayShell()}
     <div class="m2sec"><h2>Watchlist</h2><span style="display:flex;align-items:center"><span class="mini" data-m2="wledit" role="button">Edit</span><button class="m2ib" data-m2="wl" aria-label="Add a stock">${sv('plus')}</button></span></div>
@@ -1846,7 +1851,26 @@ function install(){
     if(m2on()&&!(a||'').trim()){if(fn==='PAPER'){sheetClose(true);return trade();}if(fn==='IDEAS'){sheetClose(true);return comm('Ideas');}if(fn==='LEADERS'){sheetClose(true);return comm('Leaderboard');}if(fn==='MKT'&&!M2.full){sheetClose(true);return markets('Markets');}}M2.full=false;
     if(m2on()){sheetClose(true);setTab(TABMAP[fn]||'',true);document.body.dataset.m2fn=fn;if(fn==='GP'){chartBars();scrollTo(0,0);}}return _open.apply(this,arguments);};
   window.home=function(){if(m2on()){V.forEach(x=>x.el.remove());V=[];views.classList.remove('split');split=false;return m2Home();}return _home.apply(this,arguments);};
-  document.addEventListener('click',e=>{if(!m2on())return;const s=e.target.closest('[data-sheet]');if(s){e.stopPropagation();sheetOpen(s.dataset.sheet);return;}
+  // Watchlist reorder: in Edit mode, hold the grip and slide. Rows swap as the finger passes their middle; the order saves on release.
+  document.addEventListener('pointerdown',e=>{if(!m2on())return;const h=e.target.closest('.m2grip');if(!h)return;const row=h.closest('.m2row'),box=row.parentNode;if(!box||box.id!=='m2wl')return;
+    e.preventDefault();try{h.setPointerCapture(e.pointerId);}catch(_){}
+    let y0=e.clientY,ly=e.clientY,moved=false,timer=0;row.classList.add('drag');
+    const place=()=>{let dy=ly-y0,g=0;
+      while(g++<40){const pv=row.previousElementSibling,nx=row.nextElementSibling;
+        if(pv&&dy<-pv.offsetHeight/2){const hh=pv.offsetHeight;box.insertBefore(pv,row.nextSibling);y0-=hh;dy+=hh;moved=true;}
+        else if(nx&&dy>nx.offsetHeight/2){const hh=nx.offsetHeight;box.insertBefore(nx,row);y0+=hh;dy-=hh;moved=true;}
+        else break;}
+      if(!row.previousElementSibling&&dy<0)dy=Math.max(dy,-12);if(!row.nextElementSibling&&dy>0)dy=Math.min(dy,12);
+      row.style.transform='translateY('+dy+'px)';};
+    const mv=ev=>{if(ev.pointerId!==e.pointerId)return;ev.preventDefault();ly=ev.clientY;place();};
+    const edge=()=>{const top=90,bot=innerHeight-170;let s=0;if(ly<top)s=-Math.min(14,(top-ly)/4+3);else if(ly>bot)s=Math.min(14,(ly-bot)/4+3);if(!s)return;
+      const el=document.scrollingElement,b=el.scrollTop;el.scrollTop=b+s;const did=el.scrollTop-b;if(did){y0-=did;place();}};
+    const up=ev=>{if(ev.pointerId!==e.pointerId)return;clearInterval(timer);removeEventListener('pointermove',mv,true);removeEventListener('pointerup',up,true);removeEventListener('pointercancel',up,true);
+      row.classList.remove('drag');row.style.transform='';if(!moved)return;
+      const order=[...box.querySelectorAll('.m2row[data-sheet]')].map(r=>r.dataset.sheet);M2.wl=order;
+      call('wl',{a:'ORDER '+order.join(' ')}).then(d=>{if(d&&d.error)throw 0;}).catch(()=>toast('Could not save the new order'));};
+    addEventListener('pointermove',mv,true);addEventListener('pointerup',up,true);addEventListener('pointercancel',up,true);timer=setInterval(edge,16);},true);
+  document.addEventListener('click',e=>{if(!m2on())return;if(e.target.closest('.m2grip')){e.stopPropagation();e.preventDefault();return;}const s=e.target.closest('[data-m2rm]')?null:e.target.closest('[data-sheet]');if(s){if(s.parentNode&&s.parentNode.classList.contains('edit')){e.stopPropagation();return;}e.stopPropagation();sheetOpen(s.dataset.sheet);return;}
     const sd=e.target.closest('[data-m2side]');if(sd){markets(sd.dataset.m2side);return;}
     const m2=e.target.closest('[data-m2]');if(m2){const k=m2.dataset.m2;e.stopPropagation();
       if(k==='wl')return wlAdd();if(k==='wledit'){const r=document.getElementById('m2wl');r.classList.toggle('edit');m2.textContent=r.classList.contains('edit')?'Done':'Edit';return;}

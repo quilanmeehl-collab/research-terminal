@@ -979,6 +979,14 @@ def wl(t="", a="", **kw):
         d["active"] = lst
         wls_save(d)
     w = d["lists"][d["active"]]
+    if ar and ar[0] == "ORDER":
+        # New order for the active list. Only reorders tickers already on it; anything not named keeps its place at the end.
+        seen = []
+        for x in ar[1:]:
+            if x in w and x not in seen:
+                seen.append(x)
+        w[:] = seen + [x for x in w if x not in seen]
+        wls_save(d)
     if ar and ar[0] in ("ADD", "DEL", "RESET"):
         if ar[0] == "RESET":
             w[:] = list(WL_DEFAULT) if d["active"] == "MAIN" or len(d["lists"]) == 1 else []
@@ -7514,6 +7522,7 @@ def filter_page(t="", a="", raw="", **kw):
 
 # ------------------------------------------------------------------ WHATSNEW: release notes shown once after an update
 CHANGELOG = [
+    ["0.18.4", "2026-12-21", [("Put your watchlist in your order", "In the new phone layout, tap Edit above your watchlist, then hold the grip on the right of a row and slide it up or down. The order is saved to your account and the price strip follows it.", "")]],
     ["0.18.3", "2026-12-21", [("Green and red where it counts", "In the new phone layout, the day's change on every row is now a green or red pill, so you can read your watchlist and positions at a glance.", "")]],
     ["0.18.2", "2026-12-21", [("New phone layout fixes", "In the new phone layout: the bottom tabs now respond to taps (they were dead), every page for a stock or index (options, gamma, flow, estimates, filings and the rest) is one tap away at the bottom of its sheet, and the full chart is a clean full-screen view with one bar for the time range, indicators, chart type and a tools menu, plus a button to get back out.", "")]],
     ["0.18.1", "2026-12-21", [("New phone layout: Trade and Community", "With the new phone layout turned on in Settings: the Trade tab shows your account value, rank, cash, positions, orders and history, with a + button for a quick practice trade. Community is a feed of member ideas with how each call has done, a leaderboard, and a + button to post. Add or remove watchlist stocks right from Home.", "SETTINGS")]],
