@@ -7522,6 +7522,7 @@ def filter_page(t="", a="", raw="", **kw):
 
 # ------------------------------------------------------------------ WHATSNEW: release notes shown once after an update
 CHANGELOG = [
+    ["0.18.5", "2026-12-21", [("Cleaner lists on your phone", "In the new phone layout, tables like Peers, Earnings, Estimates, Seasonality, Insiders and Holders are now simple rows: the name on the left, the number that matters and a green or red pill on the right. Tap a row for the rest. On a stock, More now opens a sheet of pages instead of stretching the tab row.", "")]],
     ["0.18.4", "2026-12-21", [("Put your watchlist in your order", "In the new phone layout, tap Edit above your watchlist, then hold the grip on the right of a row and slide it up or down. The order is saved to your account and the price strip follows it.", "")]],
     ["0.18.3", "2026-12-21", [("Green and red where it counts", "In the new phone layout, the day's change on every row is now a green or red pill, so you can read your watchlist and positions at a glance.", "")]],
     ["0.18.2", "2026-12-21", [("New phone layout fixes", "In the new phone layout: the bottom tabs now respond to taps (they were dead), every page for a stock or index (options, gamma, flow, estimates, filings and the rest) is one tap away at the bottom of its sheet, and the full chart is a clean full-screen view with one bar for the time range, indicators, chart type and a tools menu, plus a button to get back out.", "")]],

@@ -692,7 +692,8 @@ async function header(){if(!ctx){$('sec').style.display='none';return;}
   tabsBar();}
 function tabsBar(){const cur=V.length?V[V.length-1].fn:'';const list=(ctxType&&ctxType!=='EQUITY')?NONEQ:EQ;
   const eq=list===EQ;const inMore=eq&&EQ_MORE.some(x=>x[0]===cur);const tb=([c,n])=>`<span class="stab${c===cur?' on':''}" data-f="${c}">${n}</span>`;
-  $('stabs').innerHTML=list.map(tb).join('')+(eq?`<span class="stab${inMore?' on':''}" data-more="1">More ${moreOpen||inMore?'\u25B4':'\u25BE'}</span>`+((moreOpen||inMore)?'<span style="flex-basis:100%;height:0"></span>'+EQ_MORE.map(tb).join(''):''):'')+`<span class="stab r" data-split="1" title="Show two views side by side">${split?'◧ Single view':'◧ Split view'}</span>`;
+  const m2=!!(window.m2on&&window.m2on()),exp=!m2&&(moreOpen||inMore);   // new phone layout: More opens a sheet, the row never grows
+  $('stabs').innerHTML=list.map(tb).join('')+(eq?(m2&&inMore?tb(EQ_MORE.find(x=>x[0]===cur)):'')+`<span class="stab${inMore&&!m2?' on':''}" data-more="1">More ${exp?'\u25B4':'\u25BE'}</span>`+(exp?'<span style="flex-basis:100%;height:0"></span>'+EQ_MORE.map(tb).join(''):''):'')+`<span class="stab r" data-split="1" title="Show two views side by side">${split?'◧ Single view':'◧ Split view'}</span>`;
   requestAnimationFrame(()=>slideRow($('stabs'),'stabs'));document.querySelectorAll('nav .i').forEach(i=>i.classList.toggle('on',i.dataset.f===cur));document.querySelectorAll('nav .grp').forEach(g=>g.classList.toggle('has',!!g.querySelector('.i.on')));}
 function setCtx(t){if(t&&t!==ctx){ctx=t;ctxType='';$('s_nm').textContent=t;$('s_tk').textContent='';$('s_px').textContent='';$('s_ch').textContent='';$('s_sess').innerHTML='';$('s_ext').innerHTML='';header();}}
 function mk(p){const el=document.createElement('div');el.className='panel';p.el=el;
@@ -1371,6 +1372,7 @@ function cardify(tw){
       box.appendChild(e);});
     tw.after(box);tw.classList.add('mp-carded');return;}
   const HEAD=['value','account value','last','price','close','return','fair value','mkt value'];
+  if(document.body.classList.contains('m2')){rowify(t,tw,box,heads,rows,HEAD);return;}
   const PRI=['p&l','p&l %','return','1d','today','change','chg','since','1y','ytd','1m','weight %','weight','% of','shares','avg cost','date','when','time','name','by','funds','holdings','trades','stocks'];
   rows.forEach(tr=>{
     const cells=[...tr.cells];const c=document.createElement('div');c.className='mcard'+(tr.dataset.cmd?' click':'');if(tr.dataset.cmd)c.dataset.cmd=tr.dataset.cmd;
@@ -1391,6 +1393,36 @@ function cardify(tw){
       (solo?`<div class="ma">${btns.join('')}</div>`:rest.length||btns.length?`<div class="mg mx">${rest.map(cell).join('')}${btns.length?`<div class="w"><div class="ma">${btns.join('')}</div></div>`:''}</div><div class="mm">${rest.length?'+ '+rest.length+' more':'actions'}</div>`:'');
     box.appendChild(c);});
   tw.after(box);tw.classList.add('mp-carded');}
+// New phone layout: every table row becomes one clean line (name on the left, the number that matters and a green or red pill on the right). Tap a row for the rest.
+function rowify(t,tw,box,heads,rows,HEAD){
+  const PRI=['p&l','p&l %','return','1d','today','change','chg','since','surprise','1y','ytd','1m','average','actual','weight %','weight','% of','shares','avg cost','mkt cap','value','date','when','time'];
+  const lab=h=>h.replace(/\s*%$/,'').replace(/^(.)/,m=>m.toUpperCase());
+  box.classList.add('mrows');
+  rows.forEach(tr=>{const cells=[...tr.cells];const btns=[];let F=[];
+    cells.forEach((td,i)=>{if(i===0)return;const mini=[...td.querySelectorAll('.mini')];
+      if(mini.length&&td.innerText.replace(/\s/g,'')===mini.map(m=>m.innerText).join('').replace(/\s/g,'')){mini.forEach(m=>btns.push(m.outerHTML));return;}
+      const txt=td.innerText.trim();if(!txt||txt==='-')return;const m=td.innerHTML.match(/class="(up|dn)"/);
+      F.push({h:heads[i]||'',html:td.innerHTML,txt,long:txt.length>28,c:m?m[1]:'',num:/^[\-+\u2212$(]?[\d.]/.test(txt)});});
+    const rank=f=>{const h=f.h.toLowerCase();const i=PRI.findIndex(k=>h===k||h.startsWith(k));return i<0?99:i;};
+    const take=f=>{F=F.filter(x=>x!==f);return f;};
+    const sym=cells[0].innerText.trim();const nf_=F.find(f=>f.h.toLowerCase()==='name');
+    const symOnly=nf_&&/^[\^=.\-A-Z0-9]{1,12}$/.test(sym)&&/[\^=]/.test(sym);
+    let title=cells[0].innerHTML,sub='';
+    if(/^\d{4}-\d{2}-\d{2}$/.test(sym)){const d=new Date(sym+'T12:00:00');if(!isNaN(d))title=d.toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'});}
+    if(nf_){take(nf_);if(symOnly){title=esc(nf_.txt);sub=esc(sym.replace(/^\^/,''));}else sub=esc(nf_.txt);}
+    else{const tx=F.find(f=>!f.num&&!f.c&&!f.long&&f.txt.length<=24&&!/<(a|span class="mini)/.test(f.html));if(tx){take(tx);sub=esc(tx.txt);}}
+    const S=F.map((f,i)=>[f,i]).sort((x,y)=>rank(x[0])-rank(y[0])||x[1]-y[1]).map(x=>x[0]);
+    let main=S.find(f=>HEAD.includes(f.h.toLowerCase()))||S.find(f=>f.num&&!f.c&&!f.long);if(main)take(main);
+    let pill=S.find(f=>f.c&&f!==main&&!f.long);if(pill)take(pill);
+    if(!main&&!pill){main=S.find(f=>!f.long);if(main)take(main);}
+    const cmd=tr.dataset.cmd||'';const more=F.length||btns.length||cmd;
+    const e=document.createElement('div');e.className='mrw'+(more?' can':'');if(cmd)e.dataset.cmd=cmd;
+    e.innerHTML=`<div class="mr1" role="button"><span class="ml"><b>${title}</b>${sub?`<small>${sub}</small>`:''}</span><span class="r">${main?`<span class="l1"><small>${esc(lab(main.h))}</small><b>${main.html}${/%$/.test(main.h)&&!/%/.test(main.txt)?'%':''}</b></span>`:''}${pill?`<span class="pl ${pill.c}"><small>${esc(lab(pill.h))}</small>${esc(pill.txt)}</span>`:''}</span>${more?'<svg class="cv" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>':''}</div>`+
+      (more?`<div class="mrx">${F.map(f=>`<div class="ln${f.long?' w':''}"><small>${esc(f.h)}</small><span>${f.html}</span></div>`).join('')}${btns.length||cmd?`<div class="ma">${cmd?`<span class="mini mgo" role="button">Open ${esc(symOnly?nf_.txt:sym)}</span>`:''}${btns.join('')}</div>`:''}</div>`:'');
+    box.appendChild(e);});
+  tw.after(box);tw.classList.add('mp-carded');}
+document.addEventListener('click',e=>{const go=e.target.closest('.mrw .mgo');if(go){e.stopPropagation();run(go.closest('.mrw').dataset.cmd);return;}
+  const r=e.target.closest('.mrw.can>.mr1');if(r&&!e.target.closest('a,.mini')){e.stopPropagation();r.parentNode.classList.toggle('open');}},true);
 function pass(){document.querySelectorAll('#views .tw:not([data-mp])').forEach(tw=>{tw.dataset.mp=1;try{cardify(tw);}catch(e){console.log('cards',e);}});sync();}
 new MutationObserver(pass).observe(document.getElementById('views'),{childList:true,subtree:true});
 document.addEventListener('click',e=>{const mm=e.target.closest('.mcard .mm');if(mm){mm.dataset.t=mm.dataset.t||mm.textContent;const c=mm.closest('.mcard');const on=c.classList.toggle('open');mm.textContent=on?'show less':mm.dataset.t;e.stopPropagation();return;}
@@ -1540,6 +1572,23 @@ body.m2 .m2last.show~.m2fab,body.m2.haslast .m2fab{bottom:calc(146px + env(safe-
 #m2act .x{all:unset;display:block;width:100%;text-align:center;padding:14px 0 0;color:#9aa3b8;font-size:14px;cursor:pointer}
 .m2rows.edit .m2row .r{display:none}.m2rows:not(.edit) .m2row .m2x{display:none}
 .m2rows:not(.edit) .m2row .m2grip{display:none}
+.mcards.mrows{gap:0;margin:4px 2px 10px}
+.mrw{border-bottom:1px solid #262b3d}.mrw .mr1{display:flex;align-items:center;gap:10px;padding:13px 0;min-height:44px}.mrw.can .mr1{cursor:pointer}.mrw.can .mr1:active{opacity:.7}
+.mrw .ml{flex:1;min-width:0}.mrw .ml b{display:block;font-size:16px;font-weight:600;color:#f2f4f8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.mrw .ml b *{color:inherit!important;font-weight:inherit}
+.mrw .ml small{display:block;font-size:13px;color:#9aa3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
+.mrw .r{flex:0 0 auto;max-width:58%;display:flex;flex-direction:column;align-items:flex-end;gap:4px;text-align:right}
+.mrw .l1{white-space:nowrap}.mrw .l1 small{font-size:11.5px;color:#9aa3b8;margin-right:6px}.mrw .l1 b{font-size:16px;font-weight:600;color:#f2f4f8;font-variant-numeric:tabular-nums}
+.mrw .pl{display:inline-block;padding:2px 9px;border-radius:999px;font-weight:650;font-size:12.5px;font-variant-numeric:tabular-nums;white-space:nowrap}.mrw .pl small{font-size:11px;font-weight:600;opacity:.75;margin-right:5px}
+.mrw .pl.up{color:#3ddc84;background:rgba(61,220,132,.15)}.mrw .pl.dn{color:#ff7a70;background:rgba(255,122,112,.15)}
+.mrw .cv{flex:0 0 16px;width:16px;height:16px;fill:none;stroke:#6b7388;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;transition:transform 200ms ease}.mrw.open .cv{transform:rotate(180deg)}
+.mrw .mrx{display:none;padding:0 0 14px}.mrw.open .mrx{display:block}
+.mrx .ln{display:flex;justify-content:space-between;align-items:baseline;gap:14px;padding:7px 0;font-size:14.5px;color:#e6e9f0}.mrx .ln small{color:#9aa3b8;font-size:13.5px;flex:0 0 auto}.mrx .ln span{text-align:right;min-width:0}
+.mrx .ln.w{flex-direction:column;gap:3px}.mrx .ln.w span{text-align:left;line-height:1.45}.mrx .ma{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.mrx .ma .mini{padding:10px 16px;font-size:14px}
+#m2pg{position:fixed;inset:0;z-index:82;background:rgba(3,4,8,.55);opacity:0;pointer-events:none;transition:opacity 200ms ease}#m2pg.open{opacity:1;pointer-events:auto}
+#m2pg .hb{position:absolute;left:0;right:0;bottom:0;max-height:80vh;overflow-y:auto;background:#12151f;border-top:1px solid #262b3d;border-radius:22px 22px 0 0;padding:8px 16px calc(20px + env(safe-area-inset-bottom));transform:translateY(105%);transition:transform 320ms cubic-bezier(.2,.9,.3,1)}
+#m2pg.open .hb{transform:translateY(0)}#m2pg .hh{display:flex;align-items:center;justify-content:space-between;padding:6px 2px 12px}#m2pg .hh h3{margin:0;font-size:19px;color:#f2f4f8}
+#m2pg .gr{display:grid;grid-template-columns:1fr 1fr;gap:8px}#m2pg .gr div{background:#1c2132;border-radius:14px;padding:15px 10px;text-align:center;font-size:14px;font-weight:600;color:#f2f4f8;cursor:pointer}#m2pg .gr div.on{outline:1.5px solid #f5b942;color:#f5b942}#m2pg .gr div:active{opacity:.7}
+@media(min-width:821px){#m2pg{display:none!important}}
 .m2grip{flex:0 0 44px;height:44px;margin-right:-8px;display:flex;align-items:center;justify-content:center;touch-action:none;cursor:grab;-webkit-user-select:none;user-select:none}
 .m2grip svg{width:22px;height:22px;fill:none;stroke:#9aa3b8;stroke-width:2;stroke-linecap:round}
 .m2row.drag{position:relative;z-index:5;background:#1a2032;border-radius:14px;border-bottom-color:transparent;box-shadow:0 10px 28px rgba(0,0,0,.5);padding-left:10px;padding-right:10px;margin:0 -10px;transition:none}
@@ -1870,6 +1919,13 @@ function install(){
       const order=[...box.querySelectorAll('.m2row[data-sheet]')].map(r=>r.dataset.sheet);M2.wl=order;
       call('wl',{a:'ORDER '+order.join(' ')}).then(d=>{if(d&&d.error)throw 0;}).catch(()=>toast('Could not save the new order'));};
     addEventListener('pointermove',mv,true);addEventListener('pointerup',up,true);addEventListener('pointercancel',up,true);timer=setInterval(edge,16);},true);
+  let pgEl=null;
+  function pgOpen(){if(!pgEl){pgEl=document.createElement('div');pgEl.id='m2pg';pgEl.setAttribute('role','dialog');document.body.appendChild(pgEl);
+      pgEl.addEventListener('click',e=>{if(e.target===pgEl||e.target.closest('[data-hx]')){pgEl.classList.remove('open');return;}const d=e.target.closest('[data-pg]');if(!d)return;pgEl.classList.remove('open');run(ctx+' '+d.dataset.pg);});}
+    const cur=V.length?V[V.length-1].fn:'';const L=EQ_MORE.filter(x=>typeof FN==='undefined'||FN[x[0]]);
+    pgEl.innerHTML=`<div class="hb"><div class="hh"><h3>More on ${esc(ctx||'')}</h3><button class="m2ib" data-hx="1" aria-label="Close">${sv('down')}</button></div><div class="gr">${L.map(x=>`<div data-pg="${x[0]}" class="${x[0]===cur?'on':''}" role="button">${esc(x[1])}</div>`).join('')}</div></div>`;
+    requestAnimationFrame(()=>pgEl.classList.add('open'));}
+  document.addEventListener('click',e=>{if(!m2on())return;const mo=e.target.closest('#stabs .stab[data-more]');if(mo){e.stopPropagation();e.preventDefault();pgOpen();}},true);
   document.addEventListener('click',e=>{if(!m2on())return;if(e.target.closest('.m2grip')){e.stopPropagation();e.preventDefault();return;}const s=e.target.closest('[data-m2rm]')?null:e.target.closest('[data-sheet]');if(s){if(s.parentNode&&s.parentNode.classList.contains('edit')){e.stopPropagation();return;}e.stopPropagation();sheetOpen(s.dataset.sheet);return;}
     const sd=e.target.closest('[data-m2side]');if(sd){markets(sd.dataset.m2side);return;}
     const m2=e.target.closest('[data-m2]');if(m2){const k=m2.dataset.m2;e.stopPropagation();
