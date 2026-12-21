@@ -30,3 +30,13 @@ DISCORD_GUILD_ID=
 RT_ADMIN=
 # Optional: requests per minute allowed per person (default 90).
 RT_RATE_PER_MIN=
+
+# Discord bot (optional). Daily post: DISCORD_FEED_WEBHOOK (or DISCORD_BOT_TOKEN + DISCORD_FEED_CHANNEL); several separated by commas.
+# DISCORD_HOT_LIKES = likes an idea needs before the bot shares it (default 3).
+# Slash commands (/leaderboard /rank /ideas /link): DISCORD_PUBLIC_KEY (Developer Portal > General Information),
+# DISCORD_BOT_TOKEN, and DISCORD_COMMAND_GUILD = the server ID(s) that get the commands. Then run DISCORD COMMANDS on the site.
+DISCORD_FEED_WEBHOOK=
+DISCORD_HOT_LIKES=3
+DISCORD_PUBLIC_KEY=
+DISCORD_BOT_TOKEN=
+DISCORD_COMMAND_GUILD=

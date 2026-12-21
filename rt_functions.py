@@ -7522,6 +7522,7 @@ def filter_page(t="", a="", raw="", **kw):
 
 # ------------------------------------------------------------------ WHATSNEW: release notes shown once after an update
 CHANGELOG = [
+    ["0.18.9", "2026-12-21", [("Discord commands", "In servers with Giggy's Terminal bot: /leaderboard, /rank (a trader's rank and return), /ideas (the most-liked ideas on a stock) and /link (ties your Discord to your account so /rank shows you).", "LINK")]],
     ["0.18.8", "2026-12-21", [("Readable dropdowns", "Dropdown lists (like the Look picker) showed light text on a white list on some computers. They now use the site's own dark colors.", "")]],
     ["0.18.7", "2026-12-21", [("Daily Discord update", "The Discord feed is now one post each trading day after the close: the top of the paper leaderboard and the ideas members liked most. An idea needs at least 3 likes to be shared.", "")]],
     ["0.18.6", "2026-12-21", [("The new phone layout is now standard", "On a phone you now get the new layout by default: tabs along the bottom, your watchlist on Home, and stocks that slide up as a sheet. Prefer the old one? Open Settings and set Phone layout to Classic. Computer layout is unchanged.", "SETTINGS")]],
@@ -8476,7 +8477,7 @@ def discord_jobs():
         wjson(DATA / "discord_feed.json", st)
 
 
-@fn("discord", "Owner: Discord feed status and test posts", "DISCORD · DISCORD TEST · DISCORD DAILY", ticker=False, group="Owner", hidden=True)
+@fn("discord", "Owner: Discord feed status and test posts", "DISCORD · DISCORD TEST · DISCORD DAILY · DISCORD COMMANDS", ticker=False, group="Owner", hidden=True)
 def discord_page(t="", a="", **kw):
     if not is_owner():
         raise ValueError("Only the site owner can use this page.")
@@ -8485,6 +8486,9 @@ def discord_page(t="", a="", **kw):
     if ar[:1] == ["TEST"]:
         n = discord_send({"content": "Test post from Giggy's Terminal. If you can read this, the feed works."})
         msg = f"Sent a test message to {n} channel{'s' if n != 1 else ''}."
+    elif ar[:1] == ["COMMANDS"]:
+        gs = discord_register_commands()
+        msg = f"Commands registered in {len(gs)} server{'s' if len(gs) != 1 else ''}: /leaderboard, /rank, /ideas, /link. They show up right away."
     elif ar[:1] in (["DAILY"], ["LB"]):
         pl = discord_daily_payload()
         if not pl:
@@ -8494,11 +8498,170 @@ def discord_page(t="", a="", **kw):
     st = _gread("discord_feed.json", {})
     tg = _feed_targets()
     return {"title": "Discord feed", "sub": "Owner only",
-            "kpis": [{"l": "Channels", "v": len(tg) or "off"}, {"l": "Last daily post", "v": st.get("last_sent", "never")},
+            "kpis": [{"l": "Channels", "v": len(tg) or "off"}, {"l": "Command servers", "v": len(discord_guilds()) or "none"}, {"l": "Linked members", "v": len(_dlinks())}, {"l": "Last daily post", "v": st.get("last_sent", "never")},
                      {"l": "Ideas broadcast", "v": len(st.get("ideas", []))}, {"l": "Likes an idea needs", "v": discord_hot_likes()}],
             "notes": ([msg] if msg else []) + ["One post every trading day after 4:20pm New York time: the top 5 on the leaderboard (top 10 on Fridays) and up to 3 ideas that reached the like count. Ideas with fewer likes are never sent.",
                       "Set it up in settings.txt: DISCORD_BOT_TOKEN and DISCORD_FEED_CHANNEL, or DISCORD_FEED_WEBHOOK. Separate several channels or webhooks with commas. Change the like count with DISCORD_HOT_LIKES. Restart the site after changing it."],
-            "blocks": [], "next": ["DISCORD TEST", "DISCORD DAILY", "LEADERS"], "source": "Discord API"}
+            "blocks": [], "next": ["DISCORD TEST", "DISCORD DAILY", "DISCORD COMMANDS"], "source": "Discord API"}
+
+
+# ---------- Discord commands: /leaderboard, /rank, /ideas, /link. Registered to one or more servers only (DISCORD_COMMAND_GUILD),
+# answered by the site at /api/discord/interactions (set as the Interactions Endpoint URL in the Discord Developer Portal).
+DISCORD_APP_ID_DEFAULT = "1584093944126509068"
+
+
+def discord_app_id():
+    return os.environ.get("DISCORD_APP_ID", "").strip() or DISCORD_APP_ID_DEFAULT
+
+
+def discord_guilds():
+    return [g for g in re.split(r"[,\s]+", os.environ.get("DISCORD_COMMAND_GUILD", "").strip()) if g.isdigit()]
+
+
+DISCORD_COMMANDS = [
+    {"name": "leaderboard", "description": "Top 10 paper traders on Giggy's Terminal", "type": 1},
+    {"name": "rank", "description": "A paper trader's rank and return (yours if you linked your account)", "type": 1,
+     "options": [{"type": 3, "name": "name", "description": "Their public name on the terminal", "required": False, "max_length": 20}]},
+    {"name": "ideas", "description": "The most-liked member ideas on a stock", "type": 1,
+     "options": [{"type": 3, "name": "ticker", "description": "For example NVDA", "required": True, "max_length": 12}]},
+    {"name": "link", "description": "Link your Discord to your Giggy's Terminal account", "type": 1},
+]
+
+
+def discord_register_commands():
+    tok = os.environ.get("DISCORD_BOT_TOKEN", "").strip()
+    gs = discord_guilds()
+    if not tok:
+        raise ValueError("Add DISCORD_BOT_TOKEN to settings.txt first (Developer Portal > Bot > Reset Token), then restart.")
+    if not gs:
+        raise ValueError("Add DISCORD_COMMAND_GUILD to settings.txt: the ID of the server that should get the commands (several separated by commas).")
+    done = []
+    for g in gs:
+        r = requests.put(f"https://discord.com/api/v10/applications/{discord_app_id()}/guilds/{g}/commands", json=DISCORD_COMMANDS, timeout=20,
+                         headers={"Authorization": "Bot " + tok, "User-Agent": "GiggysTerminal (https://giggy-terminal.vercel.app, 1.0)"})
+        if r.status_code >= 300:
+            raise ValueError(f"Discord refused the commands for server {g} ({r.status_code}). Is the bot in that server with the commands permission? {r.text[:160]}")
+        done.append(g)
+    return done
+
+
+def _dlinks():
+    return _gread("discord_links.json", {})
+
+
+def discord_linked_uid(did):
+    return _dlinks().get(str(did))
+
+
+def discord_link_code(did, dname):
+    """A one-time code (10 minutes) the member types on the site to link this Discord account to their terminal account."""
+    import secrets as _sec
+    abc = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    code = "".join(_sec.choice(abc) for _ in range(6))
+    with glock("discord_links"):
+        c = _gread("discord_codes.json", {})
+        now = time.time()
+        c = {k: v for k, v in c.items() if v.get("exp", 0) > now and v.get("d") != str(did)}
+        c[code] = {"d": str(did), "n": str(dname)[:40], "exp": now + 600}
+        wjson(DATA / "discord_codes.json", c)
+    return code
+
+
+def _dmsg(text, ephemeral=False, embed=None):
+    m = {"content": text or "", "allowed_mentions": {"parse": []}}
+    if embed:
+        m["embeds"] = [embed]
+    if ephemeral:
+        m["flags"] = 64
+    return m
+
+
+def discord_cmd(name, opts, did, dname):
+    """Answer one slash command. Returns a message dict for Discord."""
+    name = str(name or "").lower()
+    if name == "leaderboard":
+        pl = discord_lb_payload(10, "Paper trading leaderboard: top 10")
+        return dict(pl, allowed_mentions={"parse": []}) if pl else _dmsg("Nobody is on the leaderboard yet. Start with $100,000 of pretend money: " + site_url("PAPER"))
+    if name == "rank":
+        rows = (_paper_board_read() or {}).get("rows") or []
+        want = str(opts.get("name") or "").strip()
+        if not want:
+            u_ = discord_linked_uid(did)
+            if not u_:
+                return _dmsg("Add a name, like `/rank name:Giggy`, or use /link once so /rank shows yours.", ephemeral=True)
+            want = next((n_ for n_, x in paper_names().items() if x == u_), "")
+            if not want:
+                return _dmsg("Your account has no public name yet, so it is not on the leaderboard. Pick one on the Paper trading page: " + site_url("PAPER"), ephemeral=True)
+        i = next((k for k, r in enumerate(rows) if r["name"].lower() == want.lower()), None)
+        if i is None:
+            return _dmsg(f"No one called {want[:20]} is on the leaderboard. Names only show up after their first trade is priced.", ephemeral=True)
+        r = rows[i]
+        return _dmsg("", embed={"title": f"{r['name']}: #{i + 1} of {len(rows)}", "url": site_url("LEADERS"), "color": 0xF5B544,
+                                "description": f"Return **{r['ret']:+.1f}%** · account **${r['val']:,.0f}**\nBiggest position: {r['top']} · {r['n']} holding{'s' if r['n'] != 1 else ''} · trading since {r['since']}",
+                                "footer": {"text": "Paper trading with pretend money, not advice."}})
+    if name == "ideas":
+        t_ = str(opts.get("ticker") or "").upper().strip().lstrip("$")
+        if not t_ or not ok_ticker_text(t_):
+            return _dmsg("That does not look like a ticker. Try `/ideas ticker:NVDA`.", ephemeral=True)
+        hot, bn = discord_hot_likes(), banned()
+        L = [x for x in _ideas() if x["t"] == t_ and not x.get("hidden") and x.get("u") not in bn and len(x.get("likes", [])) >= hot]
+        L = sorted(L, key=lambda x: (-len(x.get("likes", [])), x["ts"]))[:3]
+        if not L:
+            return _dmsg(f"No idea on {t_} has {hot}+ likes yet. Read or post one: {site_url('IDEAS ' + t_)}")
+        try:
+            now = paper_price(t_)
+        except Exception:
+            now = None
+        out = []
+        for x in L:
+            n = len(x.get("likes", []))
+            since = f" · {(now / x['px'] - 1) * 100:+.1f}% since posted" if now and x.get("px") else ""
+            text = " ".join(str(x.get("text", "")).split())
+            out.append(f"**{x.get('v', 'Idea')}** by {x['name']} · {n} like{'s' if n != 1 else ''} · {x['ts'][:10]}{since}\n> {text[:300]}{'...' if len(text) > 300 else ''}")
+        return _dmsg("", embed={"title": f"Most-liked ideas on {t_}", "url": site_url("IDEAS " + t_), "color": 0x5B8DEF, "description": "\n\n".join(out)[:3900],
+                                "footer": {"text": "Member ideas are opinions, not advice."}})
+    if name == "link":
+        u_ = discord_linked_uid(did)
+        if u_:
+            return _dmsg("Your Discord is already linked. To unlink it, open the Link page on the site: " + site_url("LINK"), ephemeral=True)
+        code = discord_link_code(did, dname)
+        return _dmsg(f"Your code is **{code}** (works for 10 minutes, once).\nSign in at {site_url('LINK')} and type the code there. "
+                     "Only you can see this message.", ephemeral=True)
+    return _dmsg("I do not know that command.", ephemeral=True)
+
+
+@fn("link", "Link your Discord account so the bot knows which trader you are", "LINK · LINK CODE · LINK OFF", ticker=False, group="Community", hidden=True)
+def link_page(t="", a="", **kw):
+    if hosted() and not uid():
+        raise ValueError("Sign in first, then link your Discord.")
+    me = uid() or "local"
+    ar = args(a)
+    msg = ""
+    if ar[:1] == ["OFF"]:
+        with glock("discord_links"):
+            L = _dlinks()
+            L = {k: v for k, v in L.items() if v != me}
+            wjson(DATA / "discord_links.json", L)
+        msg = "Unlinked. The bot no longer knows this account."
+    elif ar:
+        code = ar[0].strip()[:12]
+        with glock("discord_links"):
+            c = _gread("discord_codes.json", {})
+            hit = c.pop(code, None)
+            if not hit or hit.get("exp", 0) < time.time():
+                raise ValueError("That code did not work. Codes last 10 minutes and work once: type /link in Discord for a new one.")
+            L = {k: v for k, v in _dlinks().items() if v != me}
+            L[hit["d"]] = me
+            wjson(DATA / "discord_links.json", L)
+            wjson(DATA / "discord_codes.json", c)
+        msg = f"Linked to Discord account {hit.get('n') or ''}. /rank in Discord now shows you."
+    linked = any(v == me for v in _dlinks().values())
+    blocks = [form("LINK {code}", [("code", "Code from /link in Discord", "")], "Link", "")] if not linked else []
+    return {"title": "LINK", "sub": "your Discord account",
+            "kpis": [{"l": "Discord", "v": "linked" if linked else "not linked"}],
+            "notes": ([msg] if msg else []) + (["Linked. Type LINK OFF to unlink."] if linked else
+                      ["In a server with Giggy's Terminal bot, type /link. The bot replies with a code only you can see. Type it here."]),
+            "blocks": blocks, "next": ["LINK OFF"] if linked else ["LEADERS", "IDEAS"], "source": "Discord"}
 
 
 def check_alerts_once():

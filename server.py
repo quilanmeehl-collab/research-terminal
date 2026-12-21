@@ -97,7 +97,7 @@ def signed_in(uid, name, v=0):
     return r
 
 
-OPEN_PATHS = ("/login", "/auth/", "/manifest.json", "/icon-", "/apple-touch-icon", "/favicon")
+OPEN_PATHS = ("/login", "/auth/", "/manifest.json", "/icon-", "/apple-touch-icon", "/favicon", "/api/discord/interactions")
 
 
 @app.middleware("http")
@@ -139,7 +139,7 @@ async def gate(request: Request, call_next):
     return resp
 
 
-WRITE_FNS = {"NOTE", "SUPPORT", "ALRT", "PORT", "WL", "FOLLOW", "STORE", "PAPER", "FILTER", "DISCORD"}
+WRITE_FNS = {"NOTE", "SUPPORT", "ALRT", "PORT", "WL", "FOLLOW", "STORE", "PAPER", "FILTER", "DISCORD", "LINK"}
 WRITE_WORDS = re.compile(r"\b(ADD|DEL|CLEAR|RESET|DROP|NEW|USE|TEST|DIGEST|FDEL|NAME|RUN|ON|OFF|BUY|SELL|CANCEL|CONFIRM|HIDE|POST|LIKE|SHARE|UNSHARE|COPY|ANSWER|REPORT|RESTORE|REMOVE|BAN|UNBAN|MILD|STAR|LB|MISSION)\b")
 
 
@@ -559,6 +559,62 @@ async def account_action(action: str, request: Request):
     if out.get("deleted"):
         resp.delete_cookie(COOKIE)
     return resp
+
+
+# ---------- Discord slash commands. Discord signs every request; anything without a valid signature is refused.
+def _discord_sig_ok(body, sig, ts):
+    pk = os.environ.get("DISCORD_PUBLIC_KEY", "").strip()
+    if not (pk and sig and ts):
+        return False
+    try:
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+        Ed25519PublicKey.from_public_bytes(bytes.fromhex(pk)).verify(bytes.fromhex(sig), ts.encode() + body)
+        return abs(time.time() - int(ts)) < 300
+    except Exception:
+        return False
+
+
+def _discord_followup(token, msg):
+    try:
+        requests.patch(f"https://discord.com/api/v10/webhooks/{F.discord_app_id()}/{token}/messages/@original", json=msg, timeout=20)
+    except Exception as e:
+        F.loop_log("discord command reply", e)
+
+
+@app.post("/api/discord/interactions")
+async def discord_interactions(request: Request):
+    body = await request.body()
+    if not _discord_sig_ok(body, request.headers.get("X-Signature-Ed25519", ""), request.headers.get("X-Signature-Timestamp", "")):
+        return JSONResponse({"error": "bad signature"}, status_code=401)
+    d = json.loads(body or b"{}")
+    if d.get("type") == 1:
+        return JSONResponse({"type": 1})
+    if d.get("type") != 2:
+        return JSONResponse({"type": 4, "data": {"content": "Not supported.", "flags": 64}})
+    gs = F.discord_guilds()
+    if not d.get("guild_id") or (gs and str(d["guild_id"]) not in gs):
+        return JSONResponse({"type": 4, "data": {"content": "These commands only work in the Giggy's Terminal servers.", "flags": 64}})
+    u = (d.get("member") or {}).get("user") or d.get("user") or {}
+    did, dname = str(u.get("id", "")), u.get("global_name") or u.get("username") or ""
+    if not allow("d:" + did, 8):
+        return JSONResponse({"type": 4, "data": {"content": "Slow down a little and try again in a minute.", "flags": 64}})
+    data = d.get("data") or {}
+    name, opts = data.get("name", ""), {o.get("name"): o.get("value") for o in data.get("options") or []}
+
+    def answer():
+        try:
+            return F.discord_cmd(name, opts, did, dname)
+        except Exception as e:
+            F.loop_log("discord command", e)
+            return {"content": "Something went wrong. Try again in a minute.", "allowed_mentions": {"parse": []}}
+    if name != "ideas":   # quick file reads: answer straight away (so private replies stay private)
+        return JSONResponse({"type": 4, "data": await run_in_threadpool(answer)})
+    token = d.get("token", "")
+
+    def later():
+        _discord_followup(token, answer())
+    threading.Thread(target=later, daemon=True).start()
+    return JSONResponse({"type": 5})
 
 
 DISCORD_HOOK = os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
