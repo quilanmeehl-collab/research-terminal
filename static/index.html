@@ -351,7 +351,7 @@ body.paper .s-open{color:#1a7f45}body.paper .s-pre,body.paper .s-post{color:#8a5
 
 /* ---------- Market map */
 .hmap{margin-top:14px}@media(max-width:820px){.hmap{display:none}}.hmh{display:flex;align-items:center;justify-content:space-between;margin:0 2px 8px;font-size:14px}
-.hmapbody{height:380px;border-radius:14px;overflow:hidden}
+.hmapbody{height:380px;border-radius:14px;overflow:hidden}.hmapbody>.sk{background:linear-gradient(90deg,color-mix(in srgb,var(--text) 4%,transparent),color-mix(in srgb,var(--text) 9%,transparent) 40%,color-mix(in srgb,var(--text) 4%,transparent) 80%);background-size:1200px 100%;animation:skm 1.4s linear infinite}.hmapbody.msg{height:auto;padding:22px 18px;border:1px dashed var(--line);color:var(--dim);font-size:13.5px}
 .hmapbody.chips{height:auto;display:grid;grid-template-columns:1fr 1fr;gap:6px;overflow:visible}
 .schip{display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border-radius:12px;color:#fff;font-size:13px;cursor:pointer}
 .schip b{font-weight:600}.schip span{font-variant-numeric:tabular-nums;font-weight:600}
@@ -818,8 +818,9 @@ async function fillToday(root){if(!root)return;let d;try{d=await call('today',{}
     `${I.likes} like${I.likes===1?'':'s'} · by ${esc(I.name||'a member')}`,'IDEAS TOP');
   else set('idea','No ideas yet','Be the first: post what you are watching.','IDEAS');
   root.classList.remove('skel');fillMap(root);}
-async function fillMap(root){const box=root.querySelector('.hmapbody');if(!box)return;if(innerWidth<=820){root.querySelector('.hmap').remove();return;}let d;try{d=await call('map',{a:'HOME'});}catch(e){root.querySelector('.hmap').remove();return;}
-  const b=(d.blocks||[]).find(x=>x.kind==='heat');if(!box.isConnected)return;if(!b){root.querySelector('.hmap').remove();return;}
+async function fillMap(root){const box=root.querySelector('.hmapbody');if(!box)return;if(innerWidth<=820){root.querySelector('.hmap').remove();return;}let d;try{d=await call('map',{a:'HOME'});}catch(e){d={error:'x'};}
+  if(!box.isConnected)return;const b=(d.blocks||[]).find(x=>x.kind==='heat');
+  if(!b){box.classList.add('msg');box.innerHTML=`<div>${esc(d.error?'The map could not load just now. Try Full map in a minute.':((d.notes||[])[0]||'The map is not ready yet.'))}</div>`;return;}
   if(innerWidth<=820){const sg=v=>v==null?'':(v>=0?'+':'−')+nf(Math.abs(v),2)+'%';box.classList.add('chips');
     box.innerHTML=(d.sect||[]).map(x=>`<div class="schip" data-run="MAP" style="background:${heatCol(x.chg)}"><b>${esc(x.s)}</b><span>${sg(x.chg)}</span></div>`).join('');return;}
   box.innerHTML='<div id="homemap"></div>';heatPlot('homemap',b,{h:380});}

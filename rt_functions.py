@@ -6718,7 +6718,10 @@ def heat_meta_fill(tickers, limit=12):
     if not todo:
         return 0
     got = {}
+    t0 = time.time()
     for t_ in todo:
+        if time.time() - t0 > 25:  # never hold up the alerts loop for long
+            break
         try:
             i = info(t_)
             cap, px = num(i.get("marketCap")), num(i.get("currentPrice")) or num(i.get("regularMarketPrice")) or num(i.get("previousClose"))
@@ -6741,7 +6744,9 @@ def heat_jobs():
     S.CACHE[("heat_job",)] = (time.time(), 0)
     L = heat_lists()
     uni = [t_ for t_ in list(L["sp"]) + L["ndx"] if t_ not in HEAT_DUP]
-    heat_meta_fill(list(dict.fromkeys(uni)), limit=12)
+    meta = heat_meta_read()
+    first = sum(1 for t_ in uni if meta.get(t_, {}).get("sh")) < len(uni) * 0.9
+    heat_meta_fill(list(dict.fromkeys(uni)), limit=25 if first else 12)
 
 
 def _heat_color(c):
@@ -6756,6 +6761,13 @@ def _heat_color(c):
 
 
 def heat_build(which, limit=None):
+    """Market map data. The shared maps (S&P 500, Nasdaq 100) are cached for everyone and refreshed in the background."""
+    if which == "MY":
+        return _heat_build(which, limit)
+    return cached(("heat2", which, limit), 90, lambda: _heat_build(which, limit), disk=True, swr=1800)
+
+
+def _heat_build(which, limit=None):
     L = heat_lists()
     meta = heat_meta_read()
     if which == "NDX":
@@ -6779,9 +6791,12 @@ def heat_build(which, limit=None):
         uni, title = [t_ for t_ in L["sp"] if t_ not in HEAT_DUP], "S&P 500"
     if not uni:
         return {"title": title, "rows": [], "sect": [], "ready": 0, "of": 0}
-    c = closes(uni, "5d")
+    have = [t_ for t_ in uni if meta.get(t_, {}).get("sh")]  # only download prices for companies whose value is known
+    if not have:
+        return {"title": title, "rows": [], "sect": [], "ready": 0, "of": len(uni)}
+    c = closes(have, "5d")
     rows = []
-    for t_ in uni:
+    for t_ in have:
         m_ = meta.get(t_, {})
         if t_ not in c.columns or not m_.get("sh"):
             continue
@@ -6845,7 +6860,7 @@ def market_map(t="", a="", **kw):
         if which == "MY":
             out.update(kpis=[], notes=["Add stocks to a watchlist or make a practice trade, and they show up here."], blocks=[])
         else:
-            out.update(kpis=[], notes=["The map is being built: company values load in the background, a dozen a minute. Check back in a few minutes."], blocks=[])
+            out.update(kpis=[], notes=[f"The map is being built: company values load in the background, about 25 a minute ({H['ready']} of {H['of']} so far). Check back in a little while."], blocks=[])
         return out
     up_ = sum(1 for r in rows if (r["chg"] or 0) > 0)
     dn_ = sum(1 for r in rows if (r["chg"] or 0) < 0)
@@ -7321,6 +7336,7 @@ def filter_page(t="", a="", raw="", **kw):
 
 # ------------------------------------------------------------------ WHATSNEW: release notes shown once after an update
 CHANGELOG = [
+    ["0.17.19", "2026-12-20", [("Market map loads faster", "The map is now prepared once for everyone and served instantly. While it is still being built after an update, the home page says how far along it is instead of showing an empty box.", "MAP")]],
     ["0.17.18", "2026-12-20", [("Menu remembers what you closed", "Opening \"more\" or pinning a page no longer pops other menu groups (like Markets) back open.", "")]],
     ["0.17.17", "2026-12-20", [("Smoother menu", "The extra pages in each menu group now open from a quiet \"5 more\" line, show under a thin divider, and close with \"Show less\" at the bottom.", "")]],
     ["0.17.16", "2026-12-20", [("A tidier menu you can pin", "The menu now has five groups: Markets, Research, Macro, Community and Portfolio. Each shows the everyday pages first, with the rest under More. Tap the star next to any page to pin it to the top (up to 6). Help is at the bottom of the menu.", "")]],
