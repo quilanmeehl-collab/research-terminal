@@ -6879,6 +6879,128 @@ def market_map(t="", a="", **kw):
     return out
 
 
+# ------------------------------------------------------------------ Phone layout (beta): compact data for the stock sheet and the Markets tab
+def _big(v):
+    if v is None:
+        return None
+    a = abs(v)
+    return f"{v / 1e12:.2f}T" if a >= 1e12 else f"{v / 1e9:.1f}B" if a >= 1e9 else f"{v / 1e6:.0f}M" if a >= 1e6 else f"{v:,.0f}"
+
+
+@fn("sheet", "Phone stock sheet: quote, key numbers, scorecard, your paper position, member ideas and sales by year in one call", "", hidden=True)
+def sheet(t="", **kw):
+    t = resolve(t) if t else T(t)
+    q = quote(t)
+    out = {"t": t, "ctx": t, "name": q.get("name") or t, "exch": q.get("exch") or "", "type": q.get("type") or "", "q": q, "stats": []}
+    try:
+        m = metrics(t)
+        i = info(t) or {}
+        vol = num(i.get("regularMarketVolume")) or num(i.get("volume"))
+        nd = None
+        if m.get("debt") is not None and m.get("ebitda") and m["ebitda"] > 0:
+            nd = (m["debt"] - (m.get("cash") or 0)) / m["ebitda"]
+        ed = None
+        try:
+            ts = i.get("earningsTimestampStart") or i.get("earningsTimestamp")
+            if ts and float(ts) > time.time() - 86400:
+                ed = dt.datetime.fromtimestamp(float(ts), dt.timezone.utc).strftime("%b %-d")
+        except Exception:
+            pass
+        st = [("Market cap", _big(m.get("mcap"))), ("P/E", f"{m['pe']:.1f}" if m.get("pe") and m["pe"] > 0 else None),
+              ("52-week range", f"{m['lo']:,.0f} to {m['hi']:,.0f}" if m.get("lo") and m.get("hi") and m["hi"] >= 20 else (f"{m['lo']:.2f} to {m['hi']:.2f}" if m.get("lo") and m.get("hi") else None)),
+              ("Volume", _big(vol)), ("Net debt / EBITDA", "net cash" if nd is not None and nd < 0 else (f"{nd:.1f}x" if nd is not None else None)), ("Next earnings", ed),
+              ("Dividend yield", f"{m['dy']:.2f}%" if m.get("dy") else None), ("Sector", m.get("sector"))]
+        out["stats"] = [{"l": a_, "v": b_} for a_, b_ in st if b_][:6]
+    except Exception as e:
+        loop_log("sheet stats", e)
+    if (out["type"] or "EQUITY") == "EQUITY":
+        try:
+            sc = score(t)
+            rows = sc["blocks"][0]["rows"]
+            use = [r for r in rows if r["s"] != "n/a"]
+            out["score"] = {"pass": sum(1 for r in use if r["s"] == "OK"), "n": len(use),
+                            "items": [{"l": r["c"].split(":")[0], "s": r["s"], "r": r["r"]} for r in rows]}
+        except Exception as e:
+            loop_log("sheet score", e)
+        try:
+            def inc_load():
+                st_ = yft(t).income_stmt
+                if st_ is None or "Total Revenue" not in st_.index:
+                    return {}
+                return {str(c)[:10]: num(st_.loc["Total Revenue", c]) for c in st_.columns}
+            inc = cached(("scoreinc", t), 86400, inc_load, disk=True, swr=7 * 86400)
+            ys = sorted(k_ for k_, v in inc.items() if v)[-4:]
+            if len(ys) >= 2:
+                g = (inc[ys[-1]] / inc[ys[-2]] - 1) * 100 if inc[ys[-2]] else None
+                out["rev"] = {"rows": [{"y": y[:4], "v": inc[y]} for y in ys], "last": _big(inc[ys[-1]]), "g": g}
+        except Exception as e:
+            loop_log("sheet rev", e)
+    if uid() or not hosted():
+        try:
+            p = paper_read(uid()) if uid() else paper_read()
+            ps = (p or {}).get("pos", {}).get(t)
+            if ps and q.get("last"):
+                val = ps["sh"] * q["last"]
+                cost = ps["sh"] * ps["cost"]
+                out["pos"] = {"sh": ps["sh"], "cost": ps["cost"], "val": val, "pl": val - cost, "plpct": (val / cost - 1) * 100 if cost else None}
+        except Exception as e:
+            loop_log("sheet pos", e)
+    try:
+        bn = banned()
+        L = [x for x in _ideas() if x.get("t") == t and not x.get("hidden") and x.get("u") not in bn]
+        if L:
+            bull = [x for x in L if x.get("v") == "Bullish"]
+            bear = [x for x in L if x.get("v") == "Bearish"]
+            judged = right = 0
+            for x in bull + bear:
+                if q.get("last") and x.get("px"):
+                    r_ = (q["last"] / x["px"] - 1) * 100
+                    if abs(r_) >= 1:
+                        judged += 1
+                        right += 1 if (r_ > 0) == (x["v"] == "Bullish") else 0
+            out["ideas"] = {"bull": len(bull), "bear": len(bear), "watch": len(L) - len(bull) - len(bear), "judged": judged, "right": right}
+    except Exception as e:
+        loop_log("sheet ideas", e)
+    return out
+
+
+MHUB_IDX = ["^GSPC", "^NDX", "^DJI", "^RUT", "^VIX", "^TNX", "DX-Y.NYB", "CL=F", "GC=F", "BTC-USD"]
+
+
+@fn("mhub", "Phone Markets tab: index cards with small charts, sector moves and what the prediction markets are watching", "", ticker=False, hidden=True)
+def mhub(**kw):
+    def load():
+        px = closes(MHUB_IDX + MKT_GROUPS["Sectors"], "3mo")
+        idx = []
+        for nm in MHUB_IDX:
+            if nm not in px:
+                continue
+            s_ = px[nm].dropna()
+            if len(s_) < 2:
+                continue
+            tail = [round(float(v), 4) for v in s_.iloc[-30:]]
+            idx.append({"t": nm, "name": NICE.get(nm, nm), "last": float(s_.iloc[-1]), "chg": ret(s_, 1), "sp": tail})
+        sec = sorted([{"t": r["t"], "name": r["name"] or r["t"], "chg": r["d1"]} for r in perf_rows(MKT_GROUPS["Sectors"], px) if r["d1"] is not None], key=lambda r: -r["chg"])
+        return {"idx": idx, "sec": sec}
+    out = dict(cached(("mhub",), 60, load, swr=600))
+    ev = []
+    try:  # titles only: the odds themselves are shown by Polymarket's own widgets on the ODDS page
+        today = dt.date.today().isoformat()
+        seen = set()
+        for topic, qs in ODDS_TOPICS.items():
+            for q_, must in qs[:1]:
+                for e in poly_events(q_, must):
+                    if e["slug"] in seen or (e["end"] and e["end"] < today) or max((m_["yes"] or 0) for m_ in e["markets"]) >= 0.98:
+                        continue
+                    seen.add(e["slug"])
+                    ev.append({"title": e["title"], "end": e["end"], "topic": topic, "vol": e["vol"]})
+        ev = sorted(ev, key=lambda e: -e["vol"])[:4]
+    except Exception as e:
+        loop_log("mhub odds", e)
+    out["odds"] = [{"title": e["title"], "end": e["end"], "topic": e["topic"]} for e in ev]
+    return out
+
+
 def _today_mood():
     """S&P 500 and Nasdaq 100 day moves (via SPY and QQQ) for the greeting line."""
     def load():
@@ -7336,6 +7458,7 @@ def filter_page(t="", a="", raw="", **kw):
 
 # ------------------------------------------------------------------ WHATSNEW: release notes shown once after an update
 CHANGELOG = [
+    ["0.18.0", "2026-12-21", [("New phone layout (beta)", "On a phone, open Settings and turn on \"New phone layout (beta)\". Tap any stock and it slides up as a sheet: big price, a clean chart you can press and slide on, key numbers, your scorecard, your paper position, what members think, and one-tap paper Buy and Sell. Home shows your watchlist as simple rows, and a new Markets tab has index cards, sector moves and prediction odds. Computer layout is unchanged.", "SETTINGS")]],
     ["0.17.20", "2026-12-21", [("Phone clean-up", "On a phone, financial statements now show the numbers next to each line (long labels wrap instead of pushing the numbers off screen). Title bars stay on one line, chart indicator chips scroll sideways in one row, the pop-up explanations close when you scroll, and Settings and lesson buttons no longer run off the edge.", "AAPL FA")]],
     ["0.17.19", "2026-12-20", [("Market map loads faster", "The map is now prepared once for everyone and served instantly. While it is still being built after an update, the home page says how far along it is instead of showing an empty box.", "MAP")]],
     ["0.17.18", "2026-12-20", [("Menu remembers what you closed", "Opening \"more\" or pinning a page no longer pops other menu groups (like Markets) back open.", "")]],
