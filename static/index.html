@@ -1444,6 +1444,8 @@ body.m2 .pbody>.note:not(.warn){order:70;font-size:12.5px;color:#9aa3b8;backgrou
 .m2row:active{opacity:.7}
 .m2av{flex:none;width:38px;height:38px;border-radius:50%;background:#1f2540;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;color:#f5b942}
 .m2row .mg{flex:1;min-width:0}.m2row b{display:block;font-size:16px;font-weight:600}.m2row small{display:block;font-size:13px;color:#9aa3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.m2row small.m2up{color:#3ddc84}.m2row small.m2dn{color:#ff7a70}
+.m2row .r small.m2up,.m2row .r small.m2dn{display:inline-block;margin-top:4px;padding:2px 9px;border-radius:999px;font-weight:650;font-size:12.5px;overflow:visible}.m2row .r small.m2up{background:rgba(61,220,132,.15)}.m2row .r small.m2dn{background:rgba(255,122,112,.15)}
 .m2row .r{text-align:right}.m2row .r b{font-variant-numeric:tabular-nums}.m2row .r small{font-variant-numeric:tabular-nums}
 .m2sec{display:flex;align-items:center;justify-content:space-between;margin:22px 4px 4px}.m2sec h2{margin:0;font-size:18px;font-weight:650}
 .m2seg{display:flex;gap:8px;padding:2px 4px 10px;overflow-x:auto;scrollbar-width:none}.m2seg::-webkit-scrollbar{display:none}
@@ -1599,7 +1601,7 @@ function buildTabs(){const tb=document.querySelector('.mtab'),I=window.ICN;if(!t
   [900,2500].forEach(ms=>setTimeout(()=>{if(m2on()&&!tb.querySelector('[data-n="Community"]'))buildTabs();},ms));}
 
 // ----- Home: daily cards, then your watchlist as plain rows
-function rowsHTML(q){return q.map(x=>`<div class="m2row" data-sheet="${esc(x.t)}" role="button"><span class="m2av">${av(/[\^=]/.test(x.t)?(x.name||x.t):x.t)}</span><span class="mg"><b>${esc(/[\^=]/.test(x.t)&&x.name?x.name:x.t)}</b><small>${esc(/[\^=]/.test(x.t)&&x.name?x.t.replace(/^\^/,''):(x.name||''))}</small></span><span class="r"><b>${x.last==null?'':nf(x.last,2)}</b><small class="${cls(x.chg)}">${sg(x.chg)}</small></span><button class="m2x" data-m2rm="${esc(x.t)}">Remove</button></div>`).join('');}
+function rowsHTML(q){return q.map(x=>`<div class="m2row" data-sheet="${esc(x.t)}" role="button"><span class="m2av">${av(/[\^=.\-]/.test(x.t)?(x.name||x.t):x.t)}</span><span class="mg"><b>${esc(/[\^=.\-]/.test(x.t)&&x.name?x.name:x.t)}</b><small>${esc(/[\^=.\-]/.test(x.t)&&x.name?x.t.replace(/^\^/,''):(x.name||''))}</small></span><span class="r"><b>${x.last==null?'':nf(x.last,2)}</b><small class="${cls(x.chg)}">${sg(x.chg)}</small></span><button class="m2x" data-m2rm="${esc(x.t)}">Remove</button></div>`).join('');}
 async function m2Home(){setTab('Home',false);
   views.innerHTML=`<div class="home vhome m2home" style="grid-column:1/-1">${todayShell()}
     <div class="m2sec"><h2>Watchlist</h2><span style="display:flex;align-items:center"><span class="mini" data-m2="wledit" role="button">Edit</span><button class="m2ib" data-m2="wl" aria-label="Add a stock">${sv('plus')}</button></span></div>
