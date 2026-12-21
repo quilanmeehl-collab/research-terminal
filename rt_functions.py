@@ -6314,6 +6314,28 @@ def lesson_order(lid):
     return [(rot + i) % 3 for i in range(3)]
 
 
+def learn_mark_day(st, today=None):
+    """Remember which days a lesson was finished (last 60), for the streak on the home page."""
+    d = (today or dt.date.today()).isoformat()
+    days = [x for x in st.get("days", []) if isinstance(x, str)]
+    if d not in days:
+        days.append(d)
+    st["days"] = sorted(days)[-60:]
+
+
+def learn_streak(days, today=None):
+    """Days in a row with a finished lesson, ending today or yesterday (so it does not reset until a whole day is missed)."""
+    have = set(days or [])
+    d = today or dt.date.today()
+    if d.isoformat() not in have:
+        d -= dt.timedelta(days=1)
+    n = 0
+    while d.isoformat() in have:
+        n += 1
+        d -= dt.timedelta(days=1)
+    return n
+
+
 def learn_file():
     return udir() / "learn.json"
 
@@ -6342,6 +6364,7 @@ def learn(t="", a="", raw="", **kw):
                 st.setdefault("found", [])
                 if ar[1] not in st["done"]:
                     st["done"].append(ar[1])
+                learn_mark_day(st)
                 wjson(learn_file(), st)
             msg = "Correct. Lesson done."
         else:
@@ -6610,6 +6633,65 @@ IDEA_LEN = (20, 600)
 
 def _ideas():
     return _gread("ideas.json", [])
+
+
+def _today_mood():
+    """S&P 500 and Nasdaq 100 day moves (via SPY and QQQ) for the greeting line."""
+    def load():
+        out = {}
+        for t_, nm in (("SPY", "S&P 500"), ("QQQ", "Nasdaq 100")):
+            try:
+                q = quote(t_)
+                if q.get("chg") is not None:
+                    out[nm] = round(q["chg"], 2)
+            except Exception:
+                pass
+        return out
+    return cached(("today_mood",), 60, load)
+
+
+@fn("today", "Home page summary: market mood, your paper account, your next lesson and the top idea", "", ticker=False, hidden=True)
+def today(**kw):
+    out = {"mood": _today_mood(), "signed": bool(uid()) or not hosted()}
+    if not out["signed"]:
+        return out
+    me = uid() or "local"
+    # paper account
+    try:
+        p = paper_read(uid()) if uid() else paper_read()
+        if p and p.get("trades"):
+            px = {t_: paper_price(t_) for t_ in list(p["pos"])[:12]}
+            val = paper_value(p, {k_: v_ for k_, v_ in px.items() if v_})
+            nm = next((n_ for n_, u_ in paper_names().items() if u_ == me), None)
+            rows = (_paper_board_read() or {}).get("rows", [])
+            rank = next((i + 1 for i, r in enumerate(rows) if nm and r["name"] == nm), None)
+            out["paper"] = {"val": val, "ret": (val / p["start"] - 1) * 100, "n": len(p["pos"]), "rank": rank, "of": len(rows), "name": nm}
+        else:
+            out["paper"] = {"none": True}
+    except Exception as e:
+        loop_log("today paper", e)
+    # lessons
+    try:
+        st = learn_read()
+        done = st.get("done", [])
+        ids = [x[0] for x in LESSONS]
+        nx = next((i_ for i_ in ids if i_ not in done), None)
+        out["learn"] = {"next": nx, "title": LESSON[nx][1] if nx else "", "done": len(done), "of": len(ids), "streak": learn_streak(st.get("days", []))}
+    except Exception as e:
+        loop_log("today learn", e)
+    # top idea this week
+    try:
+        bn = banned()
+        cut = (dt.datetime.now() - dt.timedelta(days=7)).isoformat(timespec="seconds")
+        L = [x for x in _ideas() if x.get("ts", "") >= cut and not x.get("hidden") and x.get("u") not in bn]
+        if L:
+            x = max(L, key=lambda x: (len(x.get("likes", [])), x["ts"]))
+            now = paper_price(x["t"])
+            out["idea"] = {"t": x["t"], "v": x.get("v", ""), "name": x.get("name", ""), "text": str(x.get("text", ""))[:140], "likes": len(x.get("likes", [])),
+                           "ret": (now / x["px"] - 1) * 100 if now and x.get("px") else None}
+    except Exception as e:
+        loop_log("today idea", e)
+    return out
 
 
 @fn("ideas", "Idea posts: members' stock ideas, with how each one has done since it was posted", "IDEAS · IDEAS NVDA · IDEAS POST NVDA BULL your reason · IDEAS TOP · IDEAS MINE",
@@ -7010,6 +7092,8 @@ def filter_page(t="", a="", raw="", **kw):
 
 # ------------------------------------------------------------------ WHATSNEW: release notes shown once after an update
 CHANGELOG = [
+    ["0.17.12", "2026-12-20", [("A home page that changes every day", "Home now opens with how the market is doing today, your paper account and leaderboard rank, your next lesson with your streak, and the top member idea this week. Tap any card to jump in.", "HOME"),
+                               ("Smoother and calmer", "Buttons press and spring back, the highlight slides between tabs, prices flash green or red when they change, and pages show a soft outline while they load instead of a blank box. If your device has Reduce Motion on, all of it turns off.", "")]],
     ["0.17.11", "2026-12-20", [("Chart indicators you pick", "Tap Indicators on any chart to stack moving averages (any length), Bollinger, VWAP, volume, ATR, OBV, RSI, MACD, Stochastic and earnings dates. Each oscillator gets its own strip, and your picks are remembered. On a computer you can now hold and drag the chart in any direction.", "SPY GP 6M"),
                                ("Deeper lessons", "Every lesson has a worked example and a find-it task that sends you around the terminal for a real number, checked against the live figure. A Next lesson button keeps you moving, and there is a new Reading a chart path.", "LEARN")]],
     ["0.17.10", "2026-12-19", [("New phone home", "On phones, Home now opens with big tiles for what most people come for: look up a stock, practice trading, lessons and member ideas. New members also get a Start here checklist that ticks off as they go.", "LEARN"),

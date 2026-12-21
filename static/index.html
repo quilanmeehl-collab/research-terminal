@@ -35,7 +35,10 @@ body.spot .panel{border:none}body.spot .pbody{padding:22px}body.spot .ptitle{pad
 
 /* ---- Liquid glass and Aurora looks ---- */
 body.glass{--bg:#070912;--panel:rgba(255,255,255,.055);--panel2:rgba(255,255,255,.09);--line:rgba(255,255,255,.14);--amber:#ffc24a;--text:#f4f6fb;--dim:#a3abc0;--body:#dfe4f0;--soft:rgba(255,194,74,.14);--softline:rgba(255,194,74,.3);--softtext:#ffe2a6;--grid:rgba(255,255,255,.07);--chart:rgba(0,0,0,0);--r:20px;
-  background:radial-gradient(900px 600px at 12% -5%,#3b2a7a 0%,transparent 60%),radial-gradient(800px 600px at 95% 10%,#0e5a6b 0%,transparent 60%),#070912;background-attachment:fixed}
+  background:transparent}
+html:has(body.glass){background:#070912}
+body.glass::before{content:"";position:fixed;inset:-15%;z-index:-1;pointer-events:none;background:radial-gradient(900px 600px at 14% 4%,rgba(124,92,255,.22) 0%,transparent 62%),radial-gradient(800px 600px at 92% 14%,rgba(34,211,198,.15) 0%,transparent 62%),radial-gradient(700px 500px at 50% 110%,var(--mood,rgba(0,0,0,0)) 0%,transparent 70%);animation:amb 32s ease-in-out infinite alternate}
+@keyframes amb{from{transform:translate3d(0,0,0)}to{transform:translate3d(-3%,2.5%,0)}}
 body.glass .gm,body.glass #sug{backdrop-filter:none;-webkit-backdrop-filter:none}@media(max-width:820px){body.glass header,body.glass nav{background:#0c0e1c!important}}
 body.glass .panel{position:relative;border:1px solid rgba(255,255,255,.16);background:linear-gradient(160deg,rgba(255,255,255,.13),rgba(255,255,255,.035) 38%,rgba(255,255,255,.06));box-shadow:inset 0 1px 0 rgba(255,255,255,.45),inset 0 -1px 0 rgba(255,255,255,.06),inset 1px 0 0 rgba(255,255,255,.1),0 24px 60px rgba(0,0,0,.4);overflow:hidden}
 body.glass .panel::before{content:"";position:absolute;inset:0;pointer-events:none;border-radius:inherit;background:linear-gradient(180deg,rgba(255,255,255,.07),transparent 38%)}
@@ -249,6 +252,86 @@ body.rail nav .gm,body.glass.rail nav .gm{background:none!important;box-shadow:n
 .ipa{display:flex;align-items:center;gap:8px}.ipa input{width:64px;padding:5px 6px;border-radius:8px;border:1px solid var(--line);background:rgba(0,0,0,.25);color:var(--text);font:inherit;text-align:center}
 .ipf{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 16px;border-top:1px solid var(--line);font-size:12.5px}
 .mini.nextl{display:block;text-align:center;padding:12px 16px;font-size:15px;font-weight:600;background:var(--amber);color:#111;border-color:var(--amber);border-radius:99px;margin:4px 0}
+
+/* ---------- Button set (0.17.12): one primary (gold), one secondary (outline pill), one quiet (text). Same shapes in every Look. */
+.mini{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:28px;padding:4px 12px;border-radius:999px;font-size:12.5px;font-weight:550;letter-spacing:.005em;line-height:1.2;
+  color:var(--text);border:1px solid color-mix(in srgb,var(--text) 18%,transparent);background:color-mix(in srgb,var(--text) 4%,transparent);
+  transition:background-color .12s ease,border-color .12s ease,color .12s ease,transform .08s ease;user-select:none}
+.mini:hover{color:var(--text);border-color:color-mix(in srgb,var(--text) 38%,transparent);background:color-mix(in srgb,var(--text) 9%,transparent)}
+.mini.danger{color:color-mix(in srgb,var(--text) 80%,var(--dn))}
+.mini.danger:hover{color:var(--dn);border-color:color-mix(in srgb,var(--dn) 60%,transparent);background:color-mix(in srgb,var(--dn) 10%,transparent)}
+.mini.buy,body .btn.buy,body.glass .btn.buy{background-image:none;color:#86f2bd;border:1px solid rgba(61,220,132,.45);background:rgba(61,220,132,.13);box-shadow:none}
+.mini.sell,body .btn.sell,body.glass .btn.sell{background-image:none;color:#ff9a90;border:1px solid rgba(255,107,97,.45);background:rgba(255,107,97,.12);box-shadow:none}
+body .btn.buy:hover{background:rgba(61,220,132,.22);filter:none}body .btn.sell:hover{background:rgba(255,107,97,.2);filter:none}
+.btn{border-radius:999px;padding:9px 18px;font-weight:650;letter-spacing:.005em;transition:filter .12s ease,transform .08s ease}
+body.glass .btn:not(.buy):not(.sell):not(.ghost){color:#1d1405}
+.set h2{color:var(--text);font-weight:650}
+.btn.ghost{background:color-mix(in srgb,var(--text) 6%,transparent);color:var(--text);border:1px solid color-mix(in srgb,var(--text) 22%,transparent);box-shadow:none}
+.mini:active,.btn:active,.tab:active,.btns span:active{transform:translateY(1px)}
+.tab{padding:5px 14px;font-weight:500;transition:background-color .12s ease,border-color .12s ease,color .12s ease}
+.tab:hover{border-color:color-mix(in srgb,var(--text) 30%,transparent)}
+.tab.on{color:var(--text);border-color:color-mix(in srgb,var(--amber) 70%,transparent);background:color-mix(in srgb,var(--amber) 13%,transparent)}
+.tab[data-run]{color:var(--text);border-style:solid;background:color-mix(in srgb,var(--text) 3%,transparent)}
+.btns span{display:inline-flex;align-items:center;padding:5px 10px;margin-left:2px;border-radius:999px;transition:background-color .12s ease,color .12s ease}
+.btns span:hover{color:var(--text);background:color-mix(in srgb,var(--text) 8%,transparent)}
+.note{background:color-mix(in srgb,var(--text) 5%,transparent);border:1px solid color-mix(in srgb,var(--text) 12%,transparent);color:var(--body,var(--text));border-radius:12px}
+.note.warn{background:var(--soft);border-color:var(--softline);color:var(--softtext)}
+:focus{outline:none}
+:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
+.src,.foot,.disc{color:color-mix(in srgb,var(--text) 58%,transparent)}
+@media (max-width:820px){.mini{min-height:40px;padding:0 16px;font-size:14px}.tab{min-height:38px;display:inline-flex;align-items:center}.btns span{min-height:40px;padding:0 12px}}
+@media (prefers-reduced-motion:reduce){.mini,.btn,.tab,.btns span{transition:none}}
+
+/* ---------- Motion (0.17.12): calm and quick. Tokens from the motion research; everything stops under Reduce Motion. */
+:root{--ease-out:cubic-bezier(.23,1,.32,1);--ease-io:cubic-bezier(.77,0,.175,1);--spring:cubic-bezier(.3,1.2,.5,1)}
+@supports (transition-timing-function:linear(0,1)){:root{--spring:linear(0,.033,.114,.221,.337,.453,.561,.657,.74,.81,.866,.91,.944,.969,.988,1,1.008,1.012,1.015,1.015,1.015,1.013,1.012,1.01,1.008,1.006,1.005,1.004,1)}}
+.mini,.btn,.tab,.stab,.btns span,.vtile,.indtag,.indbtn,.card{transition:transform 430ms var(--spring),background-color 160ms var(--ease-out),border-color 160ms var(--ease-out),color 160ms var(--ease-out),box-shadow 160ms var(--ease-out),filter 160ms var(--ease-out)}
+.btn:hover,.vtile:hover,.home .card:hover,.hcard:hover{transform:translateY(-1px)}
+.mini:active,.btn:active,.tab:active,.stab:active,.vtile:active,.indtag:active,.indbtn:active,.home .card:active,.hcard:active{transform:scale(.97);transition-duration:120ms}
+/* sliding highlight under the active tab or chip */
+.hasSlide{position:relative}
+.hasSlide>.slideInd{position:absolute;left:0;top:0;border-radius:999px;pointer-events:none;z-index:0;background:color-mix(in srgb,var(--amber) 14%,transparent);border:1px solid color-mix(in srgb,var(--amber) 70%,transparent);box-sizing:border-box;transition:transform 300ms var(--spring),width 300ms var(--spring),height 300ms var(--spring)}
+#stabs.hasSlide>.slideInd{background:color-mix(in srgb,var(--text) 10%,transparent);border-color:color-mix(in srgb,var(--text) 22%,transparent)}
+.hasSlide>.tab,.hasSlide>.stab{position:relative;z-index:1}
+.hasSlide>.tab.on,.hasSlide>.stab.on{background:transparent!important;border-color:transparent!important}
+/* price tick flash */
+.pflash-up{animation:pfu 700ms var(--ease-out)}.pflash-dn{animation:pfd 700ms var(--ease-out)}
+@keyframes pfu{from{background-color:rgba(61,220,132,.28)}to{background-color:rgba(61,220,132,0)}}
+@keyframes pfd{from{background-color:rgba(255,107,97,.28)}to{background-color:rgba(255,107,97,0)}}
+#s_px{border-radius:8px;padding:0 4px}
+#s_ch>span{display:inline-block;padding:3px 10px;border-radius:999px;font-weight:650}
+#s_ch .up{background:rgba(61,220,132,.13)}#s_ch .dn{background:rgba(255,107,97,.13)}
+/* new content eases in instead of popping */
+.pbody.in>*{animation:fadeUp 260ms var(--ease-out) both}
+@keyframes fadeUp{from{opacity:0;transform:translateY(4px)}}
+/* loading skeleton, shown only if loading takes more than 200ms */
+.skel{display:grid;gap:14px;animation:skin 1ms 200ms both}
+@keyframes skin{from{opacity:0}to{opacity:1}}
+.skel .sk{border-radius:12px;background:linear-gradient(90deg,color-mix(in srgb,var(--text) 5%,transparent),color-mix(in srgb,var(--text) 11%,transparent) 40%,color-mix(in srgb,var(--text) 5%,transparent) 80%);background-size:1200px 100%;animation:skm 1.4s linear infinite}
+@keyframes skm{from{background-position:-600px 0}to{background-position:600px 0}}
+.skel .row{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}.skel .row .sk{height:58px;border-radius:16px}
+.skel .big{height:220px}.skel .ln{height:12px;width:70%}.skel .ln.s{width:45%}
+@media(max-width:820px){.skel .row{grid-template-columns:1fr 1fr}.skel .big{height:160px}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:1ms!important;animation-iteration-count:1!important;transition-duration:1ms!important}body.glass::before{animation:none}}
+
+/* ---------- Daily home */
+.today{margin:4px 0 18px}
+.hhead{display:flex;align-items:baseline;gap:16px;flex-wrap:wrap;margin:2px 2px 14px}
+.hhead h2{margin:0;font-size:26px;font-weight:650;letter-spacing:-.3px}
+.mood{font-size:14px;color:var(--body)}.mood b{font-weight:650}
+.hcards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.hcard{position:relative;padding:16px 18px;border-radius:18px;border:1px solid var(--line);background:var(--panel);cursor:pointer;min-height:104px;display:flex;flex-direction:column;gap:6px;overflow:hidden}
+body.glass .hcard{background:linear-gradient(160deg,rgba(255,255,255,.10),rgba(255,255,255,.03));border-color:rgba(255,255,255,.13);box-shadow:inset 0 1px 0 rgba(255,255,255,.22)}
+.hcard .vi{position:absolute;right:16px;top:16px;width:20px;height:20px;opacity:.6;fill:none;stroke:var(--amber);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.hcard .hl{font-size:12px;color:var(--dim);letter-spacing:.2px}
+.hcard .hv{font-size:22px;font-weight:650;letter-spacing:-.2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-right:26px}
+.hcard .hv small{font-size:14px;font-weight:600;margin-left:4px}
+.hcard .hs{font-size:12.5px;color:var(--dim);line-height:1.4}
+.hcard.ready .hv,.hcard.ready .hs{animation:fadeUp 300ms var(--ease-out) both}
+.hcard:hover{border-color:color-mix(in srgb,var(--amber) 45%,var(--line))}
+.fire{color:var(--amber);font-weight:600}
+@media(max-width:820px){.hhead{margin:4px 2px 12px}.hhead h2{font-size:24px}.mood{font-size:13.5px;line-height:1.45}
+  .hcards{grid-template-columns:1fr;gap:10px}.hcard{min-height:0;padding:14px 16px}.hcard .hv{font-size:20px}}
 </style>
 </head>
 <body>
@@ -283,7 +366,7 @@ function fmt(v,f,row){
   if(f==='auto')f=(row&&row._fmt)||'text';
   if(v===null||v===undefined||v==='')return '<span class="dim">-</span>';
   if(f==='text')return esc(v);if(f==='cmd')return `<span class="cmd">${esc(v)}</span>`;
-  if(f==='cmdbtn'){const [l,c]=String(v).split('|');return `<span class="mini${/^Next lesson/.test(l)?' nextl':''}" data-run="${esc(c)}">${esc(l)}</span>`;}
+  if(f==='cmdbtn'){const [l,c]=String(v).split('|');const k_=/^Next lesson/.test(l)?' nextl':/\b(DEL|REMOVE|CANCEL|CLEAR|UNSHARE|RESET|BAN|FDEL|DROP)\b/i.test(c||'')?' danger':/\bBUY\b/i.test(c||'')?' buy':/\bSELL\b/i.test(c||'')?' sell':'';const L_=String(l||'');return `<span class="mini${k_}" data-run="${esc(c)}">${esc(L_.charAt(0).toUpperCase()+L_.slice(1))}</span>`;}
   if(f==='link'){const i=String(v).indexOf('|');const l=i>0?String(v).slice(0,i):'open',u=i>0?String(v).slice(i+1):String(v);return /^https?:\/\//.test(u)?`<a href="${esc(u)}" target="_blank" rel="noopener">${esc(l)}</a>`:esc(l);}
   if(f==='date')return esc(String(v).slice(0,10));
   if(f==='impact'){const c={High:'imp-h',Medium:'imp-m',Low:'imp-l','Your stock':'imp-s',OK:'imp-ok',Look:'imp-m',Risk:'imp-h','n/a':'imp-l'}[v]||'imp-l';return `<span class="imp ${c}">${esc(v)}</span>`;}
@@ -497,7 +580,7 @@ function renderBlock(b,charts){
   if(b.type==='xembed'){if(!b.handles.length)return '<div class="note">You are not following anyone yet. Add an account below.</div>';
     setTimeout(xLoad,50);return `<div class="xgrid">${b.handles.map(h=>`<div class="xcol"><div class="xh"><b>@${esc(h)}</b><a href="https://x.com/${encodeURIComponent(h)}" target="_blank" rel="noopener">Open on X</a></div><a class="twitter-timeline" data-theme="${PAPER?'light':'dark'}" data-height="560" data-dnt="true" data-chrome="noheader nofooter transparent" href="https://twitter.com/${encodeURIComponent(h)}?ref_src=twsrc%5Etfw">Loading posts from @${esc(h)}...</a></div>`).join('')}</div>`;}
   if(b.type==='links')return title+b.items.map(i=>`<div class="lnk"><a href="${/^https?:\/\//i.test(i.url||'')?esc(i.url):'#'}" target="_blank" rel="noopener">${esc(i.title)}</a><div class="m">${esc(i.meta||'')}</div>${i.text?`<div class="x">${esc(i.text)}</div>`:''}</div>`).join('');
-  if(b.type==='form')return `<form class="form" data-cmd="${esc(b.cmd)}">${b.fields.map(f=>`<label>${esc(f.label)}<input name="${esc(f.k)}" value="${esc(f.v||'')}" autocomplete="off"></label>`).join('')}<button class="btn" type="submit">${esc(b.button||'Go')}</button></form>`;
+  if(b.type==='form')return `<form class="form" data-cmd="${esc(b.cmd)}">${b.fields.map(f=>`<label>${esc(f.label)}<input name="${esc(f.k)}" value="${esc(f.v||'')}" autocomplete="off"></label>`).join('')}<button class="btn${/^buy\b/i.test(b.button||"")?" buy":/^sell\b/i.test(b.button||"")?" sell":/\b(BUY)\b/i.test(b.cmd||"")&&!/SELL/i.test(b.cmd||"")?" buy":/\bSELL\b/i.test(b.cmd||"")?" sell":""}" type="submit">${esc(b.button||'Go')}</button></form>`;
   if(b.type==='table'){
     if(!b.rows||!b.rows.length)return `${title}<div class="dim">Nothing to show.</div>`;
     const cid='t'+(++pid);TB[cid]=b;
@@ -521,17 +604,17 @@ async function header(){if(!ctx){$('sec').style.display='none';return;}
   $('sec').style.display='block';
   try{const q=await call('quote',{t:ctx});if(q.error||q.t!==ctx)return;ctxType=q.type||ctxType;
     $('s_nm').textContent=q.name||ctx;$('s_tk').textContent=`${ctx}${q.exch?' · '+q.exch:''}${q.cur?' · '+q.cur:''}`;
-    $('s_px').textContent=q.last==null?'':nf(q.last,2);
+    {const el=$('s_px'),nv=q.last==null?'':nf(q.last,2),ov=el.textContent;el.textContent=nv;if(ov&&nv&&ov!==nv&&el.dataset.t===ctx){const up=parseFloat(nv.replace(/,/g,''))>parseFloat(ov.replace(/,/g,''));el.classList.remove('pflash-up','pflash-dn');void el.offsetWidth;el.classList.add(up?'pflash-up':'pflash-dn');}el.dataset.t=ctx;}
     $('s_ch').innerHTML=q.chg==null?'':`<span class="${q.chg>=0?'up':'dn'}">${q.chg>=0?'▲':'▼'} ${nf(Math.abs(q.abs),2)} (${nf(Math.abs(q.chg),2)}%)</span>`;
   }catch(e){}
   tabsBar();}
 function tabsBar(){const cur=V.length?V[V.length-1].fn:'';const list=(ctxType&&ctxType!=='EQUITY')?NONEQ:EQ;
   const eq=list===EQ;const inMore=eq&&EQ_MORE.some(x=>x[0]===cur);const tb=([c,n])=>`<span class="stab${c===cur?' on':''}" data-f="${c}">${n}</span>`;
   $('stabs').innerHTML=list.map(tb).join('')+(eq?`<span class="stab${inMore?' on':''}" data-more="1">More ${moreOpen||inMore?'\u25B4':'\u25BE'}</span>`+((moreOpen||inMore)?'<span style="flex-basis:100%;height:0"></span>'+EQ_MORE.map(tb).join(''):''):'')+`<span class="stab r" data-split="1" title="Show two views side by side">${split?'◧ Single view':'◧ Split view'}</span>`;
-  document.querySelectorAll('nav .i').forEach(i=>i.classList.toggle('on',i.dataset.f===cur));document.querySelectorAll('nav .grp').forEach(g=>g.classList.toggle('has',!!g.querySelector('.i.on')));}
+  requestAnimationFrame(()=>slideRow($('stabs'),'stabs'));document.querySelectorAll('nav .i').forEach(i=>i.classList.toggle('on',i.dataset.f===cur));document.querySelectorAll('nav .grp').forEach(g=>g.classList.toggle('has',!!g.querySelector('.i.on')));}
 function setCtx(t){if(t&&t!==ctx){ctx=t;ctxType='';$('s_nm').textContent=t;$('s_tk').textContent='';$('s_px').textContent='';$('s_ch').textContent='';header();}}
 function mk(p){const el=document.createElement('div');el.className='panel';p.el=el;
-  el.innerHTML=`<div class="ptitle"><div><span class="t"></span><span class="sub"></span><span class="fresh" style="display:none"></span></div><div class="btns">${window.RT_DISCORD?'<span data-a="d" title="Post this page to the Discord server">Discord</span>':''}<span data-a="s" title="Copy a link to this page">Share</span><span data-a="r">Refresh</span><span data-a="x">Close</span></div></div><div class="pbody"><span class="dim">Loading...</span></div>`;
+  el.innerHTML=`<div class="ptitle"><div><span class="t"></span><span class="sub"></span><span class="fresh" style="display:none"></span></div><div class="btns">${window.RT_DISCORD?'<span data-a="d" title="Post this page to the Discord server">Discord</span>':''}<span data-a="s" title="Copy a link to this page">Share</span><span data-a="r">Refresh</span><span data-a="x">Close</span></div></div><div class="pbody"><div class="skel" aria-label="Loading"><div class="row"><div class="sk"></div><div class="sk"></div><div class="sk"></div><div class="sk"></div></div><div class="sk big"></div><div class="sk ln"></div><div class="sk ln s"></div></div></div>`;
   el.querySelector('.btns').onclick=e=>{const a=e.target.dataset.a;if(a==='r')load(p);if(a==='x')closeView(p);if(a==='d')shareDiscord(p,e.target);
     if(a==='s'){const cmd=p.fn==='HELP'?'HELP':safeCmd((p.t?p.t+' ':'')+p.fn+(p.a?' '+p.a:''));const u=location.origin+'/?q='+encodeURIComponent(cmd);const sp=e.target;const done=m=>{sp.textContent=m;setTimeout(()=>sp.textContent='Share',1600);};
       (navigator.clipboard?navigator.clipboard.writeText(u):Promise.reject()).then(()=>done('Link copied'),()=>{prompt('Copy this link',u);});}};
@@ -542,7 +625,7 @@ function resize(){setTimeout(()=>document.querySelectorAll('.js-plotly-plot').fo
 function title(p,d){const n=NAME[p.fn]||p.fn;const tk=FN[p.fn]&&FN[p.fn].ticker?(d&&d.ctx||p.t):'';return (tk?tk+' · ':'')+n;}
 async function load(p){p.busy=true;setTimeout(()=>{p.busy=false;},20000);
   const body=p.el.querySelector('.pbody');p.el.querySelector('.t').textContent=title(p);
-  if(!body.querySelector('table,.js-plotly-plot,form'))body.innerHTML='<span class="dim">Loading...</span>';else p.el.style.opacity=.6;
+  if(!body.querySelector('table,.js-plotly-plot,form'))body.innerHTML='<div class="skel" aria-label="Loading"><div class="row"><div class="sk"></div><div class="sk"></div><div class="sk"></div><div class="sk"></div></div><div class="sk big"></div><div class="sk ln"></div><div class="sk ln s"></div></div>';else p.el.style.opacity=.6;
   let d;try{d=await call(p.fn,{t:p.t,a:p.a,raw:p.raw,...p.params});}catch(e){d={error:window.RT_HOSTED?'RuntimeError: Could not reach the server after 3 tries. It may be restarting or busy. Wait a few seconds and tap Refresh.':'Cannot reach the terminal. Is the black Research Terminal window still open?'};}
   p.busy=false;p.lastInd=d.ind||null;p.el.style.opacity=1;p.asof=d._asof||0;p.stale=!!d._stale;if(d._mkt!=null)MKT_OPEN=!!d._mkt;fresh(p);
   if(d.open_url){try{window.open(d.open_url,'_blank','noopener');}catch(e){}}
@@ -558,9 +641,9 @@ async function load(p){p.busy=true;setTimeout(()=>{p.busy=false;},20000);
   const K=d.kpis&&d.kpis.length?`<div class="kpis">${d.kpis.map(k=>{const gl=glossFor(k.k);return `<div class="kpi"><div class="k${gl?' gl':''}"${gl?` data-gl="${esc(gl)}" title="${esc(gl)}"`:''}>${esc(k.k)}</div><div class="v">${fmt(k.v,k.fmt||'num2')}</div>${BEG&&gl?`<div class="kx">${esc(gl)}</div>`:''}</div>`;}).join('')}</div>`:'';
   if(BEG&&FN[p.fn])h+=`<div class="note beg"><b>What this page is for:</b> ${esc(FN[p.fn].desc)}</div>`;
   if(!d.kpis_after)h+=K;
-  (d.notes||[]).forEach(n=>h+=`<div class="note">${esc(n)}</div>`);
+  (d.notes||[]).forEach(n=>h+=`<div class="note${/market is closed|not allowed|could not|can't|cannot|^Not quite|not answering|delayed/i.test(n)?' warn':''}">${esc(n)}</div>`);
   (d.blocks||[]).forEach((b,i)=>{h+=renderBlock(b,charts);if(d.kpis_after&&i===0)h+=K;});
-  if(d.next&&p.fn!=='DES')h+=`<div class="tabs" style="margin-top:14px">${d.next.map(n=>`<span class="tab" data-run="${esc(n)}">${esc(RUNLABEL[n]||(/^WL DROP /.test(n)?'Delete this list':/^SCREEN DROP /.test(n)?'Delete this saved screen':n))}</span>`).join('')}</div>`;
+  if(d.next&&p.fn!=='DES')h+=`<div class="tabs" style="margin-top:14px">${d.next.map(n=>`<span class="tab" data-run="${esc(n)}">${esc(RUNLABEL[n]||(/^WL DROP /.test(n)?'Delete this list':/^SCREEN DROP /.test(n)?'Delete this saved screen':nextLabel(n)))}</span>`).join('')}</div>`;
   h+=`<div class="src">${esc(d.source||'')}</div>`;
   body.innerHTML=h;
   const touch=matchMedia('(pointer: coarse)').matches||innerWidth<=820;
@@ -573,6 +656,7 @@ async function load(p){p.busy=true;setTimeout(()=>{p.busy=false;},20000);
     Plotly.newPlot(id,recolor(b.traces),L,{displayModeBar:false,responsive:true,scrollZoom:false,doubleClick:touch?false:'reset+autosize'});});
   if(d.quotes)tick();
   p.raw='';if(d.set_a!=null)p.a=d.set_a;else if(['NOTE','WL','ALRT','PORT','FOLLOW','SUPPORT','STORE','PAPER','LEADERS'].includes(p.fn)||/\b(POST|LIKE|DEL|HIDE|SHARE|UNSHARE|COPY|ANSWER|NAME|REPORT|RESTORE|REMOVE|ADD|ALLOW|TEST|MILD|MISSION)\b/.test(p.a||''))p.a='';
+  {const b_=p.el.querySelector('.pbody');b_.classList.remove('in');void b_.offsetWidth;b_.classList.add('in');}requestAnimationFrame(()=>slideAll(p));
   tabsBar();save();}
 const LABEL={IS:'Income statement',BS:'Balance sheet',CF:'Cash flow',ANNUAL:'Yearly',QUARTERLY:'Quarterly',SEC:'Source: SEC',YAHOO:'Source: Yahoo',CANDLE:'Candles',AVERAGES:'50/200-day avg',BANDS:'Bollinger bands',VWAP:'VWAP',MACD:'MACD',EARNINGS:'Earnings dates',LINE:'Line',LOG:'Log scale',
   BUS:'Business',RISK:'Risk factors',MDA:'Management discussion',GAINERS:'Top gainers',LOSERS:'Top losers',ACTIVE:'Most active',VALUE:'Cheap large caps',GARP:'Growth at a fair price',
@@ -596,7 +680,8 @@ function home(){V.forEach(x=>x.el.remove());V=[];views.classList.remove('split')
     ['ECO','Economy','Fed funds, inflation, jobs. The numbers that move the Nasdaq.'],['YCRV','Interest rates','The Treasury yield curve and how it has shifted.'],
     ['PORT','My portfolio','Value, profit and loss, risk, and how concentrated you are.'],['ALRT','Price alerts','Get a push on your phone when a price level is hit.'],
     ['HELP','New here? Read the guide','A short walkthrough of every screen, in plain English. Type /help any time.']];
-  views.innerHTML=`<div class="home" style="grid-column:1/-1">${cards.map(c=>`<div class="card" data-run="${c[0]}"><b>${c[1]}</b><span>${c[2]}</span></div>`).join('')}</div>`;
+  views.innerHTML=`<div style="grid-column:1/-1">${todayShell()}</div><div class="home" style="grid-column:1/-1">${cards.map(c=>`<div class="card" data-run="${c[0]}"><b>${c[1]}</b><span>${c[2]}</span></div>`).join('')}</div>`;
+  fillToday(views.querySelector('.today'));
   const p={fn:'MKT',t:'',a:'',params:{},raw:'',home:true};mk(p);views.appendChild(p.el);V=[p];load(p);tabsBar();}
 // ---------- Phone home: a start-here checklist for new people (until its 3 steps are done), then big tiles for what members come for
 const PI={search:'<path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/>',
@@ -632,26 +717,75 @@ function indPicker(p){const d=p.lastInd;if(!d)return;let items=d.items.map(x=>({
 document.addEventListener('click',e=>{const t=e.target.closest('[data-ind]');if(!t)return;const p=V.find(v=>v.el&&v.el.contains(t));if(!p||!p.lastInd)return;e.stopPropagation();
   const k=t.dataset.ind;if(k==='open'||k==='edit')return indPicker(p);
   if(k==='del'){const items=p.lastInd.items.filter((_,i)=>i!==+t.dataset.i);indApply(p,items);}},true);
+// Keyboard: every clickable span or div can be reached with Tab and pressed with Enter or Space
+const KB_SEL='[data-run],[data-p],.tab,.btns span,.vtile,.vstep,.vtog,.indtag,.indbtn,[data-k],[data-ind],[data-lwz],.mtab div[data-n]';
+function kbMark(root){(root||document).querySelectorAll(KB_SEL).forEach(el=>{if(/^(A|BUTTON|INPUT|SELECT|TEXTAREA)$/.test(el.tagName)||el.hasAttribute('tabindex'))return;el.setAttribute('tabindex','0');el.setAttribute('role','button');});}
+new MutationObserver(()=>{clearTimeout(kbMark.t);kbMark.t=setTimeout(()=>kbMark(),120);}).observe(document.documentElement,{childList:true,subtree:true});
+document.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.getAttribute&&e.target.getAttribute('role')==='button'&&!/^(BUTTON|A|INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)){e.preventDefault();e.target.click();}});
+// Shortcut chips read as plain words: "IDEAS" -> "Member ideas", "AAPL FA" -> "AAPL Financials"; anything with extra words stays as typed
+function nextLabel(n){const tk=String(n).trim().split(/\s+/);const up=tk.map(x=>x.toUpperCase());
+  if(tk.length===1&&NAME[up[0]])return NAME[up[0]];if(tk.length===2&&NAME[up[1]]&&!NAME[up[0]])return tk[0].toUpperCase()+' '+NAME[up[1]];return n;}
+// ---------- Daily home (0.17.12): greeting, the market's mood, and three cards that change every day.
+function todayShell(){const h=new Date().getHours(),hi=h<5?'Good evening':h<12?'Good morning':h<18?'Good afternoon':'Good evening';
+  const card=(k,ic,lab)=>`<div class="hcard" data-hk="${k}">${psv(ic)}<div class="hl">${lab}</div><div class="hv"><span class="sk" style="display:block;height:22px;width:60%;border-radius:8px"></span></div><div class="hs"><span class="sk" style="display:block;height:11px;width:85%;border-radius:6px"></span></div></div>`;
+  return `<div class="today skel" style="animation:none"><div class="hhead"><h2>${hi}</h2><div class="mood dim">Checking the market…</div></div>
+   <div class="hcards">${card('paper','wallet','Your paper account')}${card('learn','cap','Your next lesson')}${card('idea','bulb','Top idea this week')}</div></div>`;}
+async function fillToday(root){if(!root)return;let d;try{d=await call('today',{});}catch(e){return;}if(!root.isConnected||!d||d.error)return;
+  const m=d.mood||{},ks=Object.keys(m),avg=ks.length?ks.reduce((a,k)=>a+m[k],0)/ks.length:null;
+  const md=root.querySelector('.mood');const sp=(v)=>`<b class="${v>=0?'up':'dn'}">${v>=0?'+':'−'}${nf(Math.abs(v),2)}%</b>`;
+  if(avg==null)md.textContent='Market numbers are not in yet.';
+  else{const word=avg>1?'Strong day':avg>0.25?'Markets are up':avg>-0.25?'A quiet, flat day':avg>-1?'Markets are down':'A rough day';
+    md.innerHTML=`${word}${d._mkt===0?' (last close)':''}: ${ks.map(k=>`${k} ${sp(m[k])}`).join(' · ')}`;md.classList.remove('dim');
+    document.body.style.setProperty('--mood',avg>=0.25?'rgba(61,220,132,.10)':avg<=-0.25?'rgba(255,107,97,.10)':'rgba(0,0,0,0)');}
+  const set=(k,v,sub,cmd)=>{const c=root.querySelector(`[data-hk="${k}"]`);if(!c)return;c.querySelector('.hv').innerHTML=v;c.querySelector('.hs').innerHTML=sub;if(cmd)c.dataset.run=cmd;c.classList.add('ready');};
+  if(!d.signed){['paper','learn','idea'].forEach(k=>set(k,'Sign in','Free. Your account, lessons and ideas follow you.'));root.querySelectorAll('.hcard').forEach(c=>c.onclick=()=>location.href='/login');root.classList.remove('skel');return;}
+  const pp=d.paper;
+  if(!pp||pp.none)set('paper','$100,000','of pretend money, ready. Make your first practice trade.','PAPER');
+  else set('paper',`$${nf(pp.val,0)} <small class="${pp.ret>=0?'up':'dn'}">${pp.ret>=0?'+':'−'}${nf(Math.abs(pp.ret),2)}%</small>`,
+    pp.rank?`Rank #${pp.rank} of ${pp.of} on the leaderboard`:pp.name?`${pp.n} stocks · not on the board yet`:`${pp.n} stocks · pick a name to join the leaderboard`,'PAPER');
+  const L=d.learn;
+  if(L)set('learn',L.next?esc(L.title):'All done',
+    (L.streak?`<span class="fire">${L.streak} day${L.streak>1?'s':''} in a row</span> · `:'')+(L.next?`${L.done} of ${L.of} lessons done`:`You finished all ${L.of} lessons`),L.next?'LEARN '+L.next:'LEARN');
+  const I=d.idea;
+  if(I)set('idea',`${esc(I.t)} <small class="dim">${esc(I.v||'')}</small>${I.ret!=null?` <small class="${I.ret>=0?'up':'dn'}">${I.ret>=0?'+':'−'}${nf(Math.abs(I.ret),1)}%</small>`:''}`,
+    `${I.likes} like${I.likes===1?'':'s'} · by ${esc(I.name||'a member')}`,'IDEAS TOP');
+  else set('idea','No ideas yet','Be the first: post what you are watching.','IDEAS');
+  root.classList.remove('skel');}
+// ---------- Sliding highlight for tab rows. Remembers where it was, so a re-rendered row slides from the old tab to the new one.
+const SLIDE_AT={};
+function slideRow(row,key,target){if(!row)return;const on=target||row.querySelector(':scope>.on');let ind=row.querySelector(':scope>.slideInd');
+  if(!on){if(ind)ind.remove();row.classList.remove('hasSlide');return;}
+  row.classList.add('hasSlide');const fresh=!ind;if(fresh){ind=document.createElement('span');ind.className='slideInd';ind.setAttribute('aria-hidden','true');row.prepend(ind);}
+  const r=row.getBoundingClientRect(),o=on.getBoundingClientRect();if(!o.width)return;
+  const to={x:o.left-r.left+row.scrollLeft,y:o.top-r.top+row.scrollTop,w:o.width,h:o.height};const from=SLIDE_AT[key];
+  const put=v=>{ind.style.width=v.w+'px';ind.style.height=v.h+'px';ind.style.transform=`translate(${v.x}px,${v.y}px)`;};
+  if(fresh&&from&&Math.abs(from.y-to.y)<4){ind.style.transition='none';put(from);void ind.offsetWidth;ind.style.transition='';}
+  put(to);SLIDE_AT[key]=to;}
+function slideAll(p){if(p&&p.el)p.el.querySelectorAll('.tabsrow>.tabs').forEach((row,i)=>slideRow(row,'p:'+p.fn+':'+i));}
+document.addEventListener('click',e=>{const t=e.target.closest('.tabsrow>.tabs>.tab[data-p],#stabs>.stab[data-f]');if(!t)return;const row=t.parentElement;
+  const p=V.find(v=>v.el&&v.el.contains(t));slideRow(row,row.id==='stabs'?'stabs':'p:'+(p?p.fn:'')+':'+[...row.parentElement.children].indexOf(row),t);},true);
+addEventListener('resize',()=>{clearTimeout(slideAll.t);slideAll.t=setTimeout(()=>{V.forEach(slideAll);slideRow($('stabs'),'stabs');},150);});
 function phoneHome(){const st=startGet(),n=['stock','trade','lesson'].filter(k=>st[k]).length,showList=n<3&&!st.hide;
   const h=new Date().getHours(),hi=h<12?'Good morning':h<18?'Good afternoon':'Good evening';
   const step=(k,cmd,title,todo,done)=>`<div class="vstep" data-run="${cmd}">${psv(st[k]?'done':'todo',st[k]?'ok':'no')}<div class="grow"><b>${title}</b><small>${st[k]?done:todo}</small></div>${psv('chev','no')}</div>`;
   const tile=(cmd,ic,t,sub)=>`<div class="vtile" ${cmd?`data-run="${cmd}"`:'data-k="find"'}>${psv(ic)}<b>${t}</b><small>${sub}</small></div>`;
   const beg=PREFS.beginner==='on';
   views.innerHTML=`<div class="home vhome" style="grid-column:1/-1">
-   <div class="vhello"><h2>${hi}</h2><div>What do you want to do?</div></div>
+   ${todayShell()}
    ${showList?`<div class="vstart"><div class="vsh"><h3>Start here</h3><span class="mini" data-k="hide">Hide</span></div><div class="sub">Three quick things and you know your way around. ${n} of 3 done.</div>
      <div class="vbar"><i style="width:${Math.max(4,n/3*100)}%"></i></div>
      ${step('stock','AAPL DES','Look up a stock','Try Apple: price, chart, financials','Done. Search any company the same way.')}
      ${step('trade','PAPER','Make a practice trade','You have $100,000 of pretend money','Done. Watch it on the leaderboard.')}
-     ${step('lesson','LEARN A1','Take lesson 1','2 minutes: what market cap means','Done. 15 more in Learn.')}
+     ${step('lesson','LEARN A1','Take lesson 1','2 minutes: what market cap means','Done. More in Learn.')}
      <div class="vtog" data-k="beg"><span><b>Explain every number</b><br><small>Plain-English notes under the numbers</small></span><span class="vsw${beg?' on':''}"></span></div></div>`:''}
    <div class="vtiles vbig">${tile('','search','Look up a stock','Price, chart, financials, value')}${tile('PAPER','wallet','Practice trading','$100,000 of pretend money')}
-     ${tile('LEARN','cap','Learn the basics','16 short lessons with quizzes')}${tile('IDEAS','bulb','Member ideas','What people are watching')}</div>
+     ${tile('LEARN','cap','Learn the basics','20 short lessons with quizzes')}${tile('IDEAS','bulb','Member ideas','What people are watching')}</div>
    <div class="vtiles">${tile('MKT','trend','Markets today','Indexes, sectors, rates')}${tile('LEADERS','trophy','Leaderboard','Who is up the most')}</div></div>`;
   views.querySelector('.vhome').addEventListener('click',e=>{const k=e.target.closest('[data-k]')?.dataset.k;if(!k)return;e.stopPropagation();
     if(k==='find'){const c=$('cmd');c.focus();c.scrollIntoView({block:'nearest'});}
     if(k==='hide'){const s2=startGet();s2.hide=1;try{localStorage.setItem('rt_start',JSON.stringify(s2));}catch(_){}phoneHome();}
     if(k==='beg'){savePref({beginner:PREFS.beginner==='on'?'off':'on'}).then(phoneHome);}});
+  fillToday(views.querySelector('.today'));
   const p={fn:'MKT',t:'',a:'',params:{},raw:'',home:true};mk(p);views.appendChild(p.el);V=[p];load(p);tabsBar();}
 function phoneHelp(){const p={fn:'HELP',t:'',a:'',params:{}};mk(p);V.forEach(x=>x.el.remove());V=[p];views.innerHTML='';views.appendChild(p.el);
   const q=(t,b,cmd)=>`<div class="vq"><b>${t}</b><p>${b}</p>${cmd?`<span class="mini" data-run="${esc(cmd)}">${cmd.split('|')[1]||'Open'}</span>`.replace(/data-run="([^"|]*)\|[^"]*"/,'data-run="$1"'):''}</div>`;
@@ -933,7 +1067,7 @@ function run(line){
 let tapeKey='',newsKey='';
 function roll(el,html,pxPerSec){el.innerHTML=`<div class="track">${html}${html}</div>`;const tr=el.firstChild;requestAnimationFrame(()=>{tr.style.animationDuration=Math.max(20,tr.scrollWidth/2/pxPerSec)+'s';});}
 const qHTML=x=>`<span class="s${x.mine?' mine':''}">${esc(x.name||x.t)}</span><span class="v">${nf(x.last,2)}</span> ${x.chg==null?'':col(x.chg,nf(x.chg,2)+'%')}`;
-function strip(q){const el=$('strip');if(!q.length){el.innerHTML='<div class="q dim">watchlist empty</div>';tapeKey='';return;}
+function strip(q){const el=$('strip');if(!q.length){el.innerHTML='<div class="q dim">Add stocks to your watchlist to see them here</div>';tapeKey='';return;}
   const key=q.map(x=>x.t).join('|');
   if(key===tapeKey){q.forEach(x=>el.querySelectorAll(`.q[data-t="${CSS.escape(x.t)}"]`).forEach(n=>n.innerHTML=qHTML(x)));return;}
   tapeKey=key;roll(el,q.map(x=>`<div class="q" data-t="${esc(x.t)}" title="${esc(x.t)}">${qHTML(x)}</div>`).join(''),55);}
