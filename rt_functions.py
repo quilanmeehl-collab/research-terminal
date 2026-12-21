@@ -7336,6 +7336,7 @@ def filter_page(t="", a="", raw="", **kw):
 
 # ------------------------------------------------------------------ WHATSNEW: release notes shown once after an update
 CHANGELOG = [
+    ["0.17.20", "2026-12-21", [("Phone clean-up", "On a phone, financial statements now show the numbers next to each line (long labels wrap instead of pushing the numbers off screen). Title bars stay on one line, chart indicator chips scroll sideways in one row, the pop-up explanations close when you scroll, and Settings and lesson buttons no longer run off the edge.", "AAPL FA")]],
     ["0.17.19", "2026-12-20", [("Market map loads faster", "The map is now prepared once for everyone and served instantly. While it is still being built after an update, the home page says how far along it is instead of showing an empty box.", "MAP")]],
     ["0.17.18", "2026-12-20", [("Menu remembers what you closed", "Opening \"more\" or pinning a page no longer pops other menu groups (like Markets) back open.", "")]],
     ["0.17.17", "2026-12-20", [("Smoother menu", "The extra pages in each menu group now open from a quiet \"5 more\" line, show under a thin divider, and close with \"Show less\" at the bottom.", "")]],
