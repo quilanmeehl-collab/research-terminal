@@ -612,7 +612,7 @@ async def share_discord(request: Request):
     return {"ok": True}
 
 
-PREF_KEYS = {"look", "layout", "start", "chart_add", "compact", "strip", "news", "tz", "beginner", "autorefresh", "chart_ind"}
+PREF_KEYS = {"look", "layout", "start", "chart_add", "compact", "strip", "news", "tz", "beginner", "autorefresh", "chart_ind", "pins"}
 
 
 def _prefs_file(request):
