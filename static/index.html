@@ -1084,7 +1084,7 @@ function settings(){if(V.length===1&&V[0].fn==='SETTINGS')return;window.__prevVi
   <div class="row"><span>Menu</span><select id="s_layout">${opt([['side','Sidebar (shrinks to icons)'],['top','Menu bar across the top']],LAYOUT)}</select></div>
   <div class="row"><span>When I open the terminal</span><select id="s_start">${opt(starts,PREFS.start||'last')}</select></div>
   <div class="row"><span>Chart indicators</span><span class="mini" id="s_indreset">Reset to default</span><span class="dim">Pick indicators with the Indicators button on any chart. Your picks are remembered.</span></div>
-  ${innerWidth<=820?`<div class="row"><span>New phone layout (beta)</span><select id="s_m2">${opt([['off','Off: the current layout'],['on','On: try the new phone layout']],((PREFS.phone2||(()=>{try{return localStorage.getItem('rt_m2')}catch(e){return ''}})())==='on')?'on':'off')}</select></div>`:''}
+  ${innerWidth<=820?`<div class="row"><span>Phone layout</span><select id="s_m2">${opt([['on','New layout'],['off','Classic layout']],((PREFS.phone2||(()=>{try{return localStorage.getItem('rt_m2')}catch(e){return ''}})())==='off')?'off':'on')}</select></div>`:''}
   <div class="row"><span>Auto-refresh</span><select id="s_auto">${opt([['on','On: charts and quotes update every minute while the market is open'],['off','Off: only when I tap Refresh']],PREFS.autorefresh||'on')}</select></div>
   <div class="row"><span>Beginner mode</span><select id="s_beg">${opt([['off','Off'],['on','On: explain every number and page']],PREFS.beginner||'off')}</select><span class="dim">Tip: tap or hover any underlined label for its meaning.</span></div>
   <div class="row"><span>Moving price strip</span><select id="s_strip">${opt([['on','Show'],['off','Hide']],PREFS.strip||'on')}</select></div>
@@ -1627,7 +1627,7 @@ body.m2[data-m2fn="GP"] #m2cbot{display:flex;position:fixed;left:12px;right:12px
 // ---------- New phone layout (beta, 0.18.0): floating tab bar, stock sheet, watchlist-first Home, Markets tab. Desktop is untouched.
 (function(){
 const lsGet=k=>{try{return localStorage.getItem(k);}catch(e){return null;}},lsSet=(k,v)=>{try{localStorage.setItem(k,v);}catch(e){}};
-const wantOn=()=>((typeof PREFS!=='undefined'&&PREFS.phone2)||lsGet('rt_m2'))==='on';
+const wantOn=()=>((typeof PREFS!=='undefined'&&PREFS.phone2)||lsGet('rt_m2'))!=='off';   // the new layout is the default on phones; Settings can switch back to classic
 const m2on=()=>innerWidth<=820&&wantOn();
 window.m2on=m2on;
 const IC={chev:'<path d="m9 18 6-6-6-6"/>',down:'<path d="m6 9 6 6 6-6"/>',star:'<path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/>',dots:'<circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/>',
