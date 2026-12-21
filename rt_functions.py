@@ -6964,6 +6964,59 @@ def sheet(t="", **kw):
     return out
 
 
+@fn("ptab", "Phone Trade tab: your paper account, positions, open orders and recent trades in one call", "", ticker=False, hidden=True)
+def ptab(**kw):
+    if hosted() and not uid():
+        return {"signed": False}
+    try:
+        paper()  # fills any waiting orders the same way the full page does
+    except Exception as e:
+        loop_log("ptab fill", e)
+    p = paper_read() or paper_new()
+    px = {}
+    for t_ in list(p["pos"]):
+        try:
+            px[t_] = paper_price(t_)
+        except Exception:
+            pass
+    val = paper_value(p, px)
+    pos = []
+    for t_, v in sorted(p["pos"].items(), key=lambda kv: -(kv[1]["sh"] * (px.get(kv[0]) or kv[1]["cost"]))):
+        price = px.get(t_)
+        pos.append({"t": t_, "sh": v["sh"], "cost": v["cost"], "px": price, "mv": v["sh"] * (price or v["cost"]),
+                    "pnl": (price - v["cost"]) * v["sh"] if price else None, "pnlp": (price / v["cost"] - 1) * 100 if price and v["cost"] else None})
+    me = next((n_ for n_, u_ in paper_names().items() if u_ == (uid() or "local")), None)
+    rows = (_paper_board_read() or {}).get("rows", [])
+    rank = next((i + 1 for i, r in enumerate(rows) if me and r["name"] == me), None)
+    return {"signed": True, "val": val, "ret": (val / p["start"] - 1) * 100, "gain": val - p["start"], "cash": p["cash"], "name": me, "rank": rank, "of": len(rows), "open": market_open(),
+            "pos": pos, "orders": [{"id": o["id"], "side": o["side"], "t": o["t"], "sh": o["sh"], "limit": o.get("limit")} for o in p["orders"]],
+            "trades": [{"ts": x["ts"][:10], "side": x["side"], "t": x["t"], "sh": x["sh"], "px": x["px"]} for x in p["trades"][-20:]][::-1]}
+
+
+@fn("cfeed", "Phone Community tab: member ideas as a feed with how each has done, and the top of the leaderboard", "", ticker=False, hidden=True)
+def cfeed(**kw):
+    me = uid() or "local"
+    bn = banned()
+    L = [x for x in _ideas() if not x.get("hidden") and x.get("u") not in bn][-40:][::-1]
+    px = {}
+    for t_ in {x["t"] for x in L}:
+        try:
+            px[t_] = paper_price(t_)
+        except Exception:
+            pass
+    feed = []
+    for x in L:
+        now = px.get(x["t"])
+        feed.append({"id": x["id"], "name": x.get("name", ""), "t": x["t"], "v": x.get("v", ""), "text": str(x.get("text", "")), "ts": x.get("ts", ""),
+                     "ret": (now / x["px"] - 1) * 100 if now and x.get("px") else None, "likes": len(x.get("likes", [])), "liked": me in x.get("likes", []), "mine": x.get("u") == me})
+    rows = (_paper_board_read() or {}).get("rows", [])
+    try:
+        nm = my_name()
+    except Exception:
+        nm = None
+    return {"signed": bool(uid()) or not hosted(), "name": nm, "feed": feed, "board": [{"name": r["name"], "ret": r["ret"]} for r in rows[:25]], "traders": len(rows)}
+
+
 MHUB_IDX = ["^GSPC", "^NDX", "^DJI", "^RUT", "^VIX", "^TNX", "DX-Y.NYB", "CL=F", "GC=F", "BTC-USD"]
 
 
@@ -7458,6 +7511,7 @@ def filter_page(t="", a="", raw="", **kw):
 
 # ------------------------------------------------------------------ WHATSNEW: release notes shown once after an update
 CHANGELOG = [
+    ["0.18.1", "2026-12-21", [("New phone layout: Trade and Community", "With the new phone layout turned on in Settings: the Trade tab shows your account value, rank, cash, positions, orders and history, with a + button for a quick practice trade. Community is a feed of member ideas with how each call has done, a leaderboard, and a + button to post. Add or remove watchlist stocks right from Home.", "SETTINGS")]],
     ["0.18.0", "2026-12-21", [("New phone layout (beta)", "On a phone, open Settings and turn on \"New phone layout (beta)\". Tap any stock and it slides up as a sheet: big price, a clean chart you can press and slide on, key numbers, your scorecard, your paper position, what members think, and one-tap paper Buy and Sell. Home shows your watchlist as simple rows, and a new Markets tab has index cards, sector moves and prediction odds. Computer layout is unchanged.", "SETTINGS")]],
     ["0.17.20", "2026-12-21", [("Phone clean-up", "On a phone, financial statements now show the numbers next to each line (long labels wrap instead of pushing the numbers off screen). Title bars stay on one line, chart indicator chips scroll sideways in one row, the pop-up explanations close when you scroll, and Settings and lesson buttons no longer run off the edge.", "AAPL FA")]],
     ["0.17.19", "2026-12-20", [("Market map loads faster", "The map is now prepared once for everyone and served instantly. While it is still being built after an update, the home page says how far along it is instead of showing an empty box.", "MAP")]],
