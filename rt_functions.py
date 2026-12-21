@@ -606,11 +606,58 @@ DAILY_DAYS = {"1M": 22, "3M": 64, "6M": 127, "YTD": None, "1Y": 253, "2Y": 505, 
 INTRA = {"1D": ("1d", "5m"), "5D": ("5d", "30m")}
 LONG = {"10Y": ("10y", "1wk"), "MAX": ("max", "1mo")}
 GP_ADD = ["AVERAGES", "BANDS", "VWAP", "MACD", "EARNINGS"]
+# Indicators people can stack on a chart (TradingView-style picker). Code:length, e.g. SMA:50, EMA:9, RSI:14, BB:20.
+GP_IND = [  # code, name, group, default length (None = no length), where it draws
+    ("SMA", "Simple moving average", "Moving averages", 50, "price"),
+    ("EMA", "Exponential moving average", "Moving averages", 20, "price"),
+    ("BB", "Bollinger bands", "Volatility and volume", 20, "price"),
+    ("VWAP", "VWAP", "Volatility and volume", None, "price"),
+    ("VOL", "Volume", "Volatility and volume", None, "volume"),
+    ("ATR", "ATR (average true range)", "Volatility and volume", 14, "pane"),
+    ("OBV", "On-balance volume", "Volatility and volume", None, "pane"),
+    ("RSI", "RSI", "Momentum", 14, "pane"),
+    ("MACD", "MACD (12, 26, 9)", "Momentum", None, "pane"),
+    ("STOCH", "Stochastic (14, 3)", "Momentum", 14, "pane"),
+    ("EARN", "Earnings dates", "Events", None, "markers"),
+]
+GP_IND_MAP = {c[0]: c for c in GP_IND}
+GP_IND_DEFAULT = "SMA:50,SMA:200,VOL,RSI:14"
+GP_ADD_OLD = {"AVERAGES": "SMA:50,SMA:200,VOL,RSI:14", "BANDS": "BB:20,VOL,RSI:14", "VWAP": "VWAP,VOL,RSI:14", "MACD": "SMA:50,SMA:200,VOL,MACD", "EARNINGS": "SMA:50,SMA:200,VOL,RSI:14,EARN"}
+OVERLAY_COLORS = ["#ffffff", "#c586ff", "#7fb3ff", "#ffb347", "#4fd1c5", "#ff7eb6", "#a3e635"]
+
+
+def gp_ind_parse(ind):
+    """'SMA:50,ema:9,RSI' -> [('SMA',50),('EMA',9),('RSI',14)]; unknown codes dropped, lengths kept sane, at most 10."""
+    out = []
+    for part in re.split(r"[,\s]+", str(ind or "").upper()):
+        if not part:
+            continue
+        code, _, n = part.partition(":")
+        if code not in GP_IND_MAP:
+            continue
+        d = GP_IND_MAP[code][3]
+        if d is None:
+            item = (code, None)
+        else:
+            try:
+                v = int(float(n)) if n else d
+            except ValueError:
+                v = d
+            item = (code, max(2, min(400, v)))
+        if item not in out:
+            out.append(item)
+    return out[:10]
+
+
+def gp_ind_text(items):
+    return ",".join(c if n is None else f"{c}:{n}" for c, n in items)
+
+
 GP_PERIODS = ["1D", "5D", "1M", "3M", "6M", "YTD", "1Y", "2Y", "5Y", "10Y", "MAX"]
 
 
 @fn("gp", "Price chart with volume, 50/200-day averages and RSI", "AAPL GP [1D 5D 1M 3M 6M YTD 1Y 2Y 5Y 10Y MAX]")
-def gp(t="", a="", period="", view="CANDLE", add="", vs="", **kw):
+def gp(t="", a="", period="", view="CANDLE", add="", vs="", ind="", **kw):
     t = T(t)
     ar = [x.upper() for x in args(a)]
     if "VS" in ar:
@@ -618,13 +665,15 @@ def gp(t="", a="", period="", view="CANDLE", add="", vs="", **kw):
         if i + 1 < len(ar):
             vs = vs or ar[i + 1]
         ar = ar[:i] + ar[i + 2:]
+    typed = [x for x in ar if x.split(":")[0] in GP_IND_MAP]  # "AAPL GP 6M RSI MACD EMA:9" works from the search box too
+    if typed and not all(x in GP_ADD for x in typed):
+        ind = ind or ",".join(typed)
+        ar = [x for x in ar if x not in typed]
     for x in list(ar):
         if x in GP_ADD:
             add = add or x
             ar.remove(x)
-    add = (add or "AVERAGES").upper()
-    if add not in GP_ADD:
-        add = "AVERAGES"
+    items = gp_ind_parse(ind) if str(ind or "").strip() else gp_ind_parse(GP_ADD_OLD.get(str(add or "").upper(), GP_IND_DEFAULT))
     vs = T(vs) if vs else ""
     period = (period or (ar[0] if ar else "1Y")).upper()
     if period not in GP_PERIODS:
@@ -656,51 +705,71 @@ def gp(t="", a="", period="", view="CANDLE", add="", vs="", **kw):
                        "close": c.tolist(), "increasing": {"line": {"color": UP}}, "decreasing": {"line": {"color": DN}}, "name": t})
     else:
         traces.append({"type": "scatter", "x": x, "y": c.tolist(), "line": {"color": AMBER, "width": 2}, "name": t})
-    show_rsi = r is not None and len(df) >= 15 and add != "MACD"
-    lower = "RSI" if show_rsi else None
-    if add == "AVERAGES" and sma50 is not None and len(df) >= 40:
-        for s_, nm, col in ((sma50, "50d avg", WHITE), (sma200, "200d avg", "#c586ff")):
-            traces.append({"type": "scatter", "x": x, "y": s_.reindex(df.index).tolist(), "line": {"color": col, "width": 1}, "name": nm})
-    notes_gp = []
-    if add == "BANDS":
-        base = full["close"] if sma50 is not None else c
-        mid, sd = base.rolling(20).mean(), base.rolling(20).std()
-        for s_, nm, dash in ((mid + 2 * sd, "Upper band", "dot"), (mid, "20d avg", "solid"), (mid - 2 * sd, "Lower band", "dot")):
-            traces.append({"type": "scatter", "x": x, "y": s_.reindex(df.index).round(2).tolist(), "line": {"color": "#7fb3ff", "width": 1, "dash": dash}, "name": nm})
-        notes_gp.append("Bollinger bands: the 20-day average plus and minus two standard deviations. Price near the upper band is stretched up, near the lower band stretched down.")
-    if add == "VWAP":
-        tp = (df["high"] + df["low"] + df["close"]) / 3
-        if intra:
-            day = pd.Series([d.date() for d in df.index], index=df.index)
-            pv, vv = (tp * df["volume"]).groupby(day).cumsum(), df["volume"].groupby(day).cumsum()
-            nm = "VWAP (resets daily)"
-        else:
-            pv, vv = (tp * df["volume"]).cumsum(), df["volume"].cumsum()
-            nm = f"VWAP since {x[0]}"
-        vw = (pv / vv.replace(0, float("nan"))).round(2)
-        traces.append({"type": "scatter", "x": x, "y": vw.tolist(), "line": {"color": "#7fb3ff", "width": 1.5}, "name": nm})
-        notes_gp.append("VWAP is the average price paid, weighted by volume. On 1D and 5D it resets each day; on longer views it is anchored to the first bar shown.")
-    if add == "MACD" and len(df) >= 35:
-        base = full["close"] if sma50 is not None else c
-        m = base.ewm(span=12, adjust=False).mean() - base.ewm(span=26, adjust=False).mean()
-        sg = m.ewm(span=9, adjust=False).mean()
-        h = (m - sg).reindex(df.index)
-        lower = "MACD"
-        traces.append({"type": "bar", "x": x, "y": h.round(3).tolist(), "yaxis": "y3", "name": "MACD histogram",
-                       "marker": {"color": ["rgba(61,220,132,.6)" if (v or 0) >= 0 else "rgba(255,95,86,.6)" for v in h.fillna(0)]}})
-        traces.append({"type": "scatter", "x": x, "y": m.reindex(df.index).round(3).tolist(), "yaxis": "y3", "line": {"color": AMBER, "width": 1}, "name": "MACD"})
-        traces.append({"type": "scatter", "x": x, "y": sg.reindex(df.index).round(3).tolist(), "yaxis": "y3", "line": {"color": "#7fb3ff", "width": 1}, "name": "Signal"})
-        notes_gp.append("MACD (12, 26, 9): the line crossing above the signal line is read as momentum turning up, below as turning down.")
-    shapes_gp = []
-    if add == "EARNINGS" and not intra:
-        try:
-            ed = cached(("erndates_gp", t), 6 * 3600, lambda: [[pd.Timestamp(ts).strftime("%Y-%m-%d"), 0, None, None, None] for ts in yft(t).get_earnings_dates(limit=20).index])
-        except Exception:
-            ed = []
-        shown = [e[0] for e in ed if x[0] <= e[0] <= x[-1]]
-        for d in shown:
-            shapes_gp.append({"type": "line", "xref": "x", "x0": d, "x1": d, "yref": "paper", "y0": 0.24, "y1": 1, "line": {"color": "#7fb3ff", "width": 1, "dash": "dot"}})
-        notes_gp.append(f"The E markers show {len(shown)} earnings reports in this window." if shown else "No earnings reports in this window. ETFs, indexes and futures do not report earnings.")
+    notes_gp, shapes_gp, panes = [], [], []
+    has_full = period in DAILY_DAYS
+    bdf = full if has_full else df  # indicators use the longer daily history so a 3-month chart still gets a real 200-day average
+    bc = bdf["close"]
+    on = lambda s_: s_.reindex(df.index)
+    ci = 0
+    for code, n in items:
+        nm_full = GP_IND_MAP[code][1]
+        if code in ("SMA", "EMA"):
+            if len(bc) < n:
+                notes_gp.append(f"Not enough history for a {n}-bar {code}.")
+                continue
+            s_ = bc.rolling(n).mean() if code == "SMA" else bc.ewm(span=n, adjust=False).mean()
+            unit = "d" if not intra and period not in LONG else ""
+            traces.append({"type": "scatter", "x": x, "y": on(s_).round(4).tolist(), "line": {"color": OVERLAY_COLORS[ci % len(OVERLAY_COLORS)], "width": 1},
+                           "name": f"{n}{unit} {'avg' if code == 'SMA' else 'EMA'}"})
+            ci += 1
+        elif code == "BB":
+            mid, sd = bc.rolling(n).mean(), bc.rolling(n).std()
+            for s_, nm, dash in ((mid + 2 * sd, "Upper band", "dot"), (mid, f"{n} avg (bands)", "solid"), (mid - 2 * sd, "Lower band", "dot")):
+                traces.append({"type": "scatter", "x": x, "y": on(s_).round(2).tolist(), "line": {"color": "#7fb3ff", "width": 1, "dash": dash}, "name": nm})
+            notes_gp.append(f"Bollinger bands: the {n}-bar average plus and minus two standard deviations. Near the upper band is stretched up, near the lower band stretched down.")
+        elif code == "VWAP":
+            tp = (df["high"] + df["low"] + df["close"]) / 3
+            if intra:
+                day = pd.Series([d.date() for d in df.index], index=df.index)
+                pv, vv = (tp * df["volume"]).groupby(day).cumsum(), df["volume"].groupby(day).cumsum()
+                nm = "VWAP (resets daily)"
+            else:
+                pv, vv = (tp * df["volume"]).cumsum(), df["volume"].cumsum()
+                nm = f"VWAP since {x[0]}"
+            traces.append({"type": "scatter", "x": x, "y": (pv / vv.replace(0, float("nan"))).round(2).tolist(), "line": {"color": "#4fd1c5", "width": 1.5}, "name": nm})
+        elif code == "RSI":
+            rr = rsi(bc, n)
+            panes.append([{"type": "scatter", "x": x, "y": on(rr).round(1).tolist(), "line": {"color": AMBER, "width": 1}, "name": f"RSI {n}", "levels": [30, 70]}])
+        elif code == "MACD" and len(bc) >= 35:
+            m = bc.ewm(span=12, adjust=False).mean() - bc.ewm(span=26, adjust=False).mean()
+            sg = m.ewm(span=9, adjust=False).mean()
+            h = on(m - sg)
+            panes.append([{"type": "bar", "x": x, "y": h.round(3).tolist(), "name": "MACD histogram",
+                           "marker": {"color": ["rgba(61,220,132,.6)" if (v or 0) >= 0 else "rgba(255,95,86,.6)" for v in h.fillna(0)]}},
+                          {"type": "scatter", "x": x, "y": on(m).round(3).tolist(), "line": {"color": AMBER, "width": 1}, "name": "MACD"},
+                          {"type": "scatter", "x": x, "y": on(sg).round(3).tolist(), "line": {"color": "#7fb3ff", "width": 1}, "name": "Signal"}])
+        elif code == "STOCH":
+            lo, hi = bdf["low"].rolling(n).min(), bdf["high"].rolling(n).max()
+            kk = (100 * (bc - lo) / (hi - lo).replace(0, float("nan"))).rolling(3).mean()
+            dd = kk.rolling(3).mean()
+            panes.append([{"type": "scatter", "x": x, "y": on(kk).round(1).tolist(), "line": {"color": AMBER, "width": 1}, "name": f"Stoch %K {n}", "levels": [20, 80]},
+                          {"type": "scatter", "x": x, "y": on(dd).round(1).tolist(), "line": {"color": "#7fb3ff", "width": 1}, "name": "%D"}])
+        elif code == "ATR":
+            pc = bc.shift(1)
+            tr_ = pd.concat([bdf["high"] - bdf["low"], (bdf["high"] - pc).abs(), (bdf["low"] - pc).abs()], axis=1).max(axis=1)
+            panes.append([{"type": "scatter", "x": x, "y": on(tr_.ewm(alpha=1 / n, adjust=False).mean()).round(3).tolist(), "line": {"color": "#ff7eb6", "width": 1}, "name": f"ATR {n}"}])
+        elif code == "OBV":
+            ob = (np.sign(bc.diff().fillna(0)) * bdf["volume"].fillna(0)).cumsum()
+            panes.append([{"type": "scatter", "x": x, "y": on(ob).round(0).tolist(), "line": {"color": "#a3e635", "width": 1}, "name": "OBV"}])
+        elif code == "EARN" and not intra:
+            try:
+                ed = cached(("erndates_gp", t), 6 * 3600, lambda: [[pd.Timestamp(ts).strftime("%Y-%m-%d"), 0, None, None, None] for ts in yft(t).get_earnings_dates(limit=20).index])
+            except Exception:
+                ed = []
+            shown = [e[0] for e in ed if x[0] <= e[0] <= x[-1]]
+            for d in shown:
+                shapes_gp.append({"type": "line", "xref": "x", "x0": d, "x1": d, "yref": "paper", "y0": 0.24, "y1": 1, "line": {"color": "#7fb3ff", "width": 1, "dash": "dot"}})
+            notes_gp.append(f"The E markers show {len(shown)} earnings reports in this window." if shown else "No earnings reports in this window. ETFs, indexes and futures do not report earnings.")
     if vs and vs != t:
         try:
             if period in DAILY_DAYS:
@@ -717,25 +786,32 @@ def gp(t="", a="", period="", view="CANDLE", add="", vs="", **kw):
                 notes_gp.append(f"{vs} is scaled to start at the same price as {t}, so the gap between the lines is the out- or under-performance. {vs} {period}: {(float(o0.iloc[-1]) / float(o0.iloc[0]) - 1) * 100:+.1f}% vs {t} {(last / first - 1) * 100:+.1f}%.")
         except Exception:
             notes_gp.append(f"Could not load {vs} to compare.")
-    traces.append({"type": "bar", "x": x, "y": df["volume"].tolist(), "yaxis": "y2", "name": "Volume",
-                   "marker": {"color": ["rgba(61,220,132,.45)" if u else "rgba(255,95,86,.45)" for u in upbar]}})
+    if any(c_ == "VOL" for c_, _ in items):
+        traces.append({"type": "bar", "x": x, "y": df["volume"].tolist(), "yaxis": "y2", "name": "Volume",
+                       "marker": {"color": ["rgba(61,220,132,.45)" if u else "rgba(255,95,86,.45)" for u in upbar]}})
+    # lower panes: each oscillator gets its own strip under the price (y3, y4, ...)
+    np_ = len(panes)
+    strip = 0.17 if np_ <= 2 else 0.5 / np_
+    top_lo = np_ * (strip + 0.03)
     lay = {"xaxis": {"type": "category" if intra else "date", "rangeslider": {"visible": False}, "nticks": 8},
-           "yaxis": {"domain": [0.40, 1] if lower else [0.24, 1], "type": "log" if view == "LOG" else "linear"},
-           "yaxis2": {"domain": [0.22, 0.36] if lower else [0, 0.18]}, "showlegend": True,
-           "legend": {"orientation": "h", "y": 1.06, "x": 0}}
+           "yaxis": {"domain": [top_lo + 0.22 if np_ else 0.24, 1], "type": "log" if view == "LOG" else "linear"},
+           "yaxis2": {"domain": [top_lo, top_lo + 0.14] if np_ else [0, 0.18]}, "showlegend": True,
+           "legend": {"orientation": "h", "y": 1.06, "x": 0}, "shapes": []}
+    for k_, grp in enumerate(panes):
+        ax = f"y{3 + k_}"
+        lo_ = (np_ - 1 - k_) * (strip + 0.03)
+        lay["yaxis" + str(3 + k_)] = {"domain": [lo_, lo_ + strip], "zeroline": True}
+        for tr_ in grp:
+            lv = tr_.get("levels")
+            tr_["yaxis"], tr_["pane"] = ax, k_ + 1
+            traces.append(tr_)
+            if lv:
+                lay["yaxis" + str(3 + k_)].update({"range": [0, 100], "tickvals": lv})
+                lay["shapes"] += [{"type": "line", "xref": "paper", "x0": 0, "x1": 1, "yref": ax, "y0": v, "y1": v, "line": {"color": "#444", "width": 1, "dash": "dot"}} for v in lv]
     if not intra:
         lay["xaxis"]["rangebreaks"] = [{"bounds": ["sat", "mon"]}] if not t.endswith("-USD") else []
-    if show_rsi:
-        traces.append({"type": "scatter", "x": x, "y": r.reindex(df.index).round(1).tolist(), "yaxis": "y3", "line": {"color": AMBER, "width": 1}, "name": "RSI 14"})
-        lay["yaxis3"] = {"domain": [0, 0.17], "range": [0, 100], "tickvals": [30, 70]}
-        lay["shapes"] = [{"type": "line", "xref": "paper", "x0": 0, "x1": 1, "yref": "y3", "y0": v, "y1": v, "line": {"color": "#444", "width": 1, "dash": "dot"}} for v in (30, 70)]
-    if lower == "MACD":
-        lay["yaxis3"] = {"domain": [0, 0.17], "zeroline": True}
     if shapes_gp:
-        lay["shapes"] = lay.get("shapes", []) + shapes_gp
-        if lower:
-            for sh in shapes_gp:
-                sh["y0"] = 0.40
+        lay["shapes"] += shapes_gp
     k = [kpi(f"{t} last", last), kpi(f"{period} change", (last / first - 1) * 100 if first else None, "spct2"),
          kpi(f"{period} high", float(df["high"].max())), kpi(f"{period} low", float(df["low"].min()))]
     if sma50 is not None:
@@ -748,8 +824,9 @@ def gp(t="", a="", period="", view="CANDLE", add="", vs="", **kw):
             k.append(kpi("RSI 14", rv, "num1"))
     return {"title": f"{t} GP", "sub": "", "ctx": t, "kpis": k, "kpis_after": True,
             "tabs": [{"param": "period", "options": GP_PERIODS, "current": period},
-                     {"param": "view", "options": ["CANDLE", "LINE", "LOG"], "current": view},
-                     {"param": "add", "options": GP_ADD, "current": add}],
+                     {"param": "view", "options": ["CANDLE", "LINE", "LOG"], "current": view}],
+            "ind": {"current": gp_ind_text(items), "items": [{"code": c_, "n": n_, "name": GP_IND_MAP[c_][1]} for c_, n_ in items],
+                    "catalog": [{"code": c_[0], "name": c_[1], "group": c_[2], "n": c_[3]} for c_ in GP_IND]},
             "params": {"vs": vs} if vs else {},
             "notes": notes_gp,
             "blocks": [{**chart(traces, lay, 520), "kind": "price"}], "source": f"{src} · {len(df)} bars · last bar {x[-1]}"}
@@ -6061,6 +6138,176 @@ LESSONS = [
 LESSON = {x[0]: x for x in LESSONS}
 
 
+# ---------- LEARN extras: "Go deeper" sections and find-it missions (find a real number somewhere in the terminal, or do a thing)
+LEARN_PATHS.append(("E", "Reading a chart", "Candles, moving averages, momentum and volatility, using the chart and its Indicators button."))
+LESSONS += [
+    ("E1", "Candles and timeframes",
+     "Each candle is one period: a day on most charts, five minutes on 1D. The fat body runs from the open to the close. Green means it closed higher than it opened, red lower. The thin wicks show the highest and lowest prices traded in that period.\n\n"
+     "The timeframe buttons (1D, 5D, 1M, 1Y...) change how much history you see and how long each candle is. A stock can look like it is crashing on 5D and still be in a calm uptrend on 1Y, so always check at least two timeframes before you decide anything.\n\n"
+     "Volume, the bars under the price, shows how many shares changed hands. Big moves on big volume carry more weight than big moves on thin volume.",
+     "SPY GP 1Y", "Open SPY's 1-year chart and hover over a few candles to read their open, high, low and close.",
+     "A long upper wick on a candle means...", ["Price went much higher during the day but sold off before the close", "The stock paid a dividend", "Volume was unusually low"], 0),
+    ("E2", "Moving averages",
+     "A moving average smooths the price into one line: the 50-day average is the mean of the last 50 closes, redrawn every day. Price above a rising average is the textbook picture of an uptrend; below a falling one, a downtrend.\n\n"
+     "A simple average (SMA) weighs every day the same. An exponential average (EMA) leans on recent days, so it turns faster. Short ones like the 9 or 20 EMA follow swings; long ones like the 200-day show the big trend.\n\n"
+     "Averages lag by design. They describe what already happened, so treat crosses as context, not as signals that predict the next move.",
+     "SPY GP 1Y", "Open a chart, tap Indicators and add an exponential moving average with length 20.",
+     "Compared with a simple moving average of the same length, an exponential one...", ["Reacts faster to recent prices", "Ignores the last few days", "Only works on weekly charts"], 0),
+    ("E3", "RSI and momentum",
+     "RSI (relative strength index) squeezes recent gains and losses into a 0 to 100 scale. Above 70 is called overbought, below 30 oversold, but strong stocks can stay above 70 for weeks.\n\n"
+     "The more useful read is divergence: price makes a new high while RSI makes a lower high. That says the push behind the move is fading, even if price has not turned yet.\n\n"
+     "MACD and Stochastic measure the same idea in different ways. Pick one you understand rather than stacking all three.",
+     "QQQ GP 6M", "Open the Nasdaq 100 chart and find the RSI line in the strip under the price.",
+     "RSI above 70 means...", ["Price has risen fast lately; it does not guarantee a drop", "The stock will fall tomorrow", "The company is profitable"], 0),
+    ("E4", "Volatility and ATR",
+     "Volatility is how much a price usually moves. ATR (average true range) gives it in dollars: an ATR of $5 means the stock has typically moved about $5 a day lately.\n\n"
+     "Traders use it to set stops that are not inside normal noise. A stop $1 away on a stock with a $5 ATR will get hit by an ordinary day.\n\n"
+     "Bollinger bands do the same job visually: they widen when the stock gets jumpy and squeeze together when it goes quiet, which often comes before a big move.",
+     "AAPL GP 6M", "Open Apple's chart, tap Indicators and add ATR.",
+     "A stock has an ATR of $4. A stop $1 below today's price is...", ["Likely to be hit by normal daily noise", "Very safe", "Required by law"], 0),
+]
+LESSON = {x[0]: x for x in LESSONS}
+
+
+def _close(t, n=None):
+    s = daily(t, 5)[0]["close"].dropna()
+    return s if n is None else s.tail(n)
+
+
+def _m_ret(t, days):
+    return ret(_close(t), days)
+
+
+def _m_atr(t, n=14):
+    df = daily(t, 5)[0]
+    pc = df["close"].shift(1)
+    tr_ = pd.concat([df["high"] - df["low"], (df["high"] - pc).abs(), (df["low"] - pc).abs()], axis=1).max(axis=1)
+    return float(tr_.ewm(alpha=1 / n, adjust=False).mean().iloc[-1])
+
+
+def _pref(k):
+    try:
+        return str(json.loads((udir() / "prefs.json").read_text(encoding="utf-8")).get(k, "") or "")
+    except Exception:
+        return ""
+
+
+def _did_limit():
+    p = paper_read()
+    return any(o.get("limit") for o in p.get("orders", [])) or any(x.get("limit") for x in p.get("trades", []))
+
+
+def _did_idea():
+    me = uid() or "local"
+    return any(x.get("u") == me for x in _ideas())
+
+
+def _wl_sectors():
+    d = wls_load()
+    names = d["lists"].get(d["active"], [])[:12]
+    secs = {(info(x).get("sector") or "") for x in names}
+    secs.discard("")
+    return len(secs)
+
+
+# kind "num": (prompt, page to open, live getter, unit, abs tolerance, relative tolerance, how to show it)
+# kind "do":  (prompt, page to open, checker, what done looks like)
+LESSON_X = {
+    "A1": {"deep": "Worked example: a company with 2 billion shares at $150 is worth $300 billion. If it buys back 100 million shares, each remaining share owns a slightly bigger slice, even if the business does not change. That is why share counts matter, not just prices.",
+           "find": ("num", "What is Nvidia's market cap, in billions of dollars?", "NVDA DES", lambda: metrics("NVDA")["mcap"] / 1e9, "B", 0, 0.03, "${:,.0f}B")},
+    "A2": {"deep": "Worked example: if the S&P 500 returned 10% a year and your picks returned 8% after a lot of work and stress, the index won. Over 20 years, $10,000 at 10% grows to about $67,000; at 8% to about $47,000. Small yearly gaps compound into big ones.",
+           "find": ("num", "How much is SPY up or down so far this year, in percent?", "SPY GP YTD", lambda: ytd(_close("SPY")), "%", 0.6, 0, "{:+.1f}%")},
+    "A3": {"deep": "Worked example: a portfolio of NVDA, AMD, AVGO and TSM looks like four stocks, but it is one bet on chips. When chips fell 30%, all four fell together. Add a bank, a drug maker and a utility and a bad month for chips hurts far less.",
+           "find": ("do", "Put stocks from at least 3 different sectors in your watchlist (for example a tech company, a bank and a drug maker).", "WL", lambda: _wl_sectors() >= 3, "Your watchlist covers at least 3 sectors.")},
+    "A4": {"deep": "Worked example: lose 30% and you need +43% to get back. Lose 60% and you need +150%. This is why risk control matters more than finding the perfect stock: one huge loss can undo years of good picks.",
+           "find": ("num", "How far is QQQ below its highest close of the last year, in percent? (0 if it is at the high)", "QQQ GP 1Y", lambda: abs((float(_close("QQQ").iloc[-1]) / float(_close("QQQ", 253).max()) - 1) * 100), "%a", 0.8, 0, "{:.1f}% below")},
+    "B1": {"deep": "Worked example: two shops each sell $1 million a year. One keeps $200,000 (20% margin), the other $30,000 (3%). If costs rise 5%, the first still earns well, the second may lose money. Thin margins leave no room for mistakes.",
+           "find": ("num", "What is Nvidia's net margin, in percent?", "NVDA DES", lambda: metrics("NVDA")["nm"], "%", 1.0, 0, "{:.1f}%")},
+    "B2": {"deep": "Worked example: two stocks both trade at a P/E of 30. One grows profit 40% a year, so in two years its P/E on today's price drops to about 15. The other grows 2%, so it stays near 29. Same P/E today, very different bargains. That is the idea behind the PEG ratio.",
+           "find": ("num", "What is Tesla's trailing P/E?", "TSLA DES", lambda: metrics("TSLA")["pe"], "x", 0, 0.04, "{:.1f}")},
+    "B3": {"deep": "Worked example: a company reports $1 billion of profit but spent $1.4 billion on new factories. Its free cash flow is negative even though it is 'profitable'. That can be fine if the factories pay off, but it means the business is not funding itself yet.",
+           "find": ("num", "What is Microsoft's free cash flow over the last 12 months, in billions of dollars?", "MSFT DES", lambda: metrics("MSFT")["fcf"] / 1e9, "B", 0, 0.04, "${:,.1f}B")},
+    "B4": {"deep": "Worked example: change the growth rate in a DCF from 10% to 12% and the fair value can jump 20% or more. That sensitivity is the lesson. Use the grid on the DCF page to see a range, and be suspicious of any single precise number.",
+           "find": ("num", "Run Microsoft's DCF with the default settings. What fair value per share does it show?", "MSFT DCF", lambda: next(k["v"] for k in dcf(t="MSFT")["kpis"] if k["k"] == "Fair value / share"), "$", 0, 0.03, "${:,.2f}")},
+    "C1": {"deep": "Worked example: when the 10-year yield rises from 3% to 5%, a safe bond pays a lot more, so investors demand more from stocks too. Fast-growing companies whose profits are far in the future usually get hit hardest, because those future dollars are now worth less today.",
+           "find": ("num", "What is the 10-year Treasury yield right now, in percent?", "YCRV", lambda: last_price("^TNX"), "%", 0.15, 0, "{:.2f}%")},
+    "C2": {"deep": "Worked example: when the 3-month yield sits above the 10-year (an inverted curve), markets expect the Fed to cut later, often because they expect the economy to slow. Inversions have come before most US recessions, though the timing has varied a lot.",
+           "find": ("num", "How much higher is the 10-year yield than the 3-month yield, in percentage points? (negative if the curve is inverted)", "YCRV", lambda: last_price("^TNX") - last_price("^IRX"), "pp", 0.2, 0, "{:+.2f} points")},
+    "C3": {"deep": "Worked example: at 3% inflation, $100 buys about $74 of today's goods after 10 years. Stocks of companies that can raise prices without losing customers tend to hold up best; cash under a mattress loses ground every year.",
+           "find": ("num", "TIP is a fund of inflation-protected Treasury bonds. What is its return over the last year, in percent?", "TIP GP 1Y", lambda: _m_ret("TIP", 252), "%", 1.0, 0, "{:+.1f}%")},
+    "C4": {"deep": "Worked example: a company beats profit estimates by 5% but the stock falls 8%. That happens when guidance (what they expect next quarter) disappoints, or when the beat was already priced in. The forecast usually matters more than the last quarter.",
+           "find": ("do", "Turn on Earnings dates on any chart: open a chart, tap Indicators and add Earnings dates.", "AAPL GP 2Y", lambda: "EARN" in _pref("chart_ind").upper(), "Earnings dates are on your charts.")},
+    "D1": {"deep": "Worked example: a stock is $100. A market buy fills right away near $100, maybe a few cents worse in a fast market. A limit buy at $95 only fills if it trades at $95 or lower, and it might never fill. You trade certainty of price for certainty of a fill.",
+           "find": ("do", "Place a practice limit order on the PAPER page: buy 1 share of any stock with a limit a little under today's price.", "PAPER", _did_limit, "You have placed a limit order.")},
+    "D2": {"deep": "Worked example: with $10,000 and a 1% risk rule, you can lose $100 on a trade. If your stop is 8% below the entry, the position can be $100 / 0.08 = $1,250. A tighter stop allows a bigger position; a wider stop, a smaller one.",
+           "find": ("num", "You have $10,000, risk 1% per trade and set a stop 8% below your buy price. How many dollars can the position be? (The RISK page does this math.)", "RISK", lambda: 1250.0, "$", 1, 0, "${:,.0f}")},
+    "D3": {"deep": "Worked example: a famous fund reports owning a stock in its 13F, but the filing is up to 45 days old and shows nothing about hedges or sales since. By the time you see it, they may have sold. Use it as an idea list, not a buy signal.", "find": None},
+    "D4": {"deep": "Worked example: write down why you bought, what would prove you wrong and when you will check. Three months later, compare. People who keep this kind of journal find out quickly whether their reasons work or whether they just got lucky.",
+           "find": ("do", "Post an idea on the IDEAS page: pick a stock, say bullish or bearish and write why in a sentence or two.", "IDEAS", _did_idea, "You have posted an idea.")},
+    "E1": {"deep": "Worked example: on a daily chart, a candle that opens at $100, trades up to $108, and closes at $101 has a long upper wick. Buyers pushed hard and sellers took it all back by the close, which often says demand at that price is thin.",
+           "find": ("num", "On SPY's 1-year chart, what was the highest price it traded at (the 1Y high)?", "SPY GP 1Y", lambda: float(daily("SPY", 5)[0]["high"].tail(253).max()), "$", 0, 0.004, "${:,.2f}")},
+    "E2": {"deep": "Worked example: many traders watch whether price holds above the 50-day average during pullbacks. When it does several times in a row, the average starts to act like a floor. When it breaks and the average turns down, the trend is in question.",
+           "find": ("do", "Add a 20-length exponential moving average to your charts with the Indicators button.", "SPY GP 6M", lambda: "EMA:20" in _pref("chart_ind").upper().replace(" ", ""), "Your charts show the 20 EMA.")},
+    "E3": {"deep": "Worked example: a stock runs from $100 to $130 and RSI peaks at 80. It pulls back, then climbs to $135, but RSI only reaches 65. The new high came with less force behind it, a bearish divergence worth noticing.",
+           "find": ("num", "What is QQQ's RSI 14 right now?", "QQQ GP 6M", lambda: float(rsi(_close("QQQ")).iloc[-1]), "", 1.5, 0, "{:.1f}")},
+    "E4": {"deep": "Worked example: a $50 stock with a $2 ATR moves about 4% on a normal day. A trader might set a stop 2 ATRs away, $4 below the entry, so ordinary noise does not knock them out.",
+           "find": ("num", "What is Apple's ATR 14, in dollars? (Add ATR on the chart to see it.)", "AAPL GP 6M", lambda: _m_atr("AAPL"), "$", 0, 0.06, "${:.2f}")},
+}
+
+
+def learn_parse_num(raw, unit):
+    """'4.5T', '$4,512B', '182.4x', '-3.2%' -> a number in the unit the question asks for."""
+    s_ = str(raw or "").strip().upper().replace(",", "").replace("$", "").replace("%", "").replace("X", "").replace(" ", "")
+    m = re.fullmatch(r"([+-]?\d*\.?\d+)([KMBT]?)", s_)
+    if not m:
+        return None
+    v, suf = float(m.group(1)), m.group(2)
+    if unit == "B":
+        v = v * {"T": 1000, "B": 1, "M": 0.001, "K": 1e-6}.get(suf, 1)
+        if not suf and v > 1e6:
+            v = v / 1e9
+    elif suf:
+        v = v * {"K": 1e3, "M": 1e6, "B": 1e9, "T": 1e12}[suf]
+    return v
+
+
+def learn_check(lid, raw):
+    x = (LESSON_X.get(lid) or {}).get("find")
+    if not x:
+        return False, "This lesson has no find-it task."
+    if x[0] == "do":
+        try:
+            ok_ = bool(x[3]())
+        except Exception:
+            ok_ = False
+        return (True, "Done: " + x[4]) if ok_ else (False, "Not yet. Do it on the page, then come back and tap Check again.")
+    _, q, cmd, getter, unit, atol, rtol, show = x
+    v = learn_parse_num(raw, unit)
+    if v is None:
+        return False, "Type just the number, for example 182.4 or 4.5T."
+    try:
+        real = float(getter())
+    except Exception:
+        return True, "The live number could not be loaded right now, so this one counts as done."
+    if unit == "%a":
+        v = abs(v)
+    tol = max(atol, abs(real) * rtol)
+    if abs(v - real) <= tol:
+        return True, f"Spot on. The live figure is {show.format(real)}."
+    hint = "a bit high" if v > real else "a bit low"
+    return False, f"Not quite: {raw} is {hint}. Look again on {cmd} (numbers move during the day, so close is fine)."
+
+
+def learn_next(lid, done):
+    """The next lesson to take: the rest of this path first, then the first unfinished lesson anywhere."""
+    ids = [x[0] for x in LESSONS]
+    i = ids.index(lid)
+    for nx in ids[i + 1:] + ids[:i]:
+        if nx not in done:
+            return nx
+    return None
+
+
 def lesson_order(lid):
     """Show the answers in a fixed order per lesson, so the right one is not always A."""
     rot = sum(ord(c) for c in lid) % 3
@@ -6079,23 +6326,38 @@ def learn_read():
 
 
 @fn("learn", "Learning paths: short lessons that explain investing and how to use every page", "LEARN · LEARN B2", ticker=False, group="Help")
-def learn(t="", a="", **kw):
+def learn(t="", a="", raw="", **kw):
     ar = args(a)
     st = learn_read()
-    msg = ""
+    st.setdefault("found", [])
+    msg, good, ok_find = "", None, None
     if ar[:1] == ["ANSWER"] and len(ar) >= 3 and ar[1] in LESSON:
         les = LESSON[ar[1]]
         pick = "ABC".find(ar[2][:1])
         order = lesson_order(ar[1])
-        if 0 <= pick < 3 and order[pick] == les[7]:
+        good = 0 <= pick < 3 and order[pick] == les[7]
+        if good:
             with ulock("learn"):
                 st = learn_read()
+                st.setdefault("found", [])
                 if ar[1] not in st["done"]:
                     st["done"].append(ar[1])
                 wjson(learn_file(), st)
             msg = "Correct. Lesson done."
         else:
-            msg = "Not quite. Read it once more and try again."
+            msg = f"Not quite. The answer is not {ar[2][:1]}. Read it once more and try again."
+        ar = [ar[1]]
+    elif ar[:1] == ["MISSION"] and len(ar) >= 2 and ar[1] in LESSON:
+        rtoks = str(raw or a or "").split()
+        ans = rtoks[-1] if len(rtoks) >= 3 else ""
+        ok_find, msg = learn_check(ar[1], ans)
+        if ok_find:
+            with ulock("learn"):
+                st = learn_read()
+                st.setdefault("found", [])
+                if ar[1] not in st["found"]:
+                    st["found"].append(ar[1])
+                wjson(learn_file(), st)
         ar = [ar[1]]
     if ar and ar[0] in LESSON:
         les = LESSON[ar[0]]
@@ -6103,18 +6365,37 @@ def learn(t="", a="", **kw):
         path = next(p for p in LEARN_PATHS if p[0] == lid[0])
         idx = [x[0] for x in LESSONS if x[0][0] == lid[0]]
         pos = idx.index(lid)
-        nxt = idx[pos + 1] if pos + 1 < len(idx) else None
-        done = lid in st["done"]
-        blocks = [{"type": "text", "title": title, "text": body},
-                  {"type": "text", "title": "Try it", "text": task}]
+        done, found = lid in st["done"], lid in st.get("found", [])
+        x = LESSON_X.get(lid, {})
+        blocks = []
+        nxt = learn_next(lid, st["done"])
+        if good or (done and good is None and ok_find is None):
+            if nxt:
+                nl = LESSON[nxt]
+                blocks.append(table([{"go": f"Next lesson: {nl[1]} →|LEARN {nxt}"}], [("go", "Correct! Lesson done." if good else "You finished this lesson.", "cmdbtn")], ""))
+            else:
+                blocks.append({"type": "text", "title": "", "text": "That was the last lesson. You have finished every path."})
+        blocks.append({"type": "text", "title": title, "text": body})
+        if x.get("deep"):
+            blocks.append({"type": "text", "title": "Go deeper", "text": x["deep"]})
+        f_ = x.get("find")
+        if f_:
+            blocks.append({"type": "text", "title": "Find it in the terminal" + (" ★ done" if found else ""), "text": f_[1]})
+            blocks.append(table([{"go": f"Open {f_[2]}|{f_[2]}"}], [("go", "", "cmdbtn")], ""))
+            if f_[0] == "num":
+                blocks.append(form(f"LEARN MISSION {lid} {{v}}", [("v", "Your answer", "")], "Check", ""))
+            else:
+                blocks.append(table([{"go": f"I did it, check|LEARN MISSION {lid} DONE"}], [("go", "", "cmdbtn")], ""))
+        else:
+            blocks.append({"type": "text", "title": "Try it", "text": task})
         rows = [{"o": f"{'ABC'[i]}. {opts[j]}", "go": f"choose|LEARN ANSWER {lid} {'ABC'[i]}"} for i, j in enumerate(lesson_order(lid))]
-        blocks.append(table(rows, [("o", q, "text"), ("go", "", "cmdbtn")], "Quick check"))
-        notes = [msg] if msg else []
-        if done:
-            notes.append("You have finished this lesson.")
+        blocks.append(table(rows, [("o", q, "text"), ("go", "", "cmdbtn")], "Quick check" + (" (done)" if done else "")))
+        notes = []
+        if good is False or ok_find is not None:
+            notes.append(msg + (" Now answer the quick check at the bottom to finish the lesson." if ok_find and not done else ""))
         nx = [cmd] + ([f"LEARN {nxt}"] if nxt else []) + ["LEARN"]
-        return {"title": f"LEARN {lid}", "sub": f"{path[1]} · lesson {pos + 1} of {len(idx)}", "notes": notes, "blocks": blocks, "next": nx,
-                "source": "Written for this terminal in plain English. Education only, not advice."}
+        return {"title": f"LEARN {lid}", "sub": f"{path[1]} · lesson {pos + 1} of {len(idx)}", "notes": notes, "blocks": blocks, "next": nx, "set_a": lid,
+                "source": "Written for this terminal in plain English. Live numbers come from the same free sources as the rest of the terminal. Education only, not advice."}
     rows = []
     for pid, pname, pdesc in LEARN_PATHS:
         ids = [x[0] for x in LESSONS if x[0][0] == pid]
@@ -6122,10 +6403,10 @@ def learn(t="", a="", **kw):
         first = next((i for i in ids if i not in st["done"]), ids[0])
         rows.append({"p": pname, "d": pdesc, "n": f"{n} of {len(ids)}", "go": f"{'continue' if 0 < n < len(ids) else 'review' if n == len(ids) else 'start'}|LEARN {first}"})
     total = len(st["done"])
-    lrows = [{"id": x[0], "l": x[1], "s": "Done" if x[0] in st["done"] else "", "_cmd": f"LEARN {x[0]}"} for x in LESSONS]
+    lrows = [{"id": x[0], "l": x[1], "s": ("Done" if x[0] in st["done"] else "") + (" ★" if x[0] in st.get("found", []) else ""), "_cmd": f"LEARN {x[0]}"} for x in LESSONS]
     k = [kpi("Lessons done", f"{total} of {len(LESSONS)}", "text")]
     return {"title": "LEARN", "sub": "learning paths", "kpis": k,
-            "notes": ["Four short paths, four lessons each, about two minutes a lesson. Each one ends with a page to try and one quick question."],
+            "notes": [f"Five short paths, four lessons each, a few minutes a lesson. Each one has a find-it task that sends you somewhere in the terminal for a real number, and one quick question. Find-it tasks done: {len(st.get('found', []))} of {sum(1 for v in LESSON_X.values() if v.get('find'))}."],
             "blocks": [table(rows, [("p", "Path", "text"), ("d", "What you learn", "text"), ("n", "Done", "text"), ("go", "", "cmdbtn")], "Paths"),
                        table(lrows, [("id", "#", "text"), ("l", "Lesson", "text"), ("s", "", "text")], "All lessons")],
             "next": ["PAPER", "HELP"], "source": "Education only, not advice."}
@@ -6729,6 +7010,8 @@ def filter_page(t="", a="", raw="", **kw):
 
 # ------------------------------------------------------------------ WHATSNEW: release notes shown once after an update
 CHANGELOG = [
+    ["0.17.11", "2026-12-20", [("Chart indicators you pick", "Tap Indicators on any chart to stack moving averages (any length), Bollinger, VWAP, volume, ATR, OBV, RSI, MACD, Stochastic and earnings dates. Each oscillator gets its own strip, and your picks are remembered. On a computer you can now hold and drag the chart in any direction.", "SPY GP 6M"),
+                               ("Deeper lessons", "Every lesson has a worked example and a find-it task that sends you around the terminal for a real number, checked against the live figure. A Next lesson button keeps you moving, and there is a new Reading a chart path.", "LEARN")]],
     ["0.17.10", "2026-12-19", [("New phone home", "On phones, Home now opens with big tiles for what most people come for: look up a stock, practice trading, lessons and member ideas. New members also get a Start here checklist that ticks off as they go.", "LEARN"),
                                ("Honest Live label", "Live now means the price itself is fresh: stocks only while the market is really open (holidays counted), futures marked Delayed 10 to 15 min, crypto live around the clock. Charts and quotes refresh every minute while the market is open (Settings to turn off), and a chart you have zoomed is left alone.", "NQ=F GP 1D"),
                                ("Short phone guide", "Help on a phone is now a short guide written for the phone layout.", "HELP")]],

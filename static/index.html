@@ -235,6 +235,20 @@ body.rail nav .hm{display:flex}body.rail nav .ft{display:flex;flex-direction:col
 body.rail nav .gm,body.glass.rail nav .gm{background:none!important;box-shadow:none!important;border:none!important;border-radius:0}
 .pv-fold{margin:8px 0 2px}.pv-fold summary{cursor:pointer;color:var(--dim);font-size:13px;list-style:none;display:inline-flex;gap:6px;align-items:center;padding:5px 12px;border-radius:999px;border:1px solid var(--line);background:rgba(255,255,255,.04)}
 .pv-fold summary::-webkit-details-marker{display:none}.pv-fold[open] summary{color:var(--text)}.pv-fold .note{margin-top:8px}
+.indbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:-4px 0 10px}
+.indbtn{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:99px;border:1px solid var(--amber);color:var(--amber);cursor:pointer;font-size:13px}.indbtn svg{width:15px;height:15px}
+.indtag{display:inline-flex;align-items:center;gap:6px;padding:5px 6px 5px 11px;border-radius:99px;background:rgba(255,255,255,.07);border:1px solid var(--line);font-size:13px;cursor:pointer}
+.indtag b{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;color:var(--dim);font-weight:400}.indtag b:hover{background:rgba(255,255,255,.12);color:var(--text)}
+.indpick{position:fixed;inset:0;z-index:90;background:rgba(5,7,12,.55);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);display:flex;align-items:flex-start;justify-content:center;padding:8vh 12px 12px}
+.ipbox{width:min(520px,100%);max-height:80vh;display:flex;flex-direction:column;border-radius:20px;background:linear-gradient(170deg,rgba(40,46,70,.97),rgba(18,21,32,.98));border:1px solid rgba(255,255,255,.14);box-shadow:0 20px 60px rgba(0,0,0,.5);overflow:hidden}
+.iph{display:flex;justify-content:space-between;align-items:center;padding:14px 16px 8px}.iph b{font-size:17px}
+.ips{margin:0 16px 8px;padding:10px 12px;border-radius:12px;border:1px solid var(--line);background:rgba(0,0,0,.25);color:var(--text);font:inherit}
+.ipon{display:flex;flex-wrap:wrap;gap:6px;padding:4px 16px 10px;border-bottom:1px solid var(--line)}
+.ipl{overflow:auto;padding:4px 8px 8px}.ipg{color:var(--dim);font-size:12px;text-transform:uppercase;letter-spacing:.06em;padding:12px 8px 4px}
+.ipr{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px;border-radius:10px}.ipr:hover{background:rgba(255,255,255,.05)}.ipr small{display:block;color:var(--amber);font-size:12px}
+.ipa{display:flex;align-items:center;gap:8px}.ipa input{width:64px;padding:5px 6px;border-radius:8px;border:1px solid var(--line);background:rgba(0,0,0,.25);color:var(--text);font:inherit;text-align:center}
+.ipf{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 16px;border-top:1px solid var(--line);font-size:12.5px}
+.mini.nextl{display:block;text-align:center;padding:12px 16px;font-size:15px;font-weight:600;background:var(--amber);color:#111;border-color:var(--amber);border-radius:99px;margin:4px 0}
 </style>
 </head>
 <body>
@@ -269,7 +283,7 @@ function fmt(v,f,row){
   if(f==='auto')f=(row&&row._fmt)||'text';
   if(v===null||v===undefined||v==='')return '<span class="dim">-</span>';
   if(f==='text')return esc(v);if(f==='cmd')return `<span class="cmd">${esc(v)}</span>`;
-  if(f==='cmdbtn'){const [l,c]=String(v).split('|');return `<span class="mini" data-run="${esc(c)}">${esc(l)}</span>`;}
+  if(f==='cmdbtn'){const [l,c]=String(v).split('|');return `<span class="mini${/^Next lesson/.test(l)?' nextl':''}" data-run="${esc(c)}">${esc(l)}</span>`;}
   if(f==='link'){const i=String(v).indexOf('|');const l=i>0?String(v).slice(0,i):'open',u=i>0?String(v).slice(i+1):String(v);return /^https?:\/\//.test(u)?`<a href="${esc(u)}" target="_blank" rel="noopener">${esc(l)}</a>`:esc(l);}
   if(f==='date')return esc(String(v).slice(0,10));
   if(f==='impact'){const c={High:'imp-h',Medium:'imp-m',Low:'imp-l','Your stock':'imp-s',OK:'imp-ok',Look:'imp-m',Risk:'imp-h','n/a':'imp-l'}[v]||'imp-l';return `<span class="imp ${c}">${esc(v)}</span>`;}
@@ -416,11 +430,11 @@ function lwChart(id,b){const LW=window.LightweightCharts,el=$(id),tr=recolor(b.t
   const touch=matchMedia('(pointer: coarse)').matches;const intra=(tr[0].x[0]||'').length>10;
   const ch=LW.createChart(el,{autoSize:true,layout:{background:{type:'solid',color:'transparent'},textColor:css('--dim'),fontFamily:'Segoe UI,Arial,sans-serif',fontSize:12,panes:{separatorColor:css('--line')}},
     grid:{vertLines:{color:css('--grid')},horzLines:{color:css('--grid')}},rightPriceScale:{borderColor:css('--line'),mode:(lay.yaxis||{}).type==='log'?1:0,scaleMargins:{top:.06,bottom:.26}},
-    timeScale:{borderColor:css('--line'),timeVisible:intra,secondsVisible:false,rightOffset:3,fixLeftEdge:true,fixRightEdge:true,lockVisibleTimeRangeOnResize:true},crosshair:{mode:0},
+    timeScale:{borderColor:css('--line'),timeVisible:intra,secondsVisible:false,rightOffset:3,fixLeftEdge:false,fixRightEdge:false,lockVisibleTimeRangeOnResize:true},crosshair:{mode:0},
     handleScroll:{mouseWheel:true,pressedMouseMove:true,horzTouchDrag:true,vertTouchDrag:false},handleScale:{mouseWheel:true,pinch:true,axisPressedMouseMove:true,axisDoubleClickReset:true}});
   const lineStyle=d=>d==='dot'?1:d==='dash'?2:0;let main=null,lower=false;const leg=$(id+'_l');const legSeries=[];
   const pts=(t,ys)=>t.x.map((x,i)=>ys[i]==null||isNaN(ys[i])?{time:lwTime(x)}:{time:lwTime(x),value:+ys[i]});
-  tr.forEach(t=>{const pane=t.yaxis==='y3'?1:0;if(pane)lower=true;
+  tr.forEach(t=>{const pane=t.pane||(t.yaxis==='y3'?1:0);if(pane)lower=Math.max(lower||0,pane);
     if(t.type==='candlestick'){main=ch.addSeries(LW.CandlestickSeries,{upColor:css('--up'),downColor:css('--dn'),borderVisible:false,wickUpColor:css('--up'),wickDownColor:css('--dn')},0);
       main.setData(t.x.map((x,i)=>t.close[i]==null?{time:lwTime(x)}:{time:lwTime(x),open:t.open[i],high:t.high[i],low:t.low[i],close:t.close[i]}));legSeries.push([t.name,main,'ohlc']);return;}
     if(t.type==='bar'&&t.yaxis==='y2'){const s_=ch.addSeries(LW.HistogramSeries,{priceScaleId:'vol',priceFormat:{type:'volume'},lastValueVisible:false,priceLineVisible:false},0);
@@ -428,10 +442,10 @@ function lwChart(id,b){const LW=window.LightweightCharts,el=$(id),tr=recolor(b.t
       s_.setData(t.x.map((x,i)=>t.y[i]==null?{time:lwTime(x)}:{time:lwTime(x),value:+t.y[i],color:Array.isArray(cols)?cols[i]:undefined}));return;}
     if(t.type==='bar'){const s_=ch.addSeries(LW.HistogramSeries,{lastValueVisible:false,priceLineVisible:false},pane);const cols=(t.marker||{}).color;
       s_.setData(t.x.map((x,i)=>t.y[i]==null?{time:lwTime(x)}:{time:lwTime(x),value:+t.y[i],color:Array.isArray(cols)?cols[i]:undefined}));legSeries.push([t.name,s_,'v']);return;}
-    const ln=t.line||{};const s_=ch.addSeries(LW.LineSeries,{color:ln.color||css('--amber'),lineWidth:Math.max(1,Math.round(ln.width||1)),lineStyle:lineStyle(ln.dash),lastValueVisible:!pane||/RSI|MACD$/.test(t.name),priceLineVisible:false,crosshairMarkerVisible:true},pane);
+    const ln=t.line||{};const s_=ch.addSeries(LW.LineSeries,{color:ln.color||css('--amber'),lineWidth:Math.max(1,Math.round(ln.width||1)),lineStyle:lineStyle(ln.dash),lastValueVisible:!pane||!/histogram|%D|Signal/.test(t.name),priceLineVisible:false,crosshairMarkerVisible:true},pane);
     s_.setData(pts(t,t.y));if(!main&&!pane)main=s_;legSeries.push([t.name,s_,'v']);
-    if(/^RSI/.test(t.name)){[30,70].forEach(v=>s_.createPriceLine({price:v,color:css('--line'),lineWidth:1,lineStyle:2,axisLabelVisible:false}));}});
-  if(lower){try{ch.panes()[0].setStretchFactor(3);ch.panes()[1].setStretchFactor(1);}catch(e){}}
+    (t.levels||(/^RSI/.test(t.name)?[30,70]:[])).forEach(v=>s_.createPriceLine({price:v,color:css('--line'),lineWidth:1,lineStyle:2,axisLabelVisible:false}));});
+  if(lower){try{const ps=ch.panes();ps[0].setStretchFactor(lower>2?4:3);ps.slice(1).forEach(x=>x.setStretchFactor(1));el.style.height=(parseInt(el.style.height)||380)+Math.max(0,lower-1)*110+'px';}catch(e){}}
   const ed=(lay.shapes||[]).filter(sh=>sh.xref==='x'&&sh.x0);if(ed.length&&main&&LW.createSeriesMarkers){LW.createSeriesMarkers(main,ed.map(sh=>({time:lwTime(sh.x0),position:'aboveBar',color:'#7fb3ff',shape:'circle',text:'E'})));}
   const fmtv=v=>v==null?'':Math.abs(v)>=1e6?nf(v/1e6,1)+'M':nf(v,Math.abs(v)<10?2:2);
   const show=par=>{if(!leg)return;const out=legSeries.map(([n,s_,k])=>{const d=par&&par.seriesData?par.seriesData.get(s_):null;const last=d||s_.data()[s_.data().length-1];if(!last)return '';
@@ -455,6 +469,11 @@ function lwChart(id,b){const LW=window.LightweightCharts,el=$(id),tr=recolor(b.t
   el.addEventListener('touchcancel',()=>{if(ax){mouse(ax,'mouseup',0,0,0);ax=null;}},{passive:true});
   // Double-tap resets the view. A pinch also ends with two quick finger lifts, so only count a real tap:
   // one finger the whole time, barely moved, lifted quickly.
+  if(!touch){let md=null;
+    el.addEventListener('mousedown',e=>{if(e.button!==0)return;const td=e.target.closest('td');if(td&&td===td.parentElement.lastElementChild)return;md={x:e.clientX,y:e.clientY};},true);
+    window.addEventListener('mousemove',e=>{if(!md)return;if(Math.abs(e.clientY-md.y)>6&&Math.abs(e.clientY-md.y)>Math.abs(e.clientX-md.x)*0.5){
+      if(ch.priceScale('right').options().autoScale){ch.priceScale('right').applyOptions({autoScale:false});}md=null;}},true);
+    window.addEventListener('mouseup',()=>{md=null;},true);}
   ['pointerdown','wheel','touchstart'].forEach(ev=>el.addEventListener(ev,()=>{el.dataset.touched=1;},{passive:true}));   // auto-refresh leaves a chart you have touched alone
   let lastTap=0,g=null;
   el.addEventListener('touchstart',e=>{const t=e.touches[0];if(!g)g={multi:false,x:t.clientX,y:t.clientY,t:Date.now(),moved:false};if(e.touches.length>1)g.multi=true;},{passive:true});
@@ -472,7 +491,7 @@ function renderBlock(b,charts){
   if(!b)return '';
   const title=b.title?`<div class="btitle">${esc(b.title)}</div>`:'';
   if(b.type==='grid')return `<div class="g">${b.blocks.map(x=>`<div>${renderBlock(x,charts)}</div>`).join('')}</div>`;
-  if(b.type==='chart'){const id='c'+(++pid);charts.push([id,b]);if(b.kind==='price'&&window.LightweightCharts)return `${title}<div class="lwwrap" style="position:relative"><div class="lwleg" id="${id}_l"></div><div id="${id}" style="height:${(b.h||320)+60}px"></div><div class="lwhint dim">${matchMedia('(pointer: coarse)').matches?'<span class="lwz"><span class="mini" data-lwz="in" aria-label="Zoom in">+</span><span class="mini" data-lwz="out" aria-label="Zoom out">&minus;</span><span class="mini" data-lwz="reset">Reset</span></span>Pinch or + to zoom, swipe sideways to move, drag the price axis to stretch it (then drag the chart any way). Reset or double tap to fit.':'Scroll to zoom, drag to move, drag the price axis to stretch it, double-click to reset.'}</div></div>`;return `${title}<div id="${id}" style="height:${b.h||320}px"></div>`;}
+  if(b.type==='chart'){const id='c'+(++pid);charts.push([id,b]);if(b.kind==='price'&&window.LightweightCharts)return `${title}<div class="lwwrap" style="position:relative"><div class="lwleg" id="${id}_l"></div><div id="${id}" style="height:${(b.h||320)+60}px"></div><div class="lwhint dim">${matchMedia('(pointer: coarse)').matches?'<span class="lwz"><span class="mini" data-lwz="in" aria-label="Zoom in">+</span><span class="mini" data-lwz="out" aria-label="Zoom out">&minus;</span><span class="mini" data-lwz="reset">Reset</span></span>Pinch or + to zoom, swipe sideways to move, drag the price axis to stretch it (then drag the chart any way). Reset or double tap to fit.':'Scroll to zoom, hold and drag to move in any direction, drag the price axis to stretch it, double-click to reset.'}</div></div>`;return `${title}<div id="${id}" style="height:${b.h||320}px"></div>`;}
   if(b.type==='text')return `${title}<div class="txt${b.mono?' mono':''}">${esc(b.text)}</div>`;
   if(b.type==='embed')return `${title}<div style="display:flex;flex-wrap:wrap;gap:10px;margin:6px 0 14px">${b.items.filter(i=>String(i.src).startsWith('https://embed.polymarket.com/')).map(i=>`<iframe title="${esc(i.title||'')}" src="${esc(i.src)}" width="400" height="300" frameborder="0" scrolling="no" loading="lazy" referrerpolicy="no-referrer" style="max-width:100%;border-radius:10px"></iframe>`).join('')}</div>`;
   if(b.type==='xembed'){if(!b.handles.length)return '<div class="note">You are not following anyone yet. Add an account below.</div>';
@@ -525,7 +544,7 @@ async function load(p){p.busy=true;setTimeout(()=>{p.busy=false;},20000);
   const body=p.el.querySelector('.pbody');p.el.querySelector('.t').textContent=title(p);
   if(!body.querySelector('table,.js-plotly-plot,form'))body.innerHTML='<span class="dim">Loading...</span>';else p.el.style.opacity=.6;
   let d;try{d=await call(p.fn,{t:p.t,a:p.a,raw:p.raw,...p.params});}catch(e){d={error:window.RT_HOSTED?'RuntimeError: Could not reach the server after 3 tries. It may be restarting or busy. Wait a few seconds and tap Refresh.':'Cannot reach the terminal. Is the black Research Terminal window still open?'};}
-  p.busy=false;p.el.style.opacity=1;p.asof=d._asof||0;p.stale=!!d._stale;if(d._mkt!=null)MKT_OPEN=!!d._mkt;fresh(p);
+  p.busy=false;p.lastInd=d.ind||null;p.el.style.opacity=1;p.asof=d._asof||0;p.stale=!!d._stale;if(d._mkt!=null)MKT_OPEN=!!d._mkt;fresh(p);
   if(d.open_url){try{window.open(d.open_url,'_blank','noopener');}catch(e){}}
   if(d.redirect){p.fn=d.redirect;p.t=d.ctx||p.t;p.a='';setCtx(p.t);return load(p);}
   if(d.error){const soft=/^(ValueError|RuntimeError): /.test(d.error);body.innerHTML=soft?`<div class="note">${esc(d.error.replace(/^(ValueError|RuntimeError): /,''))}</div>`:`<div class="err">Something went wrong loading this. Click Refresh to try again.\n\n${esc(d.error)}</div>`;tabsBar();return;}
@@ -533,6 +552,7 @@ async function load(p){p.busy=true;setTimeout(()=>{p.busy=false;},20000);
   if(d.ctx){p.t=d.ctx;setCtx(d.ctx);}if(d.params)Object.assign(p.params,d.params);
   p.el.querySelector('.t').textContent=title(p,d);{const n_=(NAME[p.fn]||'').toLowerCase(),s_=(d.sub||'');p.el.querySelector('.sub').textContent=(s_.toLowerCase()===n_||n_.includes(s_.toLowerCase()))?'':s_;}
   const charts=[];let h='';
+  if(d.ind)h+=`<div class="indbar"><span class="indbtn" data-ind="open">${ICN['sliders']||''}Indicators</span>${d.ind.items.map((it,i)=>`<span class="indtag" data-ind="edit" data-i="${i}">${esc(indShort(it.name))}${it.n?' '+it.n:''}<b data-ind="del" data-i="${i}" aria-label="Remove" title="Remove">×</b></span>`).join('')}</div>`;
   if(d.tabs&&d.tabs.length)h+=`<div class="tabsrow">${d.tabs.map(t=>`<div class="tabs">${t.options.map(o=>`<span class="tab${o===t.current?' on':''}" data-p="${esc(t.param)}" data-v="${esc(o)}">${esc(LABEL[o]||o)}</span>`).join('')}</div>`).join('')}</div>`;
   const BEG=PREFS.beginner==='on';
   const K=d.kpis&&d.kpis.length?`<div class="kpis">${d.kpis.map(k=>{const gl=glossFor(k.k);return `<div class="kpi"><div class="k${gl?' gl':''}"${gl?` data-gl="${esc(gl)}" title="${esc(gl)}"`:''}>${esc(k.k)}</div><div class="v">${fmt(k.v,k.fmt||'num2')}</div>${BEG&&gl?`<div class="kx">${esc(gl)}</div>`:''}</div>`;}).join('')}</div>`:'';
@@ -552,14 +572,14 @@ async function load(p){p.busy=true;setTimeout(()=>{p.busy=false;},20000);
     if(!touch){const ge=document.getElementById(id);ge.title='Click the chart, then scroll to zoom. Double-click to reset.';ge.addEventListener('mousedown',()=>{ge.title='';setTimeout(()=>{try{Plotly.react(id,ge.data,ge.layout,{displayModeBar:false,responsive:true,scrollZoom:true,doubleClick:'reset+autosize'});}catch(_){}},0);},{once:true});}
     Plotly.newPlot(id,recolor(b.traces),L,{displayModeBar:false,responsive:true,scrollZoom:false,doubleClick:touch?false:'reset+autosize'});});
   if(d.quotes)tick();
-  p.raw='';if(['NOTE','WL','ALRT','PORT','FOLLOW','SUPPORT','STORE','PAPER','LEADERS'].includes(p.fn)||/\b(POST|LIKE|DEL|HIDE|SHARE|UNSHARE|COPY|ANSWER|NAME|REPORT|RESTORE|REMOVE|ADD|ALLOW|TEST|MILD)\b/.test(p.a||''))p.a='';
+  p.raw='';if(d.set_a!=null)p.a=d.set_a;else if(['NOTE','WL','ALRT','PORT','FOLLOW','SUPPORT','STORE','PAPER','LEADERS'].includes(p.fn)||/\b(POST|LIKE|DEL|HIDE|SHARE|UNSHARE|COPY|ANSWER|NAME|REPORT|RESTORE|REMOVE|ADD|ALLOW|TEST|MILD|MISSION)\b/.test(p.a||''))p.a='';
   tabsBar();save();}
 const LABEL={IS:'Income statement',BS:'Balance sheet',CF:'Cash flow',ANNUAL:'Yearly',QUARTERLY:'Quarterly',SEC:'Source: SEC',YAHOO:'Source: Yahoo',CANDLE:'Candles',AVERAGES:'50/200-day avg',BANDS:'Bollinger bands',VWAP:'VWAP',MACD:'MACD',EARNINGS:'Earnings dates',LINE:'Line',LOG:'Log scale',
   BUS:'Business',RISK:'Risk factors',MDA:'Management discussion',GAINERS:'Top gainers',LOSERS:'Top losers',ACTIVE:'Most active',VALUE:'Cheap large caps',GARP:'Growth at a fair price',
   TECHGROWTH:'Tech growth',SMALLCAP:'Small caps',SHORTED:'Most shorted',SMALLGAIN:'Small-cap gainers',ALL:'All'};
 const RUNLABEL={'ALRT TEST':'Send a test alert to my phone','ALRT CLEAR':'Clear triggered alerts','WL RESET':'Reset to default list','ALRT DIGEST TEST':'Send me a digest now','ALRT DIGEST OFF':'Turn the digest off'};
 function open(fn,t,a,params,raw){
-  params=params||{};if(fn==='GP'&&PREFS.chart_add&&!params.add&&!/\b(AVERAGES|BANDS|VWAP|MACD|EARNINGS)\b/i.test(a||''))params.add=PREFS.chart_add;
+  params=params||{};if(fn==='GP'&&PREFS.chart_add&&!params.add&&!/\b(AVERAGES|BANDS|VWAP|MACD|EARNINGS)\b/i.test(a||''))params.add=PREFS.chart_add;if(fn==='GP'&&PREFS.chart_ind&&!params.ind&&!params.add&&!/\b(AVERAGES|BANDS|VWAP|MACD|EARNINGS|SMA|EMA|RSI|STOCH|ATR|OBV|BB|VOL|EARN)\b/i.test(a||''))params.ind=PREFS.chart_ind;
   const p={fn,t:t||'',a:a||'',params,raw:raw||''};mk(p);
   views.querySelector('.home')?.remove();
   if(split&&V.length===2){const old=V[1];old.el.replaceWith(p.el);V[1]=p;}
@@ -589,6 +609,29 @@ const PI={search:'<path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/>',
 const psv=(k,c='')=>`<svg class="vi ${c}" viewBox="0 0 24 24" aria-hidden="true">${PI[k]}</svg>`;
 function startGet(){try{return JSON.parse(localStorage.getItem('rt_start')||'{}')||{};}catch(e){return {};}}
 function startMark(k){const st=startGet();if(st[k])return;st[k]=1;try{localStorage.setItem('rt_start',JSON.stringify(st));}catch(e){}}
+// ---------- Indicator picker (TradingView style): pick several, each with its own length; picks are remembered for every chart
+const indShort=n=>n.replace(/ \(.*\)$/,'').replace('Simple moving average','SMA').replace('Exponential moving average','EMA').replace('Bollinger bands','Bollinger').replace('On-balance volume','OBV');
+function indApply(p,items){const txt=items.map(it=>it.n?`${it.code}:${it.n}`:it.code).join(',');p.params.ind=txt||'SMA:50';delete p.params.add;savePref({chart_ind:p.params.ind});load(p);}
+function indPicker(p){const d=p.lastInd;if(!d)return;let items=d.items.map(x=>({...x}));document.querySelector('.indpick')?.remove();
+  const m=document.createElement('div');m.className='indpick';
+  const draw=(q='')=>{const ql=q.toLowerCase();const groups={};d.catalog.filter(c=>!ql||(c.name+' '+c.code+' '+c.group).toLowerCase().includes(ql)).forEach(c=>(groups[c.group]=groups[c.group]||[]).push(c));
+    m.querySelector('.ipl').innerHTML=Object.entries(groups).map(([g,cs])=>`<div class="ipg">${esc(g)}</div>`+cs.map(c=>{const n=items.filter(x=>x.code===c.code).length;
+      return `<div class="ipr"><div><b>${esc(c.name)}</b>${n?`<small>${n} on this chart</small>`:''}</div><div class="ipa">${c.n!=null?`<input type="number" min="2" max="400" value="${c.n}" data-c="${c.code}" aria-label="Length">`:''}<span class="mini" data-add="${c.code}">${n&&c.n==null?'Added':'Add'}</span></div></div>`;}).join('')).join('')||'<div class="dim" style="padding:12px">Nothing matches.</div>';
+    m.querySelector('.ipon').innerHTML=items.length?items.map((it,i)=>`<span class="indtag">${esc(indShort(it.name))}${it.n?' '+it.n:''}<b data-rm="${i}">×</b></span>`).join(''):'<span class="dim">Nothing on the chart yet.</span>';};
+  m.innerHTML=`<div class="ipbox"><div class="iph"><b>Indicators</b><span class="mini" data-x="1">Done</span></div><input class="ips" placeholder="Search: RSI, moving average, volume..." autocomplete="off">
+    <div class="ipon"></div><div class="ipl"></div><div class="ipf"><span class="mini" data-def="1">Reset to default</span><span class="dim">Up to 10 at once. Remembered on every chart.</span></div></div>`;
+  document.body.appendChild(m);draw();const si=m.querySelector('.ips');if(!matchMedia('(pointer: coarse)').matches)si.focus();si.oninput=()=>draw(si.value);
+  const close=apply=>{m.remove();if(apply&&JSON.stringify(items)!==JSON.stringify(d.items))indApply(p,items);};
+  m.addEventListener('click',e=>{if(e.target===m)return close(true);const t=e.target;
+    if(t.dataset.x)return close(true);
+    if(t.dataset.def){items=[{code:'SMA',n:50,name:'Simple moving average'},{code:'SMA',n:200,name:'Simple moving average'},{code:'VOL',n:null,name:'Volume'},{code:'RSI',n:14,name:'RSI'}];draw(si.value);return;}
+    if(t.dataset.rm!=null){items.splice(+t.dataset.rm,1);draw(si.value);return;}
+    if(t.dataset.add){const c=d.catalog.find(x=>x.code===t.dataset.add);const inp=m.querySelector(`input[data-c="${c.code}"]`);const n=inp?Math.max(2,Math.min(400,parseInt(inp.value)||c.n)):null;
+      if(items.length>=10){t.textContent='Max 10';return;}if(items.some(x=>x.code===c.code&&x.n===n))return;items.push({code:c.code,n,name:c.name});draw(si.value);}});
+  m.addEventListener('keydown',e=>{if(e.key==='Escape')close(true);});}
+document.addEventListener('click',e=>{const t=e.target.closest('[data-ind]');if(!t)return;const p=V.find(v=>v.el&&v.el.contains(t));if(!p||!p.lastInd)return;e.stopPropagation();
+  const k=t.dataset.ind;if(k==='open'||k==='edit')return indPicker(p);
+  if(k==='del'){const items=p.lastInd.items.filter((_,i)=>i!==+t.dataset.i);indApply(p,items);}},true);
 function phoneHome(){const st=startGet(),n=['stock','trade','lesson'].filter(k=>st[k]).length,showList=n<3&&!st.hide;
   const h=new Date().getHours(),hi=h<12?'Good morning':h<18?'Good afternoon':'Good evening';
   const step=(k,cmd,title,todo,done)=>`<div class="vstep" data-run="${cmd}">${psv(st[k]?'done':'todo',st[k]?'ok':'no')}<div class="grow"><b>${title}</b><small>${st[k]?done:todo}</small></div>${psv('chev','no')}</div>`;
@@ -780,7 +823,7 @@ function settings(){if(V.length===1&&V[0].fn==='SETTINGS')return;window.__prevVi
   <div class="row"><span>Look</span><select id="s_look">${opt(Object.entries(LOOKS).map(([k,v])=>[k,v[0]]),LOOK)}</select></div>
   <div class="row"><span>Menu</span><select id="s_layout">${opt([['side','Sidebar (shrinks to icons)'],['top','Menu bar across the top']],LAYOUT)}</select></div>
   <div class="row"><span>When I open the terminal</span><select id="s_start">${opt(starts,PREFS.start||'last')}</select></div>
-  <div class="row"><span>Charts open with</span><select id="s_add">${opt(adds,PREFS.chart_add||'')}</select></div>
+  <div class="row"><span>Chart indicators</span><span class="mini" id="s_indreset">Reset to default</span><span class="dim">Pick indicators with the Indicators button on any chart. Your picks are remembered.</span></div>
   <div class="row"><span>Auto-refresh</span><select id="s_auto">${opt([['on','On: charts and quotes update every minute while the market is open'],['off','Off: only when I tap Refresh']],PREFS.autorefresh||'on')}</select></div>
   <div class="row"><span>Beginner mode</span><select id="s_beg">${opt([['off','Off'],['on','On: explain every number and page']],PREFS.beginner||'off')}</select><span class="dim">Tip: tap or hover any underlined label for its meaning.</span></div>
   <div class="row"><span>Moving price strip</span><select id="s_strip">${opt([['on','Show'],['off','Hide']],PREFS.strip||'on')}</select></div>
@@ -807,7 +850,7 @@ function settings(){if(V.length===1&&V[0].fn==='SETTINGS')return;window.__prevVi
   $('s_layout').onchange=e=>{LAYOUT=e.target.value;try{localStorage.setItem('rt_layout',LAYOUT);}catch(_){}savePref({layout:LAYOUT});applyLook();tabsBar();m1.textContent='Saved.';};
   $('s_look').onchange=e=>{$('look').value=e.target.value;$('look').onchange({target:e.target});m1.textContent='Saved.';};
   $('s_start').onchange=e=>{savePref({start:e.target.value});m1.textContent='Saved. This is what opens next time.';};
-  $('s_add').onchange=e=>{savePref({chart_add:e.target.value});m1.textContent='Saved. New charts open with this.';};
+  $('s_indreset').onclick=()=>{savePref({chart_ind:'',chart_add:''});m1.textContent='Charts will open with the default indicators.';};
   $('s_auto').onchange=e=>savePref({autorefresh:e.target.value});
   $('s_beg').onchange=e=>{savePref({beginner:e.target.value});m1.textContent=e.target.value==='on'?'Beginner mode on. Pages now explain themselves.':'Beginner mode off.';};
   $('s_strip').onchange=e=>{savePref({strip:e.target.value});m1.textContent='Saved.';if(e.target.value!=='off')tick();};
@@ -841,7 +884,7 @@ async function acctSection(){const box=$('s_acct');if(!box||!window.RT_HOSTED)re
   $('a_out').onclick=()=>post('signout_all',{});
   $('a_dels').onclick=()=>{if($('a_del').value.trim().toUpperCase()!=='DELETE'){m.textContent='Type DELETE in the box first. This cannot be undone.';return;}post('delete',{confirm:'DELETE'});};}
 const WRITE_FNS=['NOTE','SUPPORT','ALRT','PORT','WL','FOLLOW','STORE','PAPER','FILTER'];
-function safeCmd(c){const tk=String(c||'').trim().toUpperCase().split(/\s+/).filter(Boolean);const i=tk.findIndex(x=>WRITE_FNS.includes(x));const keep=i>=0?tk.slice(0,i+1):tk;const l=keep.join(' ');return /\b(ADD|DEL|CLEAR|RESET|DROP|NEW|USE|TEST|DIGEST|FDEL|NAME|RUN|ON|OFF|BUY|SELL|CANCEL|CONFIRM|HIDE|POST|LIKE|SHARE|UNSHARE|COPY|ANSWER|REPORT|RESTORE|REMOVE)\b/.test(l)?'':l;}
+function safeCmd(c){const tk=String(c||'').trim().toUpperCase().split(/\s+/).filter(Boolean);const i=tk.findIndex(x=>WRITE_FNS.includes(x));const keep=i>=0?tk.slice(0,i+1):tk;const l=keep.join(' ');return /\b(ADD|DEL|CLEAR|RESET|DROP|NEW|USE|TEST|DIGEST|FDEL|NAME|RUN|ON|OFF|BUY|SELL|CANCEL|CONFIRM|HIDE|POST|LIKE|SHARE|UNSHARE|COPY|ANSWER|REPORT|RESTORE|REMOVE|MISSION)\b/.test(l)?'':l;}
 const PAL_KW={MKT:'indexes s&p nasdaq dow today',SCR:'gainers losers ideas',SCREEN:'filter growth margin',IBUY:'insiders ceo buying',ROT:'sectors rrg',BREADTH:'advancers decliners 50 day health',UVOL:'volume spike active',SQZ:'short interest fails to deliver',ECO:'gdp inflation cpi jobs unemployment',YCRV:'yield curve treasury bonds',FED:'interest rate cut hike fomc',ODDS:'kalshi polymarket predictions',COT:'futures cftc',WIRE:'press releases sec fed',PORT:'holdings positions report card',WL:'watchlist list',ALRT:'price alert notify phone',CAL:'earnings calendar events',FEED:'sec filings 8-k',COMP:'compare performance',RISK:'position size stop',OPT:'black scholes greeks',BOND:'yield price',GP:'chart price',FA:'income statement balance sheet cash flow',DCF:'valuation fair value',GEX:'gamma dealers',FLOW:'options flow',ERN:'earnings beats eps',SETTINGS:'theme look account password beginner',FOLLOW:'twitter x bluesky kobeissi',FUNDS:'13f hedge funds buffett berkshire burry ackman whales',IPO:'new listings lockup lock-up s-1',DIVCAL:'dividends ex-dividend income yield',TSY:'national debt deficit treasury interest tga',FX:'currencies forex dollar euro yen exchange rate convert',ENERGY:'oil gas gasoline crude inventories eia',SCORE:'scorecard health quality checks',DIV:'dividend safety payout yield',OWN:'who owns hedge funds 13f',DIFF:'10-k risk factors changes',ETF:'fund holdings overlap inside'};
 function palItems(){const out=[];let grp='';NAV.forEach(x=>{if(!x[1]){grp=x[0];return;}if(x[0]==='PAGES')return;out.push({c:x[0],n:x[1],g:grp,run:x[0]});});
   const t=ctx&&/^[A-Z0-9.^=&\/-]{1,20}$/.test(ctx)?ctx:'';EQ.concat(EQ_MORE).forEach(([c,n])=>out.push({c,n:t?`${n} for ${t}`:n+' (a stock)',g:'Stock pages',run:t?`${t} ${c}`:'',need:!t,fn:c}));return out;}
@@ -1039,6 +1082,7 @@ function cardify(tw){
   const t=tw.querySelector('table');if(!t||t.rows.length<2)return;
   const heads=[...t.rows[0].cells].map(c=>c.innerText.trim());
   const named=heads.filter(Boolean).length;
+  if(heads.length<=1)return;                         // a single column of buttons reads fine as it is
   if(heads.filter(isYear).length>=2)return;          // statements by year read best as a grid
   if(heads.filter(h=>/^(Growth|WACC) /.test(h)).length>=3)return;   // DCF sensitivity grid: read across and down
   if(named<5&&!t.querySelector('.mini')&&t.scrollWidth<=tw.clientWidth+24)return;      // narrow tables already fit a phone
