@@ -186,6 +186,8 @@ body.paper .imp-h{color:#b3261e}body.paper .imp-m{color:#a55a00}body.paper .imp-
   .ptitle .btns span[data-a="x"]{display:none}.guide .try{display:none}
   td.w{max-width:220px}
 }
+html{color-scheme:dark}html:has(body.paper){color-scheme:light}
+select option,select optgroup{background-color:var(--bg);color:var(--text)}   /* dropdown lists: solid colors, never light text on the browser's white list */
 .look{background:var(--panel);border:1px solid var(--line);border-radius:999px;color:var(--text);font:inherit;padding:6px 10px;cursor:pointer;outline:none}.look:hover{border-color:var(--amber)}
 .guide td,.guide th{text-align:left!important}body.compact .guide table{font-family:inherit}
 .tabsrow{display:flex;flex-wrap:wrap;gap:6px 18px;margin-bottom:10px}.tabsrow .tabs{margin-bottom:0}

@@ -7522,6 +7522,7 @@ def filter_page(t="", a="", raw="", **kw):
 
 # ------------------------------------------------------------------ WHATSNEW: release notes shown once after an update
 CHANGELOG = [
+    ["0.18.8", "2026-12-21", [("Readable dropdowns", "Dropdown lists (like the Look picker) showed light text on a white list on some computers. They now use the site's own dark colors.", "")]],
     ["0.18.7", "2026-12-21", [("Daily Discord update", "The Discord feed is now one post each trading day after the close: the top of the paper leaderboard and the ideas members liked most. An idea needs at least 3 likes to be shared.", "")]],
     ["0.18.6", "2026-12-21", [("The new phone layout is now standard", "On a phone you now get the new layout by default: tabs along the bottom, your watchlist on Home, and stocks that slide up as a sheet. Prefer the old one? Open Settings and set Phone layout to Classic. Computer layout is unchanged.", "SETTINGS")]],
     ["0.18.5", "2026-12-21", [("Cleaner lists on your phone", "In the new phone layout, tables like Peers, Earnings, Estimates, Seasonality, Insiders and Holders are now simple rows: the name on the left, the number that matters and a green or red pill on the right. Tap a row for the rest. On a stock, More now opens a sheet of pages instead of stretching the tab row.", "")]],
