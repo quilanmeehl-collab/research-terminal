@@ -1092,7 +1092,10 @@ def quote(t="", **kw):
         prev = prev or num(i.get("previousClose"))
         return {"t": t, "name": i.get("longName") or i.get("shortName") or NICE.get(t, t), "last": last,
                 "chg": (last / prev - 1) * 100 if last and prev else None, "abs": last - prev if last and prev else None,
-                "type": i.get("quoteType") or "", "cur": i.get("currency") or "", "exch": i.get("fullExchangeName") or i.get("exchange") or ""}
+                "type": i.get("quoteType") or "", "cur": i.get("currency") or "", "exch": i.get("fullExchangeName") or i.get("exchange") or "",
+                "close_ts": num(i.get("regularMarketTime")),
+                "post": num(i.get("postMarketPrice")), "post_ts": num(i.get("postMarketTime")),
+                "pre": num(i.get("preMarketPrice")), "pre_ts": num(i.get("preMarketTime"))}
     return cached(("quote", t), 20, load)
 
 
@@ -5473,6 +5476,33 @@ def market_open(now=None):
     return (9, 30) <= (now.hour, now.minute) < close
 
 
+def _trading_day(d):
+    return d.weekday() < 5 and d.isoformat() not in PAPER_HOLIDAYS
+
+
+def market_session(now=None):
+    """Which US stock session it is (Eastern time): open, pre (4:00 to 9:30), post (close to 8 pm; 5 pm on early-close days),
+    overnight (8 pm to 4 am on the nights before a trading day, Sunday to Thursday), or closed (weekends, holidays, Friday night)."""
+    now = now or et_now()
+    d, hm = now.date(), (now.hour, now.minute)
+    if _trading_day(d):
+        early = d.isoformat() in PAPER_EARLY
+        close = (13, 0) if early else (16, 0)
+        if (9, 30) <= hm < close:
+            return "open"
+        if (4, 0) <= hm < (9, 30):
+            return "pre"
+        if close <= hm < ((17, 0) if early else (20, 0)):
+            return "post"
+        if hm < (4, 0):
+            return "overnight"
+    elif hm < (4, 0):
+        return "closed"
+    if hm >= (20, 0) and _trading_day(d + dt.timedelta(days=1)):
+        return "overnight"
+    return "closed"
+
+
 def next_open_text(now=None):
     now = now or et_now()
     d = now.date()
@@ -7092,6 +7122,7 @@ def filter_page(t="", a="", raw="", **kw):
 
 # ------------------------------------------------------------------ WHATSNEW: release notes shown once after an update
 CHANGELOG = [
+    ["0.17.13", "2026-12-20", [("Market session at a glance", "A small pill shows whether US stocks are in Market open, Pre-market, After hours, Overnight or Market closed. On a stock, outside regular hours you also see the last close time, the after-hours or pre-market price, and how Nasdaq futures are moving right now.", "AAPL DES")]],
     ["0.17.12", "2026-12-20", [("A home page that changes every day", "Home now opens with how the market is doing today, your paper account and leaderboard rank, your next lesson with your streak, and the top member idea this week. Tap any card to jump in.", "HOME"),
                                ("Smoother and calmer", "Buttons press and spring back, the highlight slides between tabs, prices flash green or red when they change, and pages show a soft outline while they load instead of a blank box. If your device has Reduce Motion on, all of it turns off.", "")]],
     ["0.17.11", "2026-12-20", [("Chart indicators you pick", "Tap Indicators on any chart to stack moving averages (any length), Bollinger, VWAP, volume, ATR, OBV, RSI, MACD, Stochastic and earnings dates. Each oscillator gets its own strip, and your picks are remembered. On a computer you can now hold and drag the chart in any direction.", "SPY GP 6M"),

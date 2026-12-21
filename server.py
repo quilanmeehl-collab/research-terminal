@@ -883,6 +883,7 @@ def _dispatch(name, params):
         if isinstance(out, dict):
             try:
                 out["_mkt"] = 1 if F.market_open() else 0  # stock market really open (weekends, holidays and early closes counted)
+                out["_sess"] = F.market_session()
             except Exception:
                 pass
         if isinstance(out, dict) and box.get("t"):

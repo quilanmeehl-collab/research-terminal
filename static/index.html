@@ -332,6 +332,20 @@ body.glass .hcard{background:linear-gradient(160deg,rgba(255,255,255,.10),rgba(2
 .fire{color:var(--amber);font-weight:600}
 @media(max-width:820px){.hhead{margin:4px 2px 12px}.hhead h2{font-size:24px}.mood{font-size:13.5px;line-height:1.45}
   .hcards{grid-template-columns:1fr;gap:10px}.hcard{min-height:0;padding:14px 16px}.hcard .hv{font-size:20px}}
+
+/* ---------- Session pill */
+.stripwrap{display:flex;align-items:center;border-top:1px solid var(--line)}.stripwrap .strip{flex:1;min-width:0;border-top:none}
+#sesspill{flex:none;padding:0 4px 0 10px}#sesspill:empty{display:none}
+.spill{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap;cursor:help;line-height:1.3}
+.spill svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.spill .sdot{width:7px;height:7px;border-radius:50%;background:currentColor;animation:sp 1.8s ease-in-out infinite}@keyframes sp{50%{opacity:.35}}
+.s-open{color:#3ddc84;background:rgba(61,220,132,.13)}.s-pre,.s-post{color:#f5b942;background:rgba(245,185,66,.13)}
+.s-overnight{color:#b4a5ff;background:rgba(150,130,255,.16)}.s-closed{color:var(--dim);background:color-mix(in srgb,var(--text) 8%,transparent)}
+body.paper .s-open{color:#1a7f45}body.paper .s-pre,body.paper .s-post{color:#8a5a00}body.paper .s-overnight{color:#5b45c9}
+#s_sess{align-self:center}#s_sess:empty{display:none}
+.sx{display:flex;flex-wrap:wrap;gap:4px 18px;font-size:12.5px;color:var(--dim);margin:4px 0 2px}.sx:empty{display:none}.sx b{color:var(--text);font-weight:600}
+.sx .nqf{cursor:pointer}.sx .nqf:hover{color:var(--text)}
+@media(max-width:820px){#sesspill{padding-left:8px}.spill{font-size:11px;padding:2px 8px}.sx{font-size:12px;gap:2px 12px}}
 </style>
 </head>
 <body>
@@ -339,13 +353,13 @@ body.glass .hcard{background:linear-gradient(160deg,rgba(255,255,255,.10),rgba(2
   <div class="top"><span class="mnav" id="mnav" title="Menu" role="button" aria-label="Menu"></span><div class="logo" id="logo">RESEARCH TERMINAL</div>
     <div class="search"><input id="cmd" autocomplete="off" spellcheck="false" placeholder="Search a company or ticker  (try: apple, NVDA, nasdaq futures)"><div id="sug"></div></div>
     <div class="hintkey">Ctrl+K: all pages</div><span class="helpbtn" id="upd" style="display:none;border-color:var(--amber);color:var(--amber)" data-run="HELP">Update available</span><select class="look" id="look" title="Change the look"></select><div class="helpbtn" data-run="SETTINGS" title="Settings">⚙</div><div class="helpbtn" data-run="HELP">? Help</div></div>
-  <div class="strip" id="strip"><div class="q dim">loading prices...</div></div>
+  <div class="stripwrap"><span id="sesspill"></span><div class="strip" id="strip"><div class="q dim">loading prices...</div></div></div>
   <div class="strip" id="crawl"></div>
 </header>
 <div class="wrap">
 <nav id="nav"></nav>
 <section class="main">
-  <div id="sec"><div class="sh"><span class="nm" id="s_nm"></span><span class="tk" id="s_tk"></span><span class="px" id="s_px"></span><span class="ch" id="s_ch"></span></div><div class="stabs" id="stabs"></div></div>
+  <div id="sec"><div class="sh"><span class="nm" id="s_nm"></span><span class="tk" id="s_tk"></span><span class="px" id="s_px"></span><span class="ch" id="s_ch"></span><span id="s_sess"></span></div><div class="sx" id="s_ext"></div><div class="stabs" id="stabs"></div></div>
   <div id="views"></div>
   <div class="src" style="margin-top:26px">For research and education only, not financial advice. Free data can be delayed or wrong, so check anything important at the source. <span id="ver"></span></div>
 </section>
@@ -606,13 +620,14 @@ async function header(){if(!ctx){$('sec').style.display='none';return;}
     $('s_nm').textContent=q.name||ctx;$('s_tk').textContent=`${ctx}${q.exch?' · '+q.exch:''}${q.cur?' · '+q.cur:''}`;
     {const el=$('s_px'),nv=q.last==null?'':nf(q.last,2),ov=el.textContent;el.textContent=nv;if(ov&&nv&&ov!==nv&&el.dataset.t===ctx){const up=parseFloat(nv.replace(/,/g,''))>parseFloat(ov.replace(/,/g,''));el.classList.remove('pflash-up','pflash-dn');void el.offsetWidth;el.classList.add(up?'pflash-up':'pflash-dn');}el.dataset.t=ctx;}
     $('s_ch').innerHTML=q.chg==null?'':`<span class="${q.chg>=0?'up':'dn'}">${q.chg>=0?'▲':'▼'} ${nf(Math.abs(q.abs),2)} (${nf(Math.abs(q.chg),2)}%)</span>`;
+    if(q._sess)SESS=q._sess;headerExt(q);
   }catch(e){}
   tabsBar();}
 function tabsBar(){const cur=V.length?V[V.length-1].fn:'';const list=(ctxType&&ctxType!=='EQUITY')?NONEQ:EQ;
   const eq=list===EQ;const inMore=eq&&EQ_MORE.some(x=>x[0]===cur);const tb=([c,n])=>`<span class="stab${c===cur?' on':''}" data-f="${c}">${n}</span>`;
   $('stabs').innerHTML=list.map(tb).join('')+(eq?`<span class="stab${inMore?' on':''}" data-more="1">More ${moreOpen||inMore?'\u25B4':'\u25BE'}</span>`+((moreOpen||inMore)?'<span style="flex-basis:100%;height:0"></span>'+EQ_MORE.map(tb).join(''):''):'')+`<span class="stab r" data-split="1" title="Show two views side by side">${split?'◧ Single view':'◧ Split view'}</span>`;
   requestAnimationFrame(()=>slideRow($('stabs'),'stabs'));document.querySelectorAll('nav .i').forEach(i=>i.classList.toggle('on',i.dataset.f===cur));document.querySelectorAll('nav .grp').forEach(g=>g.classList.toggle('has',!!g.querySelector('.i.on')));}
-function setCtx(t){if(t&&t!==ctx){ctx=t;ctxType='';$('s_nm').textContent=t;$('s_tk').textContent='';$('s_px').textContent='';$('s_ch').textContent='';header();}}
+function setCtx(t){if(t&&t!==ctx){ctx=t;ctxType='';$('s_nm').textContent=t;$('s_tk').textContent='';$('s_px').textContent='';$('s_ch').textContent='';$('s_sess').innerHTML='';$('s_ext').innerHTML='';header();}}
 function mk(p){const el=document.createElement('div');el.className='panel';p.el=el;
   el.innerHTML=`<div class="ptitle"><div><span class="t"></span><span class="sub"></span><span class="fresh" style="display:none"></span></div><div class="btns">${window.RT_DISCORD?'<span data-a="d" title="Post this page to the Discord server">Discord</span>':''}<span data-a="s" title="Copy a link to this page">Share</span><span data-a="r">Refresh</span><span data-a="x">Close</span></div></div><div class="pbody"><div class="skel" aria-label="Loading"><div class="row"><div class="sk"></div><div class="sk"></div><div class="sk"></div><div class="sk"></div></div><div class="sk big"></div><div class="sk ln"></div><div class="sk ln s"></div></div></div>`;
   el.querySelector('.btns').onclick=e=>{const a=e.target.dataset.a;if(a==='r')load(p);if(a==='x')closeView(p);if(a==='d')shareDiscord(p,e.target);
@@ -627,7 +642,7 @@ async function load(p){p.busy=true;setTimeout(()=>{p.busy=false;},20000);
   const body=p.el.querySelector('.pbody');p.el.querySelector('.t').textContent=title(p);
   if(!body.querySelector('table,.js-plotly-plot,form'))body.innerHTML='<div class="skel" aria-label="Loading"><div class="row"><div class="sk"></div><div class="sk"></div><div class="sk"></div><div class="sk"></div></div><div class="sk big"></div><div class="sk ln"></div><div class="sk ln s"></div></div>';else p.el.style.opacity=.6;
   let d;try{d=await call(p.fn,{t:p.t,a:p.a,raw:p.raw,...p.params});}catch(e){d={error:window.RT_HOSTED?'RuntimeError: Could not reach the server after 3 tries. It may be restarting or busy. Wait a few seconds and tap Refresh.':'Cannot reach the terminal. Is the black Research Terminal window still open?'};}
-  p.busy=false;p.lastInd=d.ind||null;p.el.style.opacity=1;p.asof=d._asof||0;p.stale=!!d._stale;if(d._mkt!=null)MKT_OPEN=!!d._mkt;fresh(p);
+  p.busy=false;p.lastInd=d.ind||null;p.el.style.opacity=1;p.asof=d._asof||0;p.stale=!!d._stale;if(d._mkt!=null)MKT_OPEN=!!d._mkt;if(d._sess)setSess(d._sess);fresh(p);
   if(d.open_url){try{window.open(d.open_url,'_blank','noopener');}catch(e){}}
   if(d.redirect){p.fn=d.redirect;p.t=d.ctx||p.t;p.a='';setCtx(p.t);return load(p);}
   if(d.error){const soft=/^(ValueError|RuntimeError): /.test(d.error);body.innerHTML=soft?`<div class="note">${esc(d.error.replace(/^(ValueError|RuntimeError): /,''))}</div>`:`<div class="err">Something went wrong loading this. Click Refresh to try again.\n\n${esc(d.error)}</div>`;tabsBar();return;}
@@ -913,12 +928,35 @@ function applyStrips(){$('strip').style.display=PREFS.strip==='off'?'none':'';if
 async function savePref(o){Object.assign(PREFS,o);applyStrips();try{await fetch('/api/prefs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(o)});}catch(e){}}
 function etOpen(){const f=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short',hour:'numeric',minute:'numeric',hour12:false}).formatToParts(new Date());
   const g=k=>(f.find(x=>x.type===k)||{}).value;const wd=g('weekday'),m=(+g('hour')%24)*60+(+g('minute'));return !['Sat','Sun'].includes(wd)&&m>=570&&m<960;}
-let MKT_OPEN=null;   // from the server: is the US stock market really open (holidays and early closes included)
+let MKT_OPEN=null,SESS='';   // from the server: is the US stock market really open (holidays and early closes included)
 function etParts(){const f=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short',hour:'numeric',minute:'numeric',hour12:false}).formatToParts(new Date());
   const g=k=>(f.find(x=>x.type===k)||{}).value;return {wd:g('weekday'),m:(+g('hour')%24)*60+(+g('minute'))};}
 function futOpen(){const {wd,m}=etParts();if(wd==='Sat')return false;if(wd==='Sun')return m>=1080;if(wd==='Fri')return m<1020;return !(m>=1020&&m<1080);}   // CME: Sun 6pm to Fri 5pm, daily 5 to 6pm break
 function fxOpen(){const {wd,m}=etParts();if(wd==='Sat')return false;if(wd==='Sun')return m>=1020;if(wd==='Fri')return m<1020;return true;}
 function kindOf(p){const t=(p.t||'').toUpperCase();if(/=F$/.test(t))return 'fut';if(/-USD$/.test(t))return 'crypto';if(/=X$/.test(t))return 'fx';if(/^\^/.test(t))return 'index';return t?'stock':'page';}
+// ---------- Market session pill (0.17.13): Open, Pre-market, After hours, Overnight, Closed, from the server's clock and holiday list.
+const SESS_I={open:'',pre:'<path d="M12 2v4"/><path d="m4.93 10.93 1.41 1.41"/><path d="M2 18h2"/><path d="M20 18h2"/><path d="m19.07 10.93-1.41 1.41"/><path d="M22 22H2"/><path d="m8 6 4-4 4 4"/><path d="M16 18a4 4 0 0 0-8 0"/>',
+ post:'<path d="M12 10V2"/><path d="m4.93 10.93 1.41 1.41"/><path d="M2 18h2"/><path d="M20 18h2"/><path d="m19.07 10.93-1.41 1.41"/><path d="M22 22H2"/><path d="m16 6-4 4-4-4"/><path d="M16 18a4 4 0 0 0-8 0"/>',
+ overnight:'<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',closed:'<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>'};
+const SESS_T={open:['Market open','US stocks are trading now, 9:30 am to 4 pm Eastern.'],pre:['Pre-market','Early trading, 4 to 9:30 am Eastern. Fewer trades, so prices jump more.'],
+ post:['After hours','Late trading until 8 pm Eastern. Fewer trades, so prices jump more.'],
+ overnight:['Overnight','Some brokers trade US stocks overnight (8 pm to 4 am Eastern) on one small venue. Free data does not include those prices, so watch the futures for the overnight mood.'],
+ closed:['Market closed','No US stock trading now (weekend, holiday or Friday night).']};
+function sessPill(k){if(!SESS_T[k])return '';const t=SESS_T[k];
+  return `<span class="spill s-${k}" title="${esc(t[1])}">${k==='open'?'<i class="sdot"></i>':`<svg viewBox="0 0 24 24" aria-hidden="true">${SESS_I[k]}</svg>`}${t[0]}</span>`;}
+function setSess(k){if(!k||k===SESS)return;SESS=k;const sp=$('sesspill');if(sp)sp.innerHTML=sessPill(k);if(ctx)header();}
+let NQ_={t:0,q:null};
+async function nqNow(){if(Date.now()-NQ_.t<60000)return NQ_.q;NQ_.t=Date.now();try{const q=await call('quote',{t:'NQ=F'});NQ_.q=q&&!q.error?q:null;}catch(e){NQ_.q=null;}return NQ_.q;}
+function etTime(ts){if(!ts)return '';return new Date(ts*1000).toLocaleString('en-US',{timeZone:'America/New_York',weekday:'short',hour:'numeric',minute:'2-digit'})+' ET';}
+function chgSpan(v){return v==null?'':`<span class="${v>=0?'up':'dn'}">${v>=0?'+':'−'}${nf(Math.abs(v),2)}%</span>`;}
+async function headerExt(q){const sp=$('s_sess'),ex=$('s_ext');if(!sp||!ex)return;
+  const stockish=['EQUITY','ETF'].includes(q.type);if(!stockish||!SESS){sp.innerHTML='';ex.innerHTML='';return;}
+  sp.innerHTML=sessPill(SESS);if(SESS==='open'){ex.innerHTML='';return;}
+  const bits=[];if(q.close_ts)bits.push(`<span>Close · ${etTime(q.close_ts)}</span>`);
+  const ext=(SESS==='pre'&&q.pre&&q.pre_ts>(q.close_ts||0))?['Pre-market',q.pre,q.pre_ts]:(q.post&&q.post_ts>(q.close_ts||0))?['After hours',q.post,q.post_ts]:null;
+  if(ext&&q.last)bits.push(`<span>${ext[0]} <b>${nf(ext[1],2)}</b> ${chgSpan((ext[1]/q.last-1)*100)} · ${etTime(ext[2])}</span>`);
+  ex.innerHTML=bits.join('');
+  if(SESS==='overnight'||SESS==='closed'||SESS==='pre'){const f=await nqNow();if(f&&f.chg!=null&&futOpen()&&ex.isConnected)ex.insertAdjacentHTML('beforeend',`<span class="nqf" data-run="NQ=F GP">Nasdaq futures now ${chgSpan(f.chg)}</span>`);}}
 function fresh(p){const el=p.el&&p.el.querySelector('.fresh');if(!el)return;if(!p.asof){el.style.display='none';return;}
   const s_=Math.max(0,Math.round(Date.now()/1000-p.asof)),age=s_<90?s_+'s ago':s_<5400?Math.round(s_/60)+' min ago':Math.round(s_/3600)+' h ago';
   const k=kindOf(p),stockOpen=MKT_OPEN==null?etOpen():MKT_OPEN;let cls='',txt='',tip='';
@@ -926,7 +964,7 @@ function fresh(p){const el=p.el&&p.el.querySelector('.fresh');if(!el)return;if(!
   else if(k==='fut'){if(futOpen()){cls='old';txt='Delayed 10 to 15 min · updated '+age;tip='Free futures prices from Yahoo run about 10 to 15 minutes behind the exchange.';}else{txt='Futures closed · updated '+age;}}
   else if(k==='crypto'){cls=s_<180?'live':'old';txt=(s_<180?'Live':'Delayed')+' · '+age;tip='Crypto trades around the clock.';}
   else if(k==='fx'){if(fxOpen()){cls=s_<300?'live':'old';txt=(s_<300?'Live':'Delayed')+' · '+age;}else txt='Currency markets closed · updated '+age;}
-  else if(!stockOpen){txt='Market closed · updated '+age;}
+  else if(!stockOpen){txt=(k==='stock'&&SESS_T[SESS]&&SESS!=='open'?SESS_T[SESS][0]:'Market closed')+' · updated '+age;}
   else if(k==='index'){cls='old';txt='Delayed a few min · updated '+age;tip='Free index levels can run a few minutes behind.';}
   else if(s_<180){cls='live';txt='Live · '+age;}else{cls='old';txt='Delayed · '+age;}
   el.className='fresh '+cls;el.innerHTML='<span class="dot"></span>'+esc(txt);el.style.display='';
@@ -1076,7 +1114,7 @@ function crawl(n){const el=$('crawl');if(!n||!n.length){el.style.display='none';
   const key=n.map(x=>x.title).join('|');if(key===newsKey)return;newsKey=key;
   roll(el,n.map(x=>`<div class="q"><span class="tg${x.tag==='MACRO'?' m':''}"${x.tag==='MACRO'?'':` data-run="${esc(x.tag)} N"`}>${esc(x.tag)}</span><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title)}</a><span class="ago">${ago(x.when)}</span></div>`).join(''),45);}
 $('strip').onclick=e=>{const q=e.target.closest('.q');if(q&&q.dataset.t)run(q.dataset.t+' GP');};
-async function tick(){try{const d=await call('tape',{});if(d.quotes)strip(d.quotes);crawl(d.news);}catch(e){if(!tapeKey)$('strip').innerHTML='<div class="q dim">prices unavailable, retrying</div>';if(!window._tickRetry)window._tickRetry=setTimeout(()=>{window._tickRetry=null;tick();},8000);}header();}
+async function tick(){try{const d=await call('tape',{});if(d._sess)setSess(d._sess);if(d._mkt!=null)MKT_OPEN=!!d._mkt;if(d.quotes)strip(d.quotes);crawl(d.news);}catch(e){if(!tapeKey)$('strip').innerHTML='<div class="q dim">prices unavailable, retrying</div>';if(!window._tickRetry)window._tickRetry=setTimeout(()=>{window._tickRetry=null;tick();},8000);}header();}
 document.addEventListener('click',e=>{
   const gq=e.target.closest('.gl');const pop=$('glpop')||(()=>{const d=document.createElement('div');d.id='glpop';document.body.appendChild(d);return d;})();
   if(gq){const r_=gq.getBoundingClientRect();pop.textContent=gq.dataset.gl;pop.style.display='block';pop.style.left=Math.max(8,Math.min(innerWidth-310,r_.left))+'px';pop.style.top=(r_.bottom+6)+'px';e.stopPropagation();return;}
