@@ -467,7 +467,7 @@ let LOOK='glass';try{LOOK=localStorage.getItem('rt_look')||'glass';}catch(e){}{c
 
 let THEME='',PAPER=false;
 let LAYOUT='side';try{LAYOUT=localStorage.getItem('rt_layout')||'side';}catch(e){}if(!['side','top'].includes(LAYOUT))LAYOUT='side';
-function applyLook(){document.body.className=LOOKS[LOOK][1];if(LAYOUT==='side'||innerWidth<=820){document.body.classList.remove('topnav');document.body.classList.add('rail');let pn='';try{pn=localStorage.getItem('rt_pin');}catch(e){}if(pn==='1')document.body.classList.add('pin');}else document.body.classList.add('topnav');setHH();THEME=LOOKS[LOOK][2];PAPER=THEME==='paper';}
+function applyLook(){const keep=['m2','sheeton','haslast'].filter(c=>document.body.classList.contains(c));document.body.className=LOOKS[LOOK][1];keep.forEach(c=>document.body.classList.add(c));if(LAYOUT==='side'||innerWidth<=820){document.body.classList.remove('topnav');document.body.classList.add('rail');let pn='';try{pn=localStorage.getItem('rt_pin');}catch(e){}if(pn==='1')document.body.classList.add('pin');}else document.body.classList.add('topnav');setHH();THEME=LOOKS[LOOK][2];PAPER=THEME==='paper';}
 function setHH(){const h=document.querySelector('header');if(h)document.documentElement.style.setProperty('--hh',h.offsetHeight+'px');}
 addEventListener('resize',setHH);
 applyLook();
@@ -674,7 +674,7 @@ function renderBlock(b,charts){
       return `<td class="${left?'l':''}${c.fmt==='text'&&i>0&&String(r[c.k]||'').length>46?' w':''}"${pad}>${gl?`<span class="gl" data-gl="${esc(gl)}" title="${esc(gl)}">${fmt(r[c.k],c.fmt,r)}</span>`:fmt(r[c.k],c.fmt,r)}</td>`;}).join('')+'</tr>';});
     return h+'</table></div>';}
   return '';}
-function save(){try{localStorage.setItem('rt_ws3',JSON.stringify({ctx,ctxType,split,views:V.map(p=>({fn:p.fn,t:p.t,a:p.a,params:p.params}))}));}catch(e){}}
+function save(){try{localStorage.setItem('rt_ws3',JSON.stringify({ctx,ctxType,split,views:V.map(p=>({fn:p.fn,t:p.t,a:p.fn==='DISCORD'||p.fn==='LINK'?'':p.a,params:p.params}))}));}catch(e){}}
 async function call(fn,body){
   for(let i=0;;i++){
     try{const r=await fetch('/api/fn/'+fn.toLowerCase(),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
@@ -741,7 +741,7 @@ async function load(p){p.busy=true;setTimeout(()=>{p.busy=false;},20000);
     if(!touch){const ge=document.getElementById(id);ge.title='Click the chart, then scroll to zoom. Double-click to reset.';ge.addEventListener('mousedown',()=>{ge.title='';setTimeout(()=>{try{Plotly.react(id,ge.data,ge.layout,{displayModeBar:false,responsive:true,scrollZoom:true,doubleClick:'reset+autosize'});}catch(_){}},0);},{once:true});}
     Plotly.newPlot(id,recolor(b.traces),L,{displayModeBar:false,responsive:true,scrollZoom:false,doubleClick:touch?false:'reset+autosize'});});
   if(d.quotes)tick();
-  p.raw='';if(d.set_a!=null)p.a=d.set_a;else if(['NOTE','WL','ALRT','PORT','FOLLOW','SUPPORT','STORE','PAPER','LEADERS'].includes(p.fn)||/\b(POST|LIKE|DEL|HIDE|SHARE|UNSHARE|COPY|ANSWER|NAME|REPORT|RESTORE|REMOVE|ADD|ALLOW|TEST|MILD|MISSION)\b/.test(p.a||''))p.a='';
+  p.raw='';if(d.set_a!=null)p.a=d.set_a;else if(['NOTE','WL','ALRT','PORT','FOLLOW','SUPPORT','STORE','PAPER','LEADERS','DISCORD','LINK'].includes(p.fn)||/\b(POST|LIKE|DEL|HIDE|SHARE|UNSHARE|COPY|ANSWER|NAME|REPORT|RESTORE|REMOVE|ADD|ALLOW|TEST|MILD|MISSION)\b/.test(p.a||''))p.a='';
   {const b_=p.el.querySelector('.pbody');b_.classList.remove('in');void b_.offsetWidth;b_.classList.add('in');}requestAnimationFrame(()=>slideAll(p));
   tabsBar();save();}
 const LABEL={IS:'Income statement',BS:'Balance sheet',CF:'Cash flow',ANNUAL:'Yearly',QUARTERLY:'Quarterly',SEC:'Source: SEC',YAHOO:'Source: Yahoo',CANDLE:'Candles',AVERAGES:'50/200-day avg',BANDS:'Bollinger bands',VWAP:'VWAP',MACD:'MACD',EARNINGS:'Earnings dates',LINE:'Line',LOG:'Log scale',
@@ -1095,7 +1095,7 @@ function settings(){if(V.length===1&&V[0].fn==='SETTINGS')return;window.__prevVi
   <h2>Notifications</h2>
   <div class="row"><span>Phone alerts</span><span class="tab" data-run="ALRT">Open alerts and phone setup</span><span class="tab" id="s_test">Send a test alert</span></div>
   <div class="row"><span>Morning digest (weekdays)</span><input id="s_dt" value="07:30" size="6" title="Central time, HH:MM"><span class="dim">Central time</span><button class="btn" id="s_don">Turn on / change time</button><span class="tab" id="s_doff">Turn off</span></div>
-  <div class="msg" id="s_m2"></div>
+  <div class="msg" id="s_nmsg"></div>
   <div id="s_acct"></div>
   <h2>My data</h2>
   <div class="row"><span>Download everything</span><a class="btn" href="/api/export" download style="text-decoration:none">Download my data (.zip)</a><span class="dim">Watchlists, portfolio, notes, alerts, saved screens, settings.</span></div>
@@ -1109,7 +1109,7 @@ function settings(){if(V.length===1&&V[0].fn==='SETTINGS')return;window.__prevVi
   b.querySelectorAll('.s_done').forEach(x=>x.onclick=doneSettings);
   $('s_wlreset').onclick=()=>{if(confirm('Reset your main watchlist back to the default list? Your other watchlists are not touched.'))run('WL RESET');};
   $('s_pclear').onclick=()=>{if(confirm('Delete every position in your portfolio? This cannot be undone. Download your data first if you want a copy.'))run('PORT CLEAR');};
-  const m1=$('s_m1'),m2=$('s_m2');
+  const m1=$('s_m1'),m2=$('s_nmsg');
   $('s_layout').onchange=e=>{LAYOUT=e.target.value;try{localStorage.setItem('rt_layout',LAYOUT);}catch(_){}savePref({layout:LAYOUT});applyLook();tabsBar();m1.textContent='Saved.';};
   $('s_look').onchange=e=>{$('look').value=e.target.value;$('look').onchange({target:e.target});m1.textContent='Saved.';};
   $('s_start').onchange=e=>{savePref({start:e.target.value});m1.textContent='Saved. This is what opens next time.';};
@@ -1147,8 +1147,8 @@ async function acctSection(){const box=$('s_acct');if(!box||!window.RT_HOSTED)re
   $('a_rc').onclick=()=>post('recovery',{});
   $('a_out').onclick=()=>post('signout_all',{});
   $('a_dels').onclick=()=>{if($('a_del').value.trim().toUpperCase()!=='DELETE'){m.textContent='Type DELETE in the box first. This cannot be undone.';return;}post('delete',{confirm:'DELETE'});};}
-const WRITE_FNS=['NOTE','SUPPORT','ALRT','PORT','WL','FOLLOW','STORE','PAPER','FILTER'];
-function safeCmd(c){const tk=String(c||'').trim().toUpperCase().split(/\s+/).filter(Boolean);const i=tk.findIndex(x=>WRITE_FNS.includes(x));const keep=i>=0?tk.slice(0,i+1):tk;const l=keep.join(' ');return /\b(ADD|DEL|CLEAR|RESET|DROP|NEW|USE|TEST|DIGEST|FDEL|NAME|RUN|ON|OFF|BUY|SELL|CANCEL|CONFIRM|HIDE|POST|LIKE|SHARE|UNSHARE|COPY|ANSWER|REPORT|RESTORE|REMOVE|MISSION)\b/.test(l)?'':l;}
+const WRITE_FNS=['NOTE','SUPPORT','ALRT','PORT','WL','FOLLOW','STORE','PAPER','FILTER','DISCORD','LINK'];
+function safeCmd(c){const tk=String(c||'').trim().toUpperCase().split(/\s+/).filter(Boolean);const i=tk.findIndex(x=>WRITE_FNS.includes(x));const keep=i>=0?tk.slice(0,i+1):tk;const l=keep.join(' ');return /\b(ADD|DEL|CLEAR|RESET|DROP|NEW|USE|TEST|DIGEST|FDEL|NAME|RUN|ON|OFF|BUY|SELL|CANCEL|CONFIRM|HIDE|POST|LIKE|SHARE|UNSHARE|COPY|ANSWER|REPORT|RESTORE|REMOVE|BAN|UNBAN|MILD|STAR|LB|MISSION)\b/.test(l)?'':l;}
 const PAL_KW={MKT:'indexes s&p nasdaq dow today',SCR:'gainers losers ideas',SCREEN:'filter growth margin',IBUY:'insiders ceo buying',ROT:'sectors rrg',BREADTH:'advancers decliners 50 day health',UVOL:'volume spike active',SQZ:'short interest fails to deliver',ECO:'gdp inflation cpi jobs unemployment',YCRV:'yield curve treasury bonds',FED:'interest rate cut hike fomc',ODDS:'kalshi polymarket predictions',COT:'futures cftc',WIRE:'press releases sec fed',PORT:'holdings positions report card',WL:'watchlist list',ALRT:'price alert notify phone',CAL:'earnings calendar events',FEED:'sec filings 8-k',COMP:'compare performance',RISK:'position size stop',OPT:'black scholes greeks',BOND:'yield price',GP:'chart price',FA:'income statement balance sheet cash flow',DCF:'valuation fair value',GEX:'gamma dealers',FLOW:'options flow',ERN:'earnings beats eps',SETTINGS:'theme look account password beginner',FOLLOW:'twitter x bluesky kobeissi',FUNDS:'13f hedge funds buffett berkshire burry ackman whales',IPO:'new listings lockup lock-up s-1',DIVCAL:'dividends ex-dividend income yield',TSY:'national debt deficit treasury interest tga',FX:'currencies forex dollar euro yen exchange rate convert',ENERGY:'oil gas gasoline crude inventories eia',SCORE:'scorecard health quality checks',DIV:'dividend safety payout yield',OWN:'who owns hedge funds 13f',DIFF:'10-k risk factors changes',ETF:'fund holdings overlap inside'};
 function palItems(){const out=[];let grp='';NAV_ALL.forEach(x=>{if(!x[1]){grp=x[0];return;}if(x[0]==='PAGES')return;out.push({c:x[0],n:x[1],g:grp,run:x[0]});});
   const t=ctx&&/^[A-Z0-9.^=&\/-]{1,20}$/.test(ctx)?ctx:'';EQ.concat(EQ_MORE).forEach(([c,n])=>out.push({c,n:t?`${n} for ${t}`:n+' (a stock)',g:'Stock pages',run:t?`${t} ${c}`:'',need:!t,fn:c}));return out;}
@@ -1245,7 +1245,7 @@ function showSug(){if(!sugItems.length){sug.style.display='none';return;}sel=-1;
   sug.innerHTML=h;sug.style.display='block';}
 function suggest(){const v=cmd.value.trim();const tk=v.toUpperCase().split(/\s+/);const lastTok=tk[tk.length-1]||'';
   const hasFn=tk.some(x=>FN[x]);sugItems=[];
-  if(v&&tk.length>1&&!cmd.value.endsWith(' ')){Object.entries(FN).filter(([n])=>n.startsWith(lastTok)&&n!==lastTok).slice(0,5).forEach(([n,f])=>sugItems.push({h:'Functions',b:n,e:NAME[n]||'',s:f.desc,fill:tk.slice(0,-1).concat(n).join(' ')}));}
+  if(v&&tk.length>1&&!cmd.value.endsWith(' ')){Object.entries(FN).filter(([n,f])=>!f.hid&&n.startsWith(lastTok)&&n!==lastTok).slice(0,5).forEach(([n,f])=>sugItems.push({h:'Functions',b:n,e:NAME[n]||'',s:f.desc,fill:tk.slice(0,-1).concat(n).join(' ')}));}
   showSug();clearTimeout(findTimer);
   if(v.length>=2&&!hasFn){findTimer=setTimeout(async()=>{const q=cmd.value.trim();try{const d=await call('find',{q});if(cmd.value.trim()!==q)return;
     const co=(d.hits||[]).map(x=>({h:'Companies and markets',b:x.t,e:x.name,s:[x.type,x.exch].filter(Boolean).join(' · '),run:x.t+(x.type==='Equity'?' DES':' GP')}));
@@ -1267,12 +1267,13 @@ $('logo').onclick=home;
 $('look').innerHTML=Object.entries(LOOKS).map(([k,v])=>`<option value="${k}"${k===LOOK?' selected':''}>Look: ${v[0]}</option>`).join('');
 $('look').onchange=e=>{LOOK=e.target.value;try{localStorage.setItem('rt_look',LOOK);}catch(_){}savePref({look:LOOK});applyLook();if(split)views.classList.add('split');V.forEach(p=>{if(p.fn==='SETTINGS')settings();else if(p.fn!=='HELP')load(p);});tabsBar();resize();};
 (async()=>{
-  let ok_=false;for(let i=0;i<3&&!ok_;i++){try{const d=await (await fetch('/api/fn/_help')).json();d.funcs.forEach(f=>FN[f.name]=f);Object.entries(d.aliases||{}).forEach(([k,v])=>{if(FN[v]&&!FN[k])FN[k]=Object.assign({},FN[v],{alias:true});});ok_=true;}catch(e){await new Promise(z=>setTimeout(z,1500*(i+1)));}}if(!ok_){views.innerHTML=window.RT_HOSTED?'<div class="err">Could not reach the server. It may be restarting. Reload the page in a few seconds.</div>':'<div class="err">Cannot reach the terminal. Start it with start_terminal.bat, then reload this page.</div>';return;}
+  let ok_=false;for(let i=0;i<3&&!ok_;i++){try{const d=await (await fetch('/api/fn/_help')).json();d.funcs.forEach(f=>FN[f.name]=f);Object.entries(d.aliases||{}).forEach(([k,v])=>{if(FN[v]&&!FN[k])FN[k]=Object.assign({},FN[v],{alias:true});});ok_=true;}catch(e){await new Promise(z=>setTimeout(z,1500*(i+1)));}}FN.LINK=FN.LINK||{name:'LINK',ticker:false,hid:true,desc:'Link your Discord account to this one.'};FN.DISCORD=FN.DISCORD||{name:'DISCORD',ticker:false,hid:true,desc:'Owner: Discord feed status and test posts.'};
+  if(!ok_){views.innerHTML=window.RT_HOSTED?'<div class="err">Could not reach the server. It may be restarting. Reload the page in a few seconds.</div>':'<div class="err">Cannot reach the terminal. Start it with start_terminal.bat, then reload this page.</div>';return;}
   {const ICN={"users": "<path d=\"M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2\" /> <path d=\"M16 3.128a4 4 0 0 1 0 7.744\" /> <path d=\"M22 21v-2a4 4 0 0 0-3-3.87\" /> <circle cx=\"9\" cy=\"7\" r=\"4\" />", "house": "<path d=\"M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8\" /> <path d=\"M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z\" />", "trending-up": "<path d=\"M16 7h6v6\" /> <path d=\"m22 7-8.5 8.5-5-5L2 17\" />", "landmark": "<path d=\"M10 18v-7\" /> <path d=\"M11.119 2.205a2 2 0 0 1 1.762 0l7.84 3.846A.5.5 0 0 1 20.5 7h-17a.5.5 0 0 1-.22-.949z\" /> <path d=\"M14 18v-7\" /> <path d=\"M18 18v-7\" /> <path d=\"M3 22h18\" /> <path d=\"M6 18v-7\" />", "wallet": "<path d=\"M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1\" /> <path d=\"M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4\" />", "calculator": "<rect width=\"16\" height=\"20\" x=\"4\" y=\"2\" rx=\"2\" /> <line x1=\"8\" x2=\"16\" y1=\"6\" y2=\"6\" /> <line x1=\"16\" x2=\"16\" y1=\"14\" y2=\"18\" /> <path d=\"M16 10h.01\" /> <path d=\"M12 10h.01\" /> <path d=\"M8 10h.01\" /> <path d=\"M12 14h.01\" /> <path d=\"M8 14h.01\" /> <path d=\"M12 18h.01\" /> <path d=\"M8 18h.01\" />", "circle-help": "<circle cx=\"12\" cy=\"12\" r=\"10\" /> <path d=\"M9 9.5a3 2.5 0 0 1 6 0c0 2-2 2-3 3.5\" /> <path d=\"M12 17h.01\" />", "layout-grid": "<rect width=\"7\" height=\"7\" x=\"3\" y=\"3\" rx=\"1\" /> <rect width=\"7\" height=\"7\" x=\"14\" y=\"3\" rx=\"1\" /> <rect width=\"7\" height=\"7\" x=\"14\" y=\"14\" rx=\"1\" /> <rect width=\"7\" height=\"7\" x=\"3\" y=\"14\" rx=\"1\" />", "pin": "<path d=\"M12 17v5\" /> <path d=\"M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z\" />", "pin-off": "<path d=\"M12 17v5\" /> <path d=\"M15 9.34V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H7.89\" /> <path d=\"m2 2 20 20\" /> <path d=\"M9 9v1.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h11\" />", "menu": "<path d=\"M4 5h16\" /> <path d=\"M4 12h16\" /> <path d=\"M4 19h16\" />", "x": "<path d=\"M18 6 6 18\" /> <path d=\"m6 6 12 12\" />"};const GI={"Community": "users", "Markets": "trending-up", "Macro": "landmark", "Research": "search", "Portfolio": "wallet", "My stuff": "wallet", "Tools": "calculator", "Help": "circle-help"};ICN.search=ICN.search||'<path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/>';ICN.star='<path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/>';ICN["circle-help"]=ICN["circle-help"]||'';window.ICN=ICN;const sv=k=>`<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${ICN[k]||''}</svg>`;let op=['Markets'];try{op=JSON.parse(localStorage.getItem('rt_railopen')||'["Markets"]');}catch(e){}let g='<div class="rl"><div class="hm" data-run="HOME" title="Home">'+sv('house')+'<span class="lb2">Home</span></div>';window._navsv=sv;window._navgi=GI;g+='<div id="navg">'+navGroups(sv,GI)+'</div><div class="ft"><div data-run="HELP" title="Help">'+sv('circle-help')+'<span class="lb2">Help</span></div><div data-run="PAGES" title="All pages">'+sv('layout-grid')+'<span class="lb2">All pages</span></div><div class="pinb" title="Keep the menu open">'+sv('pin')+'<span class="lb2">Keep open</span></div></div></div>';$('nav').innerHTML=g;$('mnav').innerHTML=sv('menu').replace('class="ico" ','');const pb=$('nav').querySelector('.pinb');const pl=()=>{const on=document.body.classList.contains('pin');pb.querySelector('.lb2').textContent=on?'Let it shrink':'Keep open';pb.querySelector('svg').innerHTML=ICN[on?'pin-off':'pin'];};pl();pb.onclick=()=>{document.body.classList.toggle('pin');try{localStorage.setItem('rt_pin',document.body.classList.contains('pin')?'1':'0');}catch(e){}pl();};$('mnav').onclick=()=>document.body.classList.toggle('navopen');document.addEventListener('click',e=>{if(!document.body.classList.contains('navopen'))return;if(e.target.closest('#mnav,.mtab'))return;if(!e.target.closest('nav')||e.target.closest('nav .i,nav .hm,nav .ft>div[data-run]'))document.body.classList.remove('navopen');});}
   await loadPrefs();navRebuild();
   const q=new URLSearchParams(location.search).get('q');
   let ws=null;try{ws=JSON.parse(localStorage.getItem('rt_ws3')||'null');}catch(e){}
-  if(q){const parts=q.split(';').slice(0,2).map(c=>[c,safeCmd(c)]);if(parts.length>1){split=true;views.classList.add('split');}parts.forEach(([c,sc])=>{if(sc===c.trim().toUpperCase().replace(/\s+/g,' '))run(c);else{if(sc)run(sc);cmd.value=c.slice(0,120);}});history.replaceState(null,'',location.pathname);}
+  if(q){const parts=q.split(';').slice(0,2).map(c=>[c,safeCmd(c)]);if(parts.length>1){split=true;views.classList.add('split');}parts.forEach(([c,sc])=>{if(sc===c.trim().toUpperCase().replace(/\s+/g,' '))run(c);else{if(sc)run(sc);if(!/^\s*(LINK|DISCORD)\b/i.test(c))cmd.value=c.slice(0,120);}});history.replaceState(null,'',location.pathname);}
   else if(PREFS.start&&PREFS.start!=='last'){if(PREFS.start==='HOME')home();else run(PREFS.start);}
   else if(ws&&ws.views&&ws.views.length){ctxType=ws.ctxType||'';if(ws.ctx)setCtx(ws.ctx);if(ws.split&&ws.views.length===2){split=true;views.classList.add('split');}
     ws.views.forEach(p=>{if(FN[p.fn])open(p.fn,p.t,p.a,p.params);});}
@@ -1576,7 +1577,7 @@ body.m2 .m2last.show~.m2fab,body.m2.haslast .m2fab{bottom:calc(146px + env(safe-
 .m2rows:not(.edit) .m2row .m2grip{display:none}
 .mcards.mrows{gap:0;margin:4px 2px 10px}
 .mrw{border-bottom:1px solid #262b3d}.mrw .mr1{display:flex;align-items:center;gap:10px;padding:13px 0;min-height:44px}.mrw.can .mr1{cursor:pointer}.mrw.can .mr1:active{opacity:.7}
-.mrw .ml{flex:1;min-width:0}.mrw .ml b{display:block;font-size:16px;font-weight:600;color:#f2f4f8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.mrw .ml b *{color:inherit!important;font-weight:inherit}
+.mrw .ml{flex:1;min-width:0}.mrw .ml b{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;font-size:16px;font-weight:600;color:#f2f4f8;overflow:hidden;overflow-wrap:anywhere}.mrw.open .ml b{-webkit-line-clamp:unset}.mrw.open .ml small{white-space:normal}.mrw .ml b *{color:inherit!important;font-weight:inherit}
 .mrw .ml small{display:block;font-size:13px;color:#9aa3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
 .mrw .r{flex:0 0 auto;max-width:58%;display:flex;flex-direction:column;align-items:flex-end;gap:4px;text-align:right}
 .mrw .l1{white-space:nowrap}.mrw .l1 small{font-size:11.5px;color:#9aa3b8;margin-right:6px}.mrw .l1 b{font-size:16px;font-weight:600;color:#f2f4f8;font-variant-numeric:tabular-nums}
@@ -1784,7 +1785,7 @@ async function tradeGo(){const el=sheetEl.querySelector('#sh_trade'),msg=el.quer
   if(!(n>0)){show('Enter how many shares first.',false);return;}
   const go=el.querySelector('#sh_go');go.disabled=true;let d;try{d=await call('paper',{a:`${tside} ${M2.t} ${n}`});}catch(e){d={error:String(e)};}go.disabled=false;
   if(!d||d.error){show(String(d&&d.error||'That did not go through.').replace(/^\w+Error:\s*/,''),false);return;}
-  const m=(d.msg||(d.notes||[])[0]||'Order placed.');show(m,!/not |could|closed|enough|only/i.test(m));sheetLoad(M2.t);}
+  const m=(d.msg||(d.notes||[])[0]||'Order placed.');show(m,true);sheetLoad(M2.t);}
 
 // ----- small action sheet (add a stock, post an idea, quick buy)
 let actEl=null,actCfg=null;
@@ -1801,6 +1802,7 @@ async function actGo(){const v={};actCfg.fields.forEach(f=>{v[f.id]=f.pills?actE
   const go=actEl.querySelector('.go');go.disabled=true;let r;try{r=await actCfg.run(v);}catch(e){r={error:String(e&&e.message||e)};}go.disabled=false;
   if(r&&r.error){show(String(r.error).replace(/^\w+Error:\s*/,''),false);return;}actClose();if(r&&r.toast)toast(r.toast);if(actCfg.done)actCfg.done();}
 const need=(c,m)=>{if(!c)throw new Error(m);};
+const errMsg=d=>String(d.error).replace(/^\w+Error:\s*/,'');
 
 // ----- Trade tab
 async function trade(seg){seg=seg||M2.tseg||'Positions';M2.tseg=seg;setTab('Trade',false);V.forEach(x=>x.el.remove());V=[];
@@ -1848,7 +1850,8 @@ async function comm(seg){seg=seg||M2.cseg||'Ideas';M2.cseg=seg;setTab('Community
 function ideaSheet(){if(M2.cf&&M2.cf.signed===false){location.href='/login';return;}
   actOpen({title:'Post an idea',desc:'Your call is saved with today\'s price, so everyone can see how it does.',go:'Post idea',
   fields:[{id:'t',label:'Ticker',ph:'NVDA',caps:1},{id:'v',label:'Your view',pills:[['BULL','Bullish'],['BEAR','Bearish'],['WATCH','Watching']]},{id:'x',label:'Your reason (20 to 600 characters)',area:1,ph:'Why this stock, in a sentence or two'}],
-  run:async v=>{need(v.t,'Type a ticker first.');need(v.x.length>=20,'Write at least 20 characters for your reason.');const a=`POST ${v.t.toUpperCase()} ${v.v} ${v.x}`;const d=await call('ideas',{a,raw:a});if(d.error)return d;return {toast:'Idea posted'};},done:()=>comm('Ideas')});}
+  run:async v=>{need(v.t,'Type a ticker first.');need(v.x.length>=20,'Write at least 20 characters for your reason.');const pn=actEl.querySelector('#ac_pn');if(pn){need(pn.value.trim(),'Type a public name first.');const r=await call('paper',{a:'NAME '+pn.value.trim(),raw:'NAME '+pn.value.trim()});if(r.error)return r;pn.previousElementSibling.remove();pn.remove();}
+    const a=`POST ${v.t.toUpperCase()} ${v.v} ${v.x}`;const d=await call('ideas',{a,raw:a});if(d.error&&/public name/i.test(d.error)){actEl.querySelector('.go').insertAdjacentHTML('beforebegin','<label for="ac_pn">Public name (shown on your ideas)</label><input id="ac_pn" autocomplete="off" placeholder="3 to 20 letters or numbers">');return {error:'Add a public name below, then tap Post idea again.'};}if(d.error)return d;return {toast:'Idea posted'};},done:()=>comm('Ideas')});}
 function wlAdd(){actOpen({title:'Add to your watchlist',desc:'Type a ticker. It shows on Home and in the price strip.',go:'Add',fields:[{id:'t',label:'Ticker',ph:'NVDA',caps:1}],
   run:async v=>{need(v.t,'Type a ticker first.');const d=await call('wl',{a:'ADD '+v.t.toUpperCase()});if(d.error)return d;return {toast:v.t.toUpperCase()+' added'};},done:()=>home()});}
 
@@ -1936,17 +1939,26 @@ function install(){
       if(k==='name')return actOpen({title:'Pick your public name',desc:'Shown on the leaderboard and on ideas you post.',go:'Save',fields:[{id:'n',label:'Name',ph:'3 to 20 letters or numbers'}],run:async v=>{need(v.n,'Type a name first.');const d=await call('paper',{a:'NAME '+v.n,raw:'NAME '+v.n});if(d.error)return d;return {toast:(d.notes||[])[0]||'Saved'};},done:()=>trade()});}
     const ts=e.target.closest('[data-m2tseg]');if(ts){trade(ts.dataset.m2tseg);return;}
     const cs=e.target.closest('[data-m2cseg]');if(cs){comm(cs.dataset.m2cseg);return;}
-    const cx=e.target.closest('[data-m2cancel]');if(cx){e.stopPropagation();call('paper',{a:'CANCEL '+cx.dataset.m2cancel}).then(()=>{toast('Order cancelled');trade('Orders');});return;}
-    const rm=e.target.closest('[data-m2rm]');if(rm){e.stopPropagation();const t=rm.dataset.m2rm;call('wl',{a:'DEL '+t}).then(()=>{rm.closest('.m2row').remove();M2.wl=(M2.wl||[]).filter(x=>x!==t);toast(t+' removed');});return;}
+    const cx=e.target.closest('[data-m2cancel]');if(cx){e.stopPropagation();call('paper',{a:'CANCEL '+cx.dataset.m2cancel}).then(d=>{toast(d&&d.error?errMsg(d):'Order cancelled');trade('Orders');});return;}
+    const rm=e.target.closest('[data-m2rm]');if(rm){e.stopPropagation();const t=rm.dataset.m2rm;call('wl',{a:'DEL '+t}).then(d=>{if(d&&d.error){toast(errMsg(d));return;}rm.closest('.m2row').remove();M2.wl=(M2.wl||[]).filter(x=>x!==t);toast(t+' removed');});return;}
     const lk=e.target.closest('[data-m2like]');if(lk){e.stopPropagation();if(lk.disabled)return;call('ideas',{a:'LIKE '+lk.dataset.m2like}).then(d=>{if(d&&d.error){toast(String(d.error).replace(/^\w+Error:\s*/,''));return;}const on=lk.classList.toggle('on'),sp=lk.querySelector('span');sp.textContent=Math.max(0,(parseInt(sp.textContent)||0)+(on?1:-1));});return;}
     const rp=e.target.closest('[data-m2rep]');if(rp){e.stopPropagation();call('ideas',{a:'REPORT '+rp.dataset.m2rep}).then(d=>toast(d&&d.error?String(d.error).replace(/^\w+Error:\s*/,''):'Reported. Thanks.'));return;}
-    const dl=e.target.closest('[data-m2del]');if(dl){e.stopPropagation();call('ideas',{a:'DEL '+dl.dataset.m2del}).then(()=>{dl.closest('.m2idea').remove();toast('Deleted');});return;}
+    const dl=e.target.closest('[data-m2del]');if(dl){e.stopPropagation();if(!confirm('Delete this idea? This cannot be undone.'))return;call('ideas',{a:'DEL '+dl.dataset.m2del}).then(d=>{if(d&&d.error){toast(errMsg(d));return;}dl.closest('.m2idea').remove();toast('Deleted');});return;}
     const n=e.target.closest('body.m2 .pbody>.note:not(.warn)');if(n)n.classList.toggle('open');
     const m=document.getElementById('sh_menu');if(m&&!e.target.closest('#sh_dots'))m.classList.remove('open');},true);
   addEventListener('keydown',e=>{if(e.key==='Escape')sheetClose();});
   window.m2Apply=function(){const on=m2on();document.body.classList.toggle('m2',on);if(on){buildTabs();if(document.querySelector('#views .vhome:not(.m2home)'))home();}};
   window.sheetOpen=sheetOpen;window.m2Markets=markets;window.m2Trade=trade;window.m2Comm=comm;
   m2Apply();
+  // Turning the phone (or resizing across 820px) swaps between the two layouts without a reload.
+  let was=m2on(),rz=0,tab='';
+  addEventListener('resize',()=>{clearTimeout(rz);rz=setTimeout(()=>{const on=m2on();if(on===was)return;was=on;
+    if(!on){tab=document.body.dataset.m2tab||'';sheetClose(true);document.documentElement.style.overflow='';document.body.classList.remove('sheeton','navopen');
+      ['m2act','m2hub','m2pg'].forEach(id=>{const e=document.getElementById(id);if(e)e.classList.remove('open');});}
+    m2Apply();
+    if(!V.length){if(on&&tab==='Markets')markets();else if(on&&tab==='Trade')trade();else if(on&&tab==='Community')comm();else home();}
+    else{V.forEach(p=>{if(p.fn!=='SETTINGS'&&p.fn!=='HELP')load(p);});if(on&&V.length&&V[V.length-1].fn==='GP'){setTab('Markets',true);document.body.dataset.m2fn='GP';chartBars();}}
+    tabsBar();},250);});
   // the switch follows the account: pick it up once prefs have loaded
   let n=0;const iv=setInterval(()=>{n++;if(typeof PREFS!=='undefined'&&PREFS.phone2&&PREFS.phone2!==lsGet('rt_m2')){lsSet('rt_m2',PREFS.phone2);clearInterval(iv);location.reload();}if(n>8)clearInterval(iv);},700);}
 install();

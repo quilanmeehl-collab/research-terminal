@@ -607,7 +607,8 @@ async def discord_interactions(request: Request):
         except Exception as e:
             F.loop_log("discord command", e)
             return {"content": "Something went wrong. Try again in a minute.", "allowed_mentions": {"parse": []}}
-    if name != "ideas":   # quick file reads: answer straight away (so private replies stay private)
+    ticker = str(opts.get("ticker") or "").upper().strip().lstrip("$")
+    if name != "ideas" or not F.ok_ticker_text(ticker):   # quick file reads and mistakes: answer straight away (so private replies stay private)
         return JSONResponse({"type": 4, "data": await run_in_threadpool(answer)})
     token = d.get("token", "")
 

@@ -7522,6 +7522,7 @@ def filter_page(t="", a="", raw="", **kw):
 
 # ------------------------------------------------------------------ WHATSNEW: release notes shown once after an update
 CHANGELOG = [
+    ["0.18.10", "2026-12-21", [("Bug fixes", "The Discord link page opens. Changing Look or Menu on a phone keeps the new layout, and turning the phone no longer breaks it. The Phone layout setting no longer empties itself. Paper orders placed after hours show as successful. You can pick a public name while posting an idea, deleting an idea asks first, and long row names wrap.")]],
     ["0.18.9", "2026-12-21", [("Discord commands", "In servers with Giggy's Terminal bot: /leaderboard, /rank (a trader's rank and return), /ideas (the most-liked ideas on a stock) and /link (ties your Discord to your account so /rank shows you).", "LINK")]],
     ["0.18.8", "2026-12-21", [("Readable dropdowns", "Dropdown lists (like the Look picker) showed light text on a white list on some computers. They now use the site's own dark colors.", "")]],
     ["0.18.7", "2026-12-21", [("Daily Discord update", "The Discord feed is now one post each trading day after the close: the top of the paper leaderboard and the ideas members liked most. An idea needs at least 3 likes to be shared.", "")]],
