@@ -7122,6 +7122,7 @@ def filter_page(t="", a="", raw="", **kw):
 
 # ------------------------------------------------------------------ WHATSNEW: release notes shown once after an update
 CHANGELOG = [
+    ["0.17.14", "2026-12-20", [("Clearer page labels after hours", "On a stock page outside regular hours, the label in the title bar now shows the session pill (like the moon for Overnight) and says the price is the last close, instead of \"updated 0s ago\".", "")]],
     ["0.17.13", "2026-12-20", [("Market session at a glance", "A small pill shows whether US stocks are in Market open, Pre-market, After hours, Overnight or Market closed. On a stock, outside regular hours you also see the last close time, the after-hours or pre-market price, and how Nasdaq futures are moving right now.", "AAPL DES")]],
     ["0.17.12", "2026-12-20", [("A home page that changes every day", "Home now opens with how the market is doing today, your paper account and leaderboard rank, your next lesson with your streak, and the top member idea this week. Tap any card to jump in.", "HOME"),
                                ("Smoother and calmer", "Buttons press and spring back, the highlight slides between tabs, prices flash green or red when they change, and pages show a soft outline while they load instead of a blank box. If your device has Reduce Motion on, all of it turns off.", "")]],

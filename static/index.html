@@ -346,6 +346,8 @@ body.paper .s-open{color:#1a7f45}body.paper .s-pre,body.paper .s-post{color:#8a5
 .sx{display:flex;flex-wrap:wrap;gap:4px 18px;font-size:12.5px;color:var(--dim);margin:4px 0 2px}.sx:empty{display:none}.sx b{color:var(--text);font-weight:600}
 .sx .nqf{cursor:pointer}.sx .nqf:hover{color:var(--text)}
 @media(max-width:820px){#sesspill{padding-left:8px}.spill{font-size:11px;padding:2px 8px}.sx{font-size:12px;gap:2px 12px}}
+.fresh.sess{display:inline-flex!important;align-items:center;gap:8px;cursor:default}.fresh.sess .spill{font-size:11px;padding:2px 9px}
+@media(max-width:820px){.fresh.sess .fw{display:none}}
 </style>
 </head>
 <body>
@@ -964,7 +966,10 @@ function fresh(p){const el=p.el&&p.el.querySelector('.fresh');if(!el)return;if(!
   else if(k==='fut'){if(futOpen()){cls='old';txt='Delayed 10 to 15 min · updated '+age;tip='Free futures prices from Yahoo run about 10 to 15 minutes behind the exchange.';}else{txt='Futures closed · updated '+age;}}
   else if(k==='crypto'){cls=s_<180?'live':'old';txt=(s_<180?'Live':'Delayed')+' · '+age;tip='Crypto trades around the clock.';}
   else if(k==='fx'){if(fxOpen()){cls=s_<300?'live':'old';txt=(s_<300?'Live':'Delayed')+' · '+age;}else txt='Currency markets closed · updated '+age;}
-  else if(!stockOpen){txt=(k==='stock'&&SESS_T[SESS]&&SESS!=='open'?SESS_T[SESS][0]:'Market closed')+' · updated '+age;}
+  else if(!stockOpen&&k==='stock'&&SESS_T[SESS]&&SESS!=='open'){
+    el.className='fresh sess';el.innerHTML=sessPill(SESS)+'<span class="fw">'+(SESS==='pre'?'Price is the last close. Pre-market price is in the header.':SESS==='post'?'Price is today\'s close. After-hours price is in the header.':'Showing the last close. Prices update at 4 am Eastern.')+'</span>';
+    el.style.display='';el.title=SESS_T[SESS][1];return;}
+  else if(!stockOpen){txt='Market closed · updated '+age;}
   else if(k==='index'){cls='old';txt='Delayed a few min · updated '+age;tip='Free index levels can run a few minutes behind.';}
   else if(s_<180){cls='live';txt='Live · '+age;}else{cls='old';txt='Delayed · '+age;}
   el.className='fresh '+cls;el.innerHTML='<span class="dot"></span>'+esc(txt);el.style.display='';
