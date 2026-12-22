@@ -733,7 +733,8 @@ async function load(p){p.busy=true;setTimeout(()=>{p.busy=false;},20000);
   body.innerHTML=h;
   const touch=matchMedia('(pointer: coarse)').matches||innerWidth<=820;
   (p.lw||[]).forEach(c=>{try{c.remove();}catch(e){}});p.lw=[];
-  charts.forEach(([id,b])=>{if(b.kind==='price'&&window.LightweightCharts){try{p.lw.push(lwChart(id,b));return;}catch(e){console.log('lw failed',e);}}
+  charts.forEach(([id,b])=>{if(!document.getElementById(id))return;   // the page was left before its charts were drawn
+    if(b.kind==='price'&&window.LightweightCharts){try{p.lw.push(lwChart(id,b));return;}catch(e){console.log('lw failed',e);}}
     if(b.kind==='heat'){heatPlot(id,b);return;}
     let L=layout(recolor(b.layout),b.h||320);
     if(touch){L={...L,dragmode:false,xaxis:{...(L.xaxis||{}),fixedrange:true},yaxis:{...(L.yaxis||{}),fixedrange:true}};if(L.yaxis2)L.yaxis2={...L.yaxis2,fixedrange:true};if(L.yaxis3)L.yaxis3={...L.yaxis3,fixedrange:true};}
@@ -748,15 +749,17 @@ const LABEL={IS:'Income statement',BS:'Balance sheet',CF:'Cash flow',ANNUAL:'Yea
   BUS:'Business',RISK:'Risk factors',MDA:'Management discussion',GAINERS:'Top gainers',LOSERS:'Top losers',ACTIVE:'Most active',VALUE:'Cheap large caps',GARP:'Growth at a fair price',
   TECHGROWTH:'Tech growth',SMALLCAP:'Small caps',SHORTED:'Most shorted',SMALLGAIN:'Small-cap gainers',ALL:'All'};
 const RUNLABEL={'ALRT TEST':'Send a test alert to my phone','ALRT CLEAR':'Clear triggered alerts','WL RESET':'Reset to default list','ALRT DIGEST TEST':'Send me a digest now','ALRT DIGEST OFF':'Turn the digest off'};
+// Home is two blocks on a computer (the daily part and the cards), so take away both before another page opens.
+function clearHome(){views.querySelectorAll('.home,.htop').forEach(x=>x.remove());}
 function open(fn,t,a,params,raw){
   params=params||{};if(fn==='GP'&&PREFS.chart_add&&!params.add&&!/\b(AVERAGES|BANDS|VWAP|MACD|EARNINGS)\b/i.test(a||''))params.add=PREFS.chart_add;if(fn==='GP'&&PREFS.chart_ind&&!params.ind&&!params.add&&!/\b(AVERAGES|BANDS|VWAP|MACD|EARNINGS|SMA|EMA|RSI|STOCH|ATR|OBV|BB|VOL|EARN)\b/i.test(a||''))params.ind=PREFS.chart_ind;
   const p={fn,t:t||'',a:a||'',params,raw:raw||''};mk(p);
-  views.querySelector('.home')?.remove();
+  clearHome();
   if(split&&V.length===2){const old=V[1];old.el.replaceWith(p.el);V[1]=p;}
   else if(split&&V.length===1){views.appendChild(p.el);V.push(p);}
   else{V.forEach(x=>x.el.remove());V=[p];views.appendChild(p.el);}
   load(p);window.scrollTo({top:0});}
-function toggleSplit(){split=!split;views.classList.toggle('split',split);
+function toggleSplit(){split=!split;views.classList.toggle('split',split);if(split)clearHome();
   if(split&&V.length===1){const cur=V[0];const left={fn:ctx&&cur.fn!=='GP'?'GP':'MKT',t:ctx,a:'',params:{},raw:''};mk(left);views.insertBefore(left.el,cur.el);V=[left,cur];load(left);}
   if(!split&&V.length===2){V[0].el.remove();V=[V[1]];}
   tabsBar();save();resize();}
@@ -766,7 +769,7 @@ function home(){V.forEach(x=>x.el.remove());V=[];views.classList.remove('split')
     ['ECO','Economy','Fed funds, inflation, jobs. The numbers that move the Nasdaq.'],['YCRV','Interest rates','The Treasury yield curve and how it has shifted.'],
     ['PORT','My portfolio','Value, profit and loss, risk, and how concentrated you are.'],['ALRT','Price alerts','Get a push on your phone when a price level is hit.'],
     ['HELP','New here? Read the guide','A short walkthrough of every screen, in plain English. Type /help any time.']];
-  views.innerHTML=`<div style="grid-column:1/-1">${todayShell()}</div><div class="home" style="grid-column:1/-1">${cards.map(c=>`<div class="card" data-run="${c[0]}"><b>${c[1]}</b><span>${c[2]}</span></div>`).join('')}</div>`;
+  views.innerHTML=`<div class="htop" style="grid-column:1/-1">${todayShell()}</div><div class="home" style="grid-column:1/-1">${cards.map(c=>`<div class="card" data-run="${c[0]}"><b>${c[1]}</b><span>${c[2]}</span></div>`).join('')}</div>`;
   fillToday(views.querySelector('.today'));
   const p={fn:'MKT',t:'',a:'',params:{},raw:'',home:true};mk(p);views.appendChild(p.el);V=[p];load(p);tabsBar();}
 // ---------- Phone home: a start-here checklist for new people (until its 3 steps are done), then big tiles for what members come for
@@ -895,7 +898,7 @@ function phoneHelp(){const p={fn:'HELP',t:'',a:'',params:{}};mk(p);V.forEach(x=>
    ${q('Is the price live?','The dot next to a page title says it: Live, Delayed (futures run 10 to 15 minutes behind) or Market closed. Charts and quotes refresh every minute while the market is open.','')}
    ${q('Alerts','Price alerts go to your phone through the free ntfy app. Settings shows your private channel name and how to subscribe.','ALRT|Open alerts')}
    <p class="dim" style="margin:14px 2px">Research and education only, not financial advice. On a computer, Help has the full guide with every page.</p></div>`;}
-function help(){if(innerWidth<=820)return phoneHelp();const p={fn:'HELP',t:'',a:'',params:{}};mk(p);views.querySelector('.home')?.remove();V.forEach(x=>x.el.remove());V=[p];split=false;views.classList.remove('split');views.appendChild(p.el);
+function help(){if(innerWidth<=820)return phoneHelp();const p={fn:'HELP',t:'',a:'',params:{}};mk(p);clearHome();V.forEach(x=>x.el.remove());V=[p];split=false;views.classList.remove('split');views.appendChild(p.el);
   const T_=/^[A-Z0-9.^=&\/-]{1,20}$/.test(ctx||'')?ctx:'AAPL';const row=(a,b,c)=>`<tr><td>${a}</td><td>${b}</td><td class="try" data-run="${esc(c)}">try it</td></tr>`;
   const g=(a,b)=>`<tr><td>${a}</td><td>${b}</td></tr>`;
   p.el.querySelector('.pbody').innerHTML=`<div class="guide">
@@ -1073,7 +1076,7 @@ async function shareDiscord(p,btn){const note=prompt('Post this to the Discord s
   let d={};try{const r=await fetch('/api/share/discord',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({title:p.el.querySelector('.t').textContent,cmd,note,image:await panelImage(p)})});d=await r.json().catch(()=>({}));}catch(e){d={error:'Could not reach the server.'};}
   btn.textContent=d.ok?'Posted':'Not posted';if(d.error)alert(d.error);setTimeout(()=>btn.textContent='Discord',2000);}
 function doneSettings(){const pv=window.__prevViews||[];V.forEach(x=>x.el.remove());V=[];if(!pv.length)return home();open(pv[0].fn,pv[0].t,pv[0].a,pv[0].params||{});}
-function settings(){if(V.length===1&&V[0].fn==='SETTINGS')return;window.__prevViews=V.filter(x=>x.fn!=='SETTINGS'&&!x.home).map(x=>({fn:x.fn,t:x.t,a:x.a,params:x.params}));const p={fn:'SETTINGS',t:'',a:'',params:{}};mk(p);views.querySelector('.home')?.remove();V.forEach(x=>x.el.remove());V=[p];split=false;views.classList.remove('split');views.appendChild(p.el);
+function settings(){if(V.length===1&&V[0].fn==='SETTINGS')return;window.__prevViews=V.filter(x=>x.fn!=='SETTINGS'&&!x.home).map(x=>({fn:x.fn,t:x.t,a:x.a,params:x.params}));const p={fn:'SETTINGS',t:'',a:'',params:{}};mk(p);clearHome();V.forEach(x=>x.el.remove());V=[p];split=false;views.classList.remove('split');views.appendChild(p.el);
   p.el.querySelector('.t').textContent='Settings';p.el.querySelector('.sub').textContent='';p.el.querySelector('[data-a="r"]').style.display='none';
   const opt=(list,cur)=>list.map(([v,n])=>`<option value="${esc(v)}"${v===cur?' selected':''}>${esc(n)}</option>`).join('');
   const starts=[['last','Where I left off'],['HOME','Home screen'],['MKT','Market overview'],['PORT','My portfolio'],['WL','Watchlist'],['CAL','Calendar'],['ROT','Sector rotation']];
