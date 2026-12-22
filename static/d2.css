@@ -296,6 +296,11 @@ body.d2 .kpi{background:var(--card);border:0;border-radius:14px;box-shadow:none;
 body.d2 .gl{text-decoration-color:var(--ln3)}
 body.d2 .btitle{margin:22px 0 8px;font-size:14px;font-weight:600}
 body.d2 table{font-size:14px;border-collapse:separate;border-spacing:0}body.d2 th,body.d2 td{padding:9px 12px;border-bottom:1px solid var(--ln2);transition:background .15s}body.d2 th{position:static;background:none;font-size:12.5px;font-weight:500;color:var(--dim)}body.d2 tr.click:hover td{background:var(--card)}body.d2 tr:last-child td{border-bottom:0}
+/* tables that do not fit their box (see fitPage in d2.js): tighter, then wrapped, and a soft edge where there is more to the right */
+body.d2 .tw.f1 th,body.d2 .tw.f1 td{padding-left:7px;padding-right:7px}body.d2 .tw.f1 table{font-size:13px}body.d2 .tw.f1 th{font-size:12px}
+body.d2 .tw.f2 th{white-space:normal;vertical-align:bottom;line-height:1.25}body.d2 .tw.f2 td.l{white-space:normal;min-width:96px}
+body.d2 .tw.fm:not(.end){-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 36px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 36px),transparent)}
+body.d2 .g.one{grid-template-columns:minmax(0,1fr)}
 body.d2 .cmd{color:var(--text);font-weight:600}body.d2 tr.abs td{color:var(--amber)}
 body.d2 .tabsrow{gap:8px 20px;margin:0 0 14px}body.d2 .tabs{gap:6px;margin-bottom:12px}
 body.d2 .tab{height:30px;padding:0 12px;border:0;border-radius:999px;font-size:13px;font-weight:500;color:var(--mid);background:var(--chip);display:inline-flex;align-items:center}body.d2 .tab:hover{color:var(--text);background:var(--selt)}body.d2 .tab.on{color:var(--bg);background:var(--text)}
@@ -318,7 +323,10 @@ body.d2 .skel .sk{background:linear-gradient(90deg,var(--card),var(--selr) 40%,v
 body.d2 .lwhint{color:var(--faint)}
 @media (max-width:1180px){body.d2 .own,body.d2 .mk2{gap:24px}body.d2 #d2head{gap:14px;padding:8px 18px 0}body.d2 .search{width:210px}body.d2 #d2head .ex{display:none}body.d2 .feed{grid-template-columns:1fr}body.d2 #d2tabs .t{padding:0 9px}}
 /* two cards side by side only where there is room for two: it depends on what is folded, not on the window */
-body.d2 #d2sc{container:pg/inline-size}@container pg (max-width:640px){body.d2 .sum .two,body.d2 .d2home .two,body.d2 .own,body.d2 .mk2{grid-template-columns:minmax(0,1fr)}body.d2 .idx{grid-template-columns:repeat(2,minmax(0,1fr))}body.d2 .idx.sm{grid-template-columns:repeat(3,minmax(0,1fr))}}
+body.d2 #d2sc{container:pg/inline-size}
+/* the bar under the chart stays on one row on smaller screens */
+@container pg (max-width:985px){body.d2 .gpb{padding:8px 16px}body.d2 .gpb .rgb .t{min-width:41px;padding:0 5px}}@container pg (max-width:888px){body.d2 .gpb .rs{display:none}body.d2 .gpb .seg .t{padding:0 7px}}@container pg (max-width:800px){body.d2 .gpb .rgb .t{min-width:36px;padding:0 3px}}
+@container pg (max-width:640px){body.d2 .sum .two,body.d2 .d2home .two,body.d2 .own,body.d2 .mk2{grid-template-columns:minmax(0,1fr)}body.d2 .idx{grid-template-columns:repeat(2,minmax(0,1fr))}body.d2 .idx.sm{grid-template-columns:repeat(3,minmax(0,1fr))}}
 body.d2 .dp>div{container:dp/inline-size}@container dp (max-width:300px){body.d2 .dw>svg{display:none}body.d2 .dw>b{flex:1;width:auto}}@container dp (max-width:222px){body.d2 .dw>span{display:none}}@container dp (max-width:252px){body.d2 .dbs{flex-wrap:wrap}body.d2 .dp .brs{gap:6px}body.d2 .dp .brs .c{min-width:0}body.d2 .dbs .bs{flex:1 0 100%!important}}
 /* a phone turned sideways, or a very low window: only what matters stays, and a chart gets the whole screen */
 body.d2.short #crawl,body.d2.short #d2sess,body.d2.short #d2wide,body.d2.short #d2rail .sm,body.d2.short #d2rail .fo,body.d2.short .logo,body.d2.short #d2list,body.d2.short #d2head .sb{display:none!important}

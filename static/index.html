@@ -198,7 +198,7 @@ body.paper .imp-h{color:#b3261e}body.paper .imp-m{color:#a55a00}body.paper .imp-
   .sh{gap:6px 10px}.sh .nm{font-size:17px!important}.sh .px{font-size:17px!important;margin-left:0}.sh .tk{flex-basis:100%;order:3}
   .stabs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.stabs::-webkit-scrollbar{display:none}.stab.r{display:none}
   #views,#views.split{grid-template-columns:1fr!important}#views.split .panel{max-height:none}
-  .kpis{grid-template-columns:repeat(2,1fr)!important}.g{grid-template-columns:1fr}
+  .kpis{grid-template-columns:repeat(2,1fr)!important}.kpis>.kpi:last-child:nth-child(odd){grid-column:1/-1}.g{grid-template-columns:1fr}
   .tabsrow{gap:6px}.tabs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;max-width:100%}.tabs::-webkit-scrollbar{display:none}.tab{white-space:nowrap}
   .form label{flex:1 1 100%}.form .btn{width:100%}.form input{font-size:16px}
   .home{grid-template-columns:1fr 1fr!important}.card{padding:10px 12px}.card span{display:none}
@@ -1360,7 +1360,8 @@ const TB={};
 function csv(id){const b=TB[id];if(!b)return;const q=v=>{if(v==null)return '';v=String(v);if(/\|/.test(v)&&/^[^|]*\|[A-Z0-9 =^.-]+$/.test(v))v=v.split('|')[0];return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;};
   const cols=b.cols.filter(c=>c.fmt!=='cmdbtn'&&c.fmt!=='link');const out=[cols.map(c=>q(c.label||c.k)).join(',')].concat(b.rows.map(r=>cols.map(c=>q(typeof r[c.k]==='number'?Math.round(r[c.k]*10000)/10000:r[c.k])).join(',')));
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([out.join('\n')],{type:'text/csv'}));a.download=((b.title||'table').replace(/[^A-Za-z0-9]+/g,'_').slice(0,40)||'table')+'.csv';document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},500);}
-function showNew(rel,ver){const m=document.createElement('div');m.className='modal';m.innerHTML=`<div class="mbox"><div class="mh">What's new<span class="mx" data-close="1">Close</span></div><div class="mb">${rel.items.map(i=>`<div class="mi"><div><b>${esc(i.title)}</b><div class="dim">${esc(i.text)}</div></div>${i.cmd?`<span class="mini" data-run="${esc(i.cmd)}" data-close="1">try it</span>`:''}</div>`).join('')}</div><div class="mf"><span class="dim">Version ${esc(ver)}. Find this again under Help.</span><button class="btn" data-close="1">Got it</button></div></div>`;
+function showNew(rel,ver){const ph=i=>/phone/i.test(i.title+i.text)?0:1,its=IW<=820?[...rel.items].sort((a,b)=>ph(a)-ph(b)):rel.items;   // on a phone, what changed on phones comes first
+  const m=document.createElement('div');m.className='modal';m.innerHTML=`<div class="mbox"><div class="mh">What's new<span class="mx" data-close="1">Close</span></div><div class="mb">${its.map(i=>`<div class="mi"><div><b>${esc(i.title)}</b><div class="dim">${esc(i.text)}</div></div>${i.cmd?`<span class="mini" data-run="${esc(i.cmd)}" data-close="1">try it</span>`:''}</div>`).join('')}</div><div class="mf"><span class="dim">Version ${esc(ver)}. Find this again under Help.</span><button class="btn" data-close="1">Got it</button></div></div>`;
   m.addEventListener('click',e=>{if(e.target===m||e.target.closest('[data-close]')){try{localStorage.setItem('rt_seen',ver);}catch(_){}setTimeout(()=>m.remove(),0);}});document.body.appendChild(m);}
 // It waits its turn: never over an open stock, an order, a menu or a search that somebody already started.
 const midway=()=>document.hidden||document.activeElement===cmd||/\b(sheeton|navopen)\b/.test(document.body.className)||!!document.querySelector('.modal,.tourx,.pal,.indpick,#m2act.open,#m2pg.open,#m2hub.open,#d2tk.on,#d2pop.on');
