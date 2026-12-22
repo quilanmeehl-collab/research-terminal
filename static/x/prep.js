@@ -149,10 +149,10 @@ function halts(b){
   const h=b.halts,src=`<a href="${esc(h.url)}" target="_blank" rel="noopener noreferrer">Nasdaq Trader</a>`;
   if(h.down)return `<div class="pb-hd"><h3>Trading halts</h3></div><p class="pb-empty">The halt list is not available right now. See ${src}.</p>`;
   if(!h.rows.length)return '';
-  const day=d=>String(d).replace(/\/\d{4}$/,''),t=x=>String(x).split('.')[0];
+  const day=d=>{const m=String(d).split('/');return m.length>1?['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][m[0]-1]+' '+ +m[1]:String(d);},t=x=>{const m=/^(\d\d):(\d\d)/.exec(x||'');return m?`${(+m[1]+11)%12+1}:${m[2]} ${+m[1]<12?'AM':'PM'}`:'';};
   return `<div class="pb-hd"><h3>Trading halts</h3><span>as of ${esc(h.asof)}</span></div><p class="pb-say">A halt is a stop in trading ordered by an exchange. Times are Eastern.</p>`+
     h.rows.map(r=>{const back=r.rt||r.rq;return `<div class="pb-halt"><button class="pb-tk${r.me?' pb-me':''}" ${run(r.t)}>${esc(r.t)}</button><span>${esc(r.why||'Halt code '+r.code)}<small>${r.why&&r.code?`Code ${esc(r.code)}. `:''}${esc(r.n)}${r.m?', '+esc(r.m):''}</small></span>`+
-      `<span class="pb-st ${r.on?'dn':'dim'}">${r.on?'Halted':'Resumed'}<small>${r.on?`since ${r.today?'':esc(day(r.d))+' '}${esc(t(r.tm))}`:`${esc(t(r.tm))} to ${esc(t(r.rt))}`}</small>${r.on&&back?`<small>${r.rt?'trades':'quotes'} ${esc(t(back))}</small>`:''}</span></div>`;}).join('')+
+      `<span class="pb-st ${r.on?'dn':'dim'}">${r.on?'Halted':'Resumed'}<small>${r.on?`since ${r.today?esc(t(r.tm)):esc(day(r.d))}`:`${esc(t(r.tm))} to ${esc(t(r.rt))}`}</small>${r.on&&back?`<small>${r.rt?'trades':'quotes'} ${esc(t(back))}</small>`:''}</span></div>`;}).join('')+
     `<p class="pb-foot">${h.more?`${h.more} more in the list. `:''}Source: ${src}.</p>`;
 }
 
