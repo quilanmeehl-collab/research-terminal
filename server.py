@@ -97,7 +97,7 @@ def signed_in(uid, name, v=0):
     return r
 
 
-OPEN_PATHS = ("/login", "/auth/", "/manifest.json", "/icon-", "/apple-touch-icon", "/favicon", "/d2.js", "/d2.css", "/inter.woff2", "/api/discord/interactions")
+OPEN_PATHS = ("/login", "/auth/", "/manifest.json", "/icon-", "/apple-touch-icon", "/favicon", "/d2.js", "/d2.css", "/x/", "/inter.woff2", "/api/discord/interactions")
 
 
 @app.middleware("http")
@@ -110,7 +110,7 @@ async def gate(request: Request, call_next):
             cl = int(request.headers.get("content-length") or 0)
         except ValueError:
             cl = 0
-        if cl > (4_000_000 if path == "/api/share/discord" else 64_000):
+        if cl > (4_000_000 if path == "/api/share/discord" else 3_000_000 if path == "/api/fn/journal" else 64_000):  # broker files are long
             return JSONResponse({"error": "That is too much text to send at once."}, status_code=413)
     sess = read_session(request)
     fresh = None
@@ -1231,6 +1231,19 @@ def d2_css(request: Request):
     return _d2_send(request, "d2.css", "text/css; charset=utf-8")
 
 
+# Pages with a look of their own: static/x/NAME.js, only fetched when somebody opens one (see XPAGE in index.html).
+def _x_files():
+    d = ROOT / "static" / "x"
+    return sorted(p.stem for p in d.glob("*.js")) if d.is_dir() else []
+
+
+@app.get("/x/{name}.js")
+def x_js(name: str, request: Request):
+    if name not in _x_files():
+        return Response(status_code=404)
+    return _d2_send(request, f"x/{name}.js", "text/javascript; charset=utf-8")
+
+
 @app.get("/inter.woff2")
 def inter_font(request: Request):
     return _d2_send(request, "inter.woff2", "font/woff2")
@@ -1245,10 +1258,11 @@ def _page():
     global _PAGE
     f, v = ROOT / "static" / "index.html", F.app_version()
     js_, css_, font_ = (_d2_file(x)["tag"] for x in ("d2.js", "d2.css", "inter.woff2"))
-    key, p_ = (f.stat().st_mtime_ns, v, js_, css_, font_), _PAGE
+    xs_ = json.dumps({n: _d2_file(f"x/{n}.js")["tag"] for n in _x_files()}, separators=(",", ":"))
+    key, p_ = (f.stat().st_mtime_ns, v, js_, css_, font_, xs_), _PAGE
     if p_ is None or p_["key"] != key:
         js = HOSTED_JS.replace("__DISCORD__", "true" if DISCORD_HOOK else "false").replace("__OPEN__", "true" if OPEN_LOGIN else "false").replace("__V__", re.sub(r"[^\w.]", "", v)) if HOSTED else ""
-        raw = f.read_text(encoding="utf-8").replace("__D2JS__", js_).replace("__D2CSS__", css_).replace("__INTER__", font_).replace("<head>", "<head>" + js, 1).encode("utf-8")
+        raw = f.read_text(encoding="utf-8").replace("__D2JS__", js_).replace("__D2CSS__", css_).replace("__INTER__", font_).replace("__XFILES__", xs_).replace("<head>", "<head>" + js, 1).encode("utf-8")
         p_ = _PAGE = {"key": key, "raw": raw, "gz": gzip.compress(raw, 6, mtime=0), "tag": hashlib.sha1(raw).hexdigest()[:20]}
     return p_
 

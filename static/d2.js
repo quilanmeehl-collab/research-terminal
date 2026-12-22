@@ -26,6 +26,7 @@ const TICK=/^[A-Z][A-Z0-9]{0,5}([.\-][A-Z0-9]{1,4})?$|^\^[A-Z0-9.]{1,10}$|^[A-Z0
 const P={Home:'M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
  Desk:'M4 3h6a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM14 3h6a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1h-6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM14 12h6a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-6a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1zM4 17h6a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-2a1 1 0 0 1 1-1z',
  Markets:'M16 7h6v6M22 7l-8.500 8.500-5-5L2 17',Research:'M19 11a8 8 0 1 1-16 0 8 8 0 0 1 16 0zM21 21l-4.340-4.340',
+ Trade:'M9 5v4M7 9h4a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1zM9 16v3M17 3v3M15 6h4a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1zM17 16v5',
  Macro:'M10 18v-7M11.119 2.205a2 2 0 0 1 1.762 0l7.840 3.846A.5.5 0 0 1 20.500 7h-17a.5.5 0 0 1-.22-.949zM14 18v-7M18 18v-7M3 22h18M6 18v-7',
  Community:'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M16 3.128a4 4 0 0 1 0 7.744M22 21v-2a4 4 0 0 0-3-3.870M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0z',
  Portfolio:'M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4',
@@ -40,14 +41,15 @@ const wait=h=>`<div class="waitx" style="height:${h}px"></div>`;
 /* ---------- which pages belong together */
 const G={};{let g='';NAV.forEach(x=>{if(x.length===1){g=x[0];G[g]=[];}else G[g].push([x[0],x[1]]);});}
 G.Community=[['IDEAS','Ideas'],['LEADERS','Leaderboard'],['LEARN','Learning paths'],['LISTS','Shared watchlists']];
-G.Portfolio=[['PAPER','Paper account'],['PORT','My portfolio'],['WL','Watchlists'],['ALRT','Alerts'],['RISK','Position size'],['OPT','Option calculator'],['BOND','Bond calculator']];
-const RAIL=['Home','Desk','Markets','Research','Macro','Community','Portfolio'],GOF={};Object.keys(G).forEach(g=>G[g].forEach(x=>GOF[x[0]]=g));
+G.Trade=[['PREP','Before the bell'],['SETUP','What happened next'],['PAPER','Paper account'],['JOURNAL','Trade journal'],['RISK','Position size'],['OPT','Option calculator']];
+G.Portfolio=[['PORT','My portfolio'],['WL','Watchlists'],['ALRT','Alerts'],['BOND','Bond calculator']];
+const RAIL=['Home','Desk','Markets','Research','Trade','Macro','Community','Portfolio'],GOF={};Object.keys(G).forEach(g=>G[g].forEach(x=>GOF[x[0]]=g));
 const PNAME=c=>(G[GOF[c]]||[]).filter(x=>x[0]===c).map(x=>x[1])[0]||NAME[c]||c;
 // a stock's tabs, and the pages behind each one
-const T_=[['Summary',[['DES','Overview'],['SCORE','Scorecard']]],['Chart',[['GP','Price'],['SEAS','By month']]],['Financials',[['FA','Statements'],['DCF','Valuation'],['RV','Peers'],['DIV','Dividends']]],['Earnings',[['ERN','Reports'],['EE','Estimates']]],
+const T_=[['Summary',[['DES','Overview'],['SCORE','Scorecard']]],['Chart',[['GP','Price'],['SEAS','By month']]],['Plan',[['PLAN','Game plan']]],['Financials',[['FA','Statements'],['DCF','Valuation'],['RV','Peers'],['DIV','Dividends']]],['Earnings',[['ERN','Reports'],['EE','Estimates']]],
  ['Options',[['GEX','Gamma'],['OMON','Chain'],['FLOW','Flow'],['VOL','Volatility']]],['Owners',[['HDS','Holders'],['INS','Insiders'],['OWN','Big funds']]],['News',[['N','News'],['CF','Filings'],['DIFF','10-K changes'],['TXT','Annual report']]]];
-const T_ETF=[['Summary',[['DES','Overview']]],T_[1],['Holdings',[['ETF','Inside the fund'],['DIV','Dividends']]],T_[4],['News',[['N','News']]]];
-const T_IDX=[T_ETF[0],T_[1],T_[4],T_ETF[4]],T_FUT=[T_ETF[0],T_[1],T_ETF[4]];
+const T1=n=>T_.find(x=>x[0]===n),T_ETF=[['Summary',[['DES','Overview']]],T1('Chart'),T1('Plan'),['Holdings',[['ETF','Inside the fund'],['DIV','Dividends']]],T1('Options'),['News',[['N','News']]]];
+const T_IDX=[T_ETF[0],T1('Chart'),T1('Plan'),T1('Options'),T_ETF[5]],T_FUT=[T_ETF[0],T1('Chart'),T1('Plan'),T_ETF[5]];
 const kind=t=>{t=t||'';return /=F$/.test(t)?'FUTURE':/=X$/.test(t)?'CURRENCY':/-USD$/.test(t)?'CRYPTOCURRENCY':/^\^/.test(t)?'INDEX':'';};
 const tabsFor=()=>{const k=ctxType||kind(ctx);return k==='ETF'||k==='MUTUALFUND'?T_ETF:k==='INDEX'?T_IDX:k==='FUTURE'||k==='CURRENCY'||k==='CRYPTOCURRENCY'?T_FUT:T_;};
 const tabOf=fn=>tabsFor().findIndex(t=>t[1].some(x=>x[0]===fn));

@@ -66,6 +66,7 @@ FUNCS = {}
 FAST_OK = {"quote", "tape", "today", "home2", "wl", "mhub", "cfeed", "sheet", "line", "gp", "comp", "des", "mkt", "map", "n", "rv", "dcf", "ee", "ins", "hds", "omon", "scr", "fa", "cf",
            "ycrv", "eco", "fed", "odds", "cot", "auc", "gex", "flow", "cal", "ern", "vol", "seas", "corr", "rot", "ibuy", "wire", "world", "breadth", "uvol", "sqz", "tsy", "fx",
            "energy", "divcal", "div", "score", "funds", "own", "etf", "ipo", "port", "screen", "feed", "follow", "diff", "txt", "risk"}
+JOBS = []  # (name, function): what the page files listed in MORE_FILES want done once a minute by the background jobs
 
 
 def fn(name, desc, usage, ticker=True, group="Equity", hidden=False):
@@ -10251,6 +10252,11 @@ def check_alerts_once():
         heat_jobs()
     except Exception as e:
         loop_log("map values", e)
+    for name_, job in list(JOBS):
+        try:
+            job()
+        except Exception as e:
+            loop_log(name_, e)
     users = [None]
     ud = DATA / "users"
     if ud.exists():
@@ -10423,3 +10429,25 @@ def alrt_all(t="", a="", **kw):
     out["next"] = [n_ for n_ in out.get("next", [])] + (["ALRT DIGEST TEST", "ALRT DIGEST OFF"] if on else ["ALRT DIGEST TEST"])
     out["source"] = "Prices checked every minute, filings every 10 minutes, the digest once each weekday morning, while the terminal is running."
     return out
+
+
+# ------------------------------------------------------------------ pages that live in their own file
+# Each file registers its pages with @F.fn like the ones above and may add to FAST_OK, WARM_PAGES and JOBS.
+# They are loaded last, so everything in this file is there for them.
+MORE_FILES = ("rt_plan", "rt_prep", "rt_setups", "rt_ai", "rt_journal")
+
+
+def _load_more():
+    import sys, importlib
+    sys.modules.setdefault("rt_functions", sys.modules[__name__])
+    for name_ in MORE_FILES:
+        try:
+            if name_ in sys.modules:
+                importlib.reload(sys.modules[name_])  # the owner's reload button starts this file over, so theirs too
+            else:
+                importlib.import_module(name_)
+        except Exception as e:  # one broken file never takes the site down
+            loop_log("loading " + name_, e)
+
+
+_load_more()
