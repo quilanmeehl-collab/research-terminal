@@ -3107,8 +3107,36 @@ def tape_news(pt):
     return sorted(out, key=lambda r: r["when"], reverse=True)
 
 
+# A page that was left open asks for the parts that have become old together with the minute's prices, so it stays right
+# without asking more often.
+TAPE_ALSO = {"today": lambda: today(), "home2": lambda: home2(), "ptab": lambda: ptab(), "mapHOME": lambda: market_map(a="HOME"),
+             "mapNDX": lambda: market_map(a="NDX"), "mapMY": lambda: market_map(a="MY")}
+
+
+def tape_part(k_):
+    box = {}
+    a_ = S.ASOF.set(box) if hasattr(S, "ASOF") else None
+    # the last copy will do for a part of the page, but the account fills waiting orders: that one always waits for the real price,
+    # also inside a request that asked for quick answers
+    f_ = S.FAST.set(k_ != "ptab") if hasattr(S, "FAST") else None
+    try:
+        d_ = dict(TAPE_ALSO[k_]())
+        d_["_mkt"] = 1 if market_open() else 0
+        if box.get("old"):
+            d_["_old"] = 1
+        return d_
+    except Exception as e:
+        loop_log("tape part " + k_, e)
+        return {"error": "busy"}
+    finally:
+        if f_ is not None:
+            S.FAST.reset(f_)
+        if a_ is not None:
+            S.ASOF.reset(a_)
+
+
 @fn("tape", "Moving ticker and headlines", "", ticker=False, hidden=True)
-def tape(h="", **kw):
+def tape(h="", also="", **kw):
     w, pt = wl_load(), port_tickers()
     names = list(dict.fromkeys(w + pt))
     rows = perf_rows(names, closes(names, "1y"))
@@ -3118,11 +3146,18 @@ def tape(h="", **kw):
     except Exception:
         news = []
     out = {"quotes": quotes, "news": news}
+    try:  # the day in one sentence on Home follows the same minute as the prices beside it (one shared copy for everybody)
+        out["mood"] = _today_mood()
+    except Exception:
+        pass
     if h:  # the stock in the page header, so the page needs one request a minute and not two
         try:
             out["h"] = quote(h)
         except Exception:
             pass
+    parts = [k_ for k_ in dict.fromkeys(str(also or "").split(",")) if k_ in TAPE_ALSO][:3]
+    if parts:
+        out["also"] = {k_: tape_part(k_) for k_ in parts}
     return out
 
 
@@ -8113,9 +8148,10 @@ def filter_page(t="", a="", raw="", **kw):
 
 # ------------------------------------------------------------------ WHATSNEW: release notes shown once after an update
 CHANGELOG = [
-    ["0.19.0", "2026-12-22", [("A new layout on computers", "Your watchlist stays on the left with live prices. A stock shows its price, chart, news and key numbers on one screen, and everything else sits in the menu on the far left. Fold the menu or the list when you want more room. Prefer the old one? Pick Classic in the Layout menu at the top right."),
+    ["0.19.1", "2026-12-22", [("A new layout on computers", "Your watchlist stays on the left with live prices. A stock shows its price, chart, news and key numbers on one screen, and everything else sits in the menu on the far left. Fold the menu or the list when you want more room. Prefer the old one? Pick Classic in the Layout menu at the top right."),
                                ("Desk: build your own screen", "On a computer, open Desk to put a chart, your watchlist, news, options levels or any other page side by side. Drag a panel by its title to move it, and make as many desks as you like."),
                                ("A new look, on phones too", "Clear glass over slowly moving light that turns a little green or red with the market. Highlights slide to where you tap, and you can drag a finger along the bottom bar on a phone. More colors are in Settings.", "SETTINGS"),
+                               ("Prices keep moving while you look", "A stock you have open on a phone now updates about once a minute. Leave Home or a desk open on a computer and its map, charts, news and paper account stay up to date too."),
                                ("Easier to read on a phone", "Labels under charts are short and no longer cut off, a move of zero has no plus or minus, and a stock shows the same price everywhere on the page.")]],
     ["0.18.12", "2026-12-21", [("Much faster, on every device", "The site opens right away with the last prices it had, then swaps in new ones a moment later. While it does, those numbers are slightly dimmed or the page says Updating. Tapping a stock shows its price at once, changing the chart range is instant on a phone, and pages use a lot less data on a weak signal."),
                                 ("Holds up when a source is down", "If a data source stops answering, pages now fall back to the last good numbers (marked Delayed) instead of making everyone wait. Paper orders are never filled on an old price.")]],

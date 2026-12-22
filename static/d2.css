@@ -86,7 +86,7 @@ body.d2 #d2rail .fo{flex:none;margin-top:6px;height:34px;border-radius:11px;disp
 body.d2.navfold{--rail:54px;--ri:44px}body.d2.navfold #d2rail .ri span{height:0;opacity:0}body.d2.navfold #d2rail .fo span{display:none}body.d2.navfold #d2rail .fo svg{transform:rotate(180deg)}
 
 /* ---------- list column */
-body.d2 #d2list{display:block;flex:none;width:264px;overflow:hidden;position:relative;transition:width .34s var(--e);background:var(--bg);border-right:1px solid var(--ln)}
+body.d2 #d2list{display:block;flex:none;width:264px;overflow:hidden;position:relative;background:var(--bg);border-right:1px solid var(--ln)}
 body.d2.listfold #d2list{width:84px}body.d2.nolist #d2list{width:0;border-right-width:0}
 body.d2 #d2list .fl,body.d2 #d2list .mn{position:absolute;left:0;top:0;bottom:0;display:flex;flex-direction:column;transition:opacity .22s,visibility .22s}
 body.d2 #d2list .fl{width:263px}body.d2 #d2list .mn{width:84px;opacity:0;visibility:hidden}
@@ -143,8 +143,10 @@ body.d2 #d2tabs .pgs .t{color:var(--mid)}body.d2 #d2tabs .pgs .t.on{background:v
 body.d2 #d2tabs .sp{flex:1}
 
 /* ---------- side column */
-body.d2 #d2side{display:block;flex:none;width:300px;box-sizing:border-box;overflow:hidden;transition:width .36s var(--e);background:var(--side);border-left:1px solid var(--ln)}
+body.d2 #d2side{display:block;flex:none;width:300px;box-sizing:border-box;overflow:hidden;background:var(--side);border-left:1px solid var(--ln)}
 body.d2.noside #d2side{width:0;border-left-width:0}
+/* the columns slide when you fold them yourself; on a new page they are simply there, so nothing is laid out twice */
+body.d2.fold #d2side{transition:width .36s var(--e)}body.d2.fold #d2list{transition:width .34s var(--e)}
 body.d2 #d2side .in{width:299px;height:100%;overflow:auto;box-sizing:border-box;padding:16px 20px}
 body.d2 #d2side h2{margin:0 0 6px;font-size:14px;font-weight:600;display:flex;align-items:center}body.d2 #d2side h2 .b{margin:0 -9px 0 auto;height:26px;padding:0 9px;border-radius:8px;font-size:12.5px;font-weight:500;color:var(--dim)}
 body.d2 #d2side .hr{height:1px;background:var(--ln2);margin:14px 0}
@@ -239,7 +241,7 @@ body.d2.is-home #views{display:flex;flex-direction:column;align-items:stretch}bo
 body.d2 .hh1{margin:0;font-size:27px;font-weight:600;letter-spacing:-.4px;line-height:1.25;max-width:680px;text-wrap:balance}
 body.d2 .mhd{display:flex;align-items:center;gap:10px;margin:14px 0 8px}body.d2 .mhd .zm{height:28px;padding:0 12px;border-radius:999px;background:var(--text);color:var(--bg);font-size:13px;font-weight:500}
 body.d2 .seg{position:relative;display:flex;background:var(--card);border-radius:11px;padding:3px;margin-left:auto}body.d2 .seg .t{position:relative;min-width:92px;height:28px;padding:0 10px;text-align:center;font-size:13px;font-weight:500;color:var(--dim);transition:color .2s}body.d2 .seg .t.on{color:var(--text)}body.d2 .seg .slid{top:3px;height:28px;border-radius:9px;background:var(--ln3)}
-body.d2 .tm{flex:1;min-height:340px;position:relative}body.d2 .tm .tl{position:absolute;padding:1.5px;transition:left .55s var(--e),top .55s var(--e),width .55s var(--e),height .55s var(--e),opacity .3s,filter .15s}body.d2 .tm .tl:hover{filter:brightness(1.22)}body.d2 .tm .tl>span{display:flex;flex-direction:column;align-items:center;justify-content:center;width:100%;height:100%;border-radius:6px;overflow:hidden;text-align:center;line-height:1.2;color:#f2f4f8}body.d2 .tm .tl b{font-weight:600}body.d2 .tm .tl small{color:#e3e8f2}
+body.d2 .tm{flex:1;min-height:340px;position:relative;overflow:hidden}body.d2 .tm .tl{position:absolute;padding:1.5px;transition:left .55s var(--e),top .55s var(--e),width .55s var(--e),height .55s var(--e),opacity .3s,filter .15s}body.d2 .tm .tl:hover{filter:brightness(1.22)}body.d2 .tm .tl>span{display:flex;flex-direction:column;align-items:center;justify-content:center;width:100%;height:100%;border-radius:6px;overflow:hidden;text-align:center;line-height:1.2;color:#f2f4f8}body.d2 .tm .tl b{font-weight:600}body.d2 .tm .tl small{color:#e3e8f2}
 body.d2 .tm .se{position:absolute;height:20px;padding:1px 4px 0;font-size:12px;font-weight:500;color:var(--mid);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:left .55s var(--e),top .55s var(--e),width .55s var(--e),opacity .3s}body.d2 .tm .se:hover{color:var(--text)}
 body.d2 .tm .msg{padding:26px;border:1px dashed var(--ln3);border-radius:14px;color:var(--dim)}
 body.d2 .cup{display:grid;grid-template-columns:auto minmax(0,1fr);gap:7px 16px;font-size:13px}body.d2 .cup span:nth-child(odd){color:var(--dim);white-space:nowrap}
