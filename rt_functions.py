@@ -63,7 +63,7 @@ PALETTE = [AMBER, WHITE, "#3ddc84", "#ff5f56", "#c586ff", "#ff8c42", "#8f8a80", 
 FUNCS = {}
 # Pages that only show market data. They may answer at once with the last copy while the new one is fetched (the page then asks again).
 # Never add anything that trades, posts or saves: PAPER, PTAB, IDEAS and friends must always wait for the real price.
-FAST_OK = {"quote", "tape", "today", "wl", "mhub", "cfeed", "sheet", "line", "gp", "comp", "des", "mkt", "map", "n", "rv", "dcf", "ee", "ins", "hds", "omon", "scr", "fa", "cf",
+FAST_OK = {"quote", "tape", "today", "home2", "wl", "mhub", "cfeed", "sheet", "line", "gp", "comp", "des", "mkt", "map", "n", "rv", "dcf", "ee", "ins", "hds", "omon", "scr", "fa", "cf",
            "ycrv", "eco", "fed", "odds", "cot", "auc", "gex", "flow", "cal", "ern", "vol", "seas", "corr", "rot", "ibuy", "wire", "world", "breadth", "uvol", "sqz", "tsy", "fx",
            "energy", "divcal", "div", "score", "funds", "own", "etf", "ipo"}
 
@@ -1213,6 +1213,39 @@ def wl_all():
     return list(dict.fromkeys(x for v in d["lists"].values() for x in v))
 
 
+def spark(s, n=24):
+    """The last closes for a row's small line, rounded so a list stays a small answer."""
+    v = [float(x) for x in s.dropna().iloc[-n:]]
+    return [round(x, 4 if abs(x) < 10 else 2) for x in v] if len(v) > 1 else []
+
+
+_NAMES = {}
+
+
+def short_name(t):
+    """A company's name from what this server already has (the summary it keeps on disk). A name it does not have yet is fetched
+    behind the page and is there next time."""
+    if NICE.get(t):
+        return NICE[t]
+    hit = _NAMES.get(t)
+    if hit:
+        return hit
+    d = (S.CACHE.get(("info2", t)) or (0, {}))[1] or {}
+    if not d:
+        try:
+            d = json.loads((DATA / "cache" / ("info_" + hashlib.sha1(t.encode()).hexdigest()[:16] + ".json")).read_text(encoding="utf-8"))
+        except Exception:
+            d = {}
+    nm = d.get("shortName") or d.get("longName") or ""
+    if nm:
+        if len(_NAMES) > 4000:
+            _NAMES.clear()
+        _NAMES[t] = nm
+    elif sum(1 for k_ in _REFRESHING if isinstance(k_, tuple) and k_[:2] == ("ahead", "name")) < 3:
+        ahead(("name", t), lambda: info(t))
+    return nm
+
+
 def perf_rows(tickers, px):
     rows = []
     for nm in tickers:
@@ -1285,12 +1318,14 @@ def wl(t="", a="", **kw):
     px = closes(w, "1y") if w else None
     rows = perf_rows(w, px) if w else []
     for r in rows:
+        r["name"] = r["name"] or short_name(r["t"])
         r["del"] = f"remove|WL DEL {r['t']}"
     names = [*d["lists"]]
     cols = [("t", "Ticker", "cmd"), ("name", "Name", "text"), ("last", "Last", "num2"), ("d1", "1D", "spct2"), ("w1", "1W", "spct1"),
             ("m1", "1M", "spct1"), ("ytd", "YTD", "spct1"), ("y1", "1Y", "spct1"), ("del", "", "cmdbtn")]
     notes = ([msg] if msg else []) + [f"The list you pick here is the one in the moving strip at the top. Alerts, the calendar and filings follow every list ({len(names)} now)."]
-    return {"title": "WL", "sub": f"watchlist: {d['active'].lower()}", "quotes": [{"t": r["t"], "name": r["name"], "last": r["last"], "chg": r["d1"]} for r in rows],
+    return {"title": "WL", "sub": f"watchlist: {d['active'].lower()}", "lists": names, "active": d["active"],
+            "quotes": [{"t": r["t"], "name": r["name"], "last": r["last"], "chg": r["d1"], "sp": spark(px[r["t"]])} for r in rows],
             "tabs": [{"param": "list", "options": names, "current": d["active"]}] if len(names) > 1 else [],
             "notes": notes, "next": (["WL RESET"] if d["active"] == "MAIN" else []) + ([f"WL DROP {d['active']}"] if len(names) > 1 else []),
             "blocks": [grid(form("WL ADD {ticker}", [("ticker", f"Add a ticker to {d['active'].lower()}", "")], "Add"),
@@ -1488,9 +1523,66 @@ def des(t="", a="", **kw):
 
 
 # ------------------------------------------------------------------ N: news
+def news_time(s):
+    """An ISO time from Yahoo as seconds, or None."""
+    try:
+        d = dt.datetime.fromisoformat(str(s).strip().replace("Z", "+00:00"))
+        return (d if d.tzinfo else d.replace(tzinfo=dt.timezone.utc)).timestamp()
+    except Exception:
+        return None
+
+
+def since_moves(t, times):
+    """How far the stock has moved since each moment (seconds), in percent: against the 30-minute bar the story came out in for the last
+    five days, against the last close before it for older ones. None where there is no price."""
+    from bisect import bisect_right
+    out = [None] * len(times)
+    try:
+        last = num(quote(t).get("last"))
+        if not last:
+            return out
+        idx, px = [], []
+        try:
+            h = cached(("hist", t, "5d", "30m"), 60, lambda: yft(t).history(period="5d", interval="30m", auto_adjust=False).rename(columns=str.lower)).dropna(subset=["close"])
+            idx, px = [x.timestamp() for x in h.index], list(zip(h["open"], h["close"]))
+        except Exception:
+            pass
+        days, dpx = [], []
+        try:
+            s = closes([t], "1y")[t].dropna()
+            days, dpx = [d_.strftime("%Y-%m-%d") for d_ in s.index], [float(v) for v in s]
+        except Exception:
+            pass
+        from zoneinfo import ZoneInfo
+        for i, ts in enumerate(times):
+            if ts is None:
+                continue
+            base = None
+            if idx and ts >= idx[0]:
+                k_ = bisect_right(idx, ts) - 1
+                base = float(px[k_][0] if ts - idx[k_] < 1800 else px[k_][1])   # inside a bar: its first price. After the last bar of a day: the close.
+            elif days:
+                d_ = dt.datetime.fromtimestamp(ts, ZoneInfo("America/New_York"))
+                k_ = bisect_right(days, d_.date().isoformat() if d_.hour >= 16 else (d_.date() - dt.timedelta(days=1)).isoformat()) - 1
+                base = dpx[k_] if k_ >= 0 else None
+            if base:
+                out[i] = round((last / base - 1) * 100, 2)
+    except Exception as e:
+        loop_log("since", e)
+    return out
+
+
+def news_top(t, n=3):
+    """The newest headlines on a stock, for the Summary page."""
+    raw = parse_news(cached(("news", t), 300, lambda: yft(t).news or []), t, n)
+    ts = [news_time(x["when"]) for x in raw]
+    return [{"title": x["title"], "url": x["url"], "pub": x["pub"], "ts": a_, "since": b_} for x, a_, b_ in zip(raw, ts, since_moves(t, ts))]
+
+
 @fn("n", "News headlines for a ticker", "AAPL N")
 def news(t="", a="", **kw):
     t = T(t)
+    ahead(("quote", t), lambda: quote(t))
     raw = cached(("news", t), 300, lambda: yft(t).news or [])
     items = []
     for x in raw[:40]:
@@ -1503,7 +1595,10 @@ def news(t="", a="", **kw):
         if not when and c.get("providerPublishTime"):
             when = dt.datetime.fromtimestamp(c["providerPublishTime"]).isoformat()
         if title and url:
-            items.append({"title": title, "url": url, "meta": f"{str(when or '')[:16].replace('T', ' ')} · {pub or ''}", "text": (c.get("summary") or "")[:260]})
+            items.append({"title": title, "url": url, "meta": f"{str(when or '')[:16].replace('T', ' ')} · {pub or ''}", "text": (c.get("summary") or "")[:260],
+                          "pub": pub or "", "ts": news_time(when)})
+    for x, v in zip(items, since_moves(t, [x["ts"] for x in items])):
+        x["since"] = v
     if not items:
         return {"title": f"{t} N", "sub": "news", "ctx": t, "blocks": [{"type": "text", "text": "No headlines returned."}], "source": "Yahoo Finance via yfinance"}
     return {"title": f"{t} N", "sub": "news", "ctx": t, "blocks": [{"type": "links", "items": items}], "source": "Yahoo Finance via yfinance"}
@@ -3195,11 +3290,21 @@ def gex(t="", a="", **kw):
                "Net gamma at other price levels (where it crosses zero is the flip)")
     top = sorted(near.items(), key=lambda kv: abs(kv[1][0]) + abs(kv[1][1]), reverse=True)[:12]
     trows = [{"k": k_, "c": v[0], "p": v[1], "net": v[0] + v[1], "dist": (k_ / spot - 1) * 100} for k_, v in sorted(top)]
+    imp = None
+    try:
+        e_ = next(e for e in exps if (dt.date.fromisoformat(e) - dt.date.today()).days >= 1)
+        ch = [r for r in rows if r[0] == e_]
+        k0 = min({r[3] for r in ch}, key=lambda x: abs(x - spot))
+        c_, p_ = (next((r[7] for r in ch if r[2] == s_ and r[3] == k0), 0) for s_ in "CP")
+        if c_ and p_:
+            imp = {"exp": e_, "pct": (c_ + p_) / spot * 100}
+    except Exception:
+        pass
     regime = ("Positive gamma: dealers tend to sell rallies and buy dips, which usually dampens moves." if total > 0 else
               "Negative gamma: dealers tend to sell into drops and buy into rallies, which can amplify moves.")
     notes = [regime + (f" The flip is near {flip:,.2f}." if flip else ""),
              "Assumes dealers are long calls and short puts (the standard convention). Open interest updates once a day, so this is a map of positioning, not a live signal."]
-    return {"title": f"{t} GEX", "sub": "gamma exposure", "ctx": t, "kpis": k, "kpis_after": True, "notes": notes, "next": [f"{t} FLOW", f"{t} OMON"],
+    return {"title": f"{t} GEX", "sub": "gamma exposure", "ctx": t, "imp": imp, "kpis": k, "kpis_after": True, "notes": notes, "next": [f"{t} FLOW", f"{t} OMON"],
             "blocks": [c1, c2, table(trows, [("k", "Strike", "num2"), ("dist", "From spot", "spct1"), ("c", "Call gamma $", "big"), ("p", "Put gamma $", "big"), ("net", "Net $", "big")], title="Biggest strikes")],
             "source": f"Our calculation from Yahoo option chains (open interest and implied vol), expiries {exps[0]} to {exps[-1]}. Black-Scholes gamma, 4.5% rate. Not advice."}
 
@@ -3539,10 +3644,11 @@ def ern(t="", a="", **kw):
         raise ValueError(f"No earnings history came back for {t}. It may be an ETF or index, or Yahoo is not answering right now.")
     px = _naive_index(daily(t, 5)[0])["close"].dropna()
     today = dt.date.today().isoformat()
-    rows, nxt = [], None
+    rows, nxt, nx = [], None, None
     for d_, hour, est, act, sur in sorted(ed):
         if d_ >= today and act is None:
             nxt = nxt or d_
+            nx = nx or {"date": d_, "est": est, "when": "after close" if hour >= 16 else "before open" if 0 < hour < 12 else ""}
             continue
         day = pd.Timestamp(d_)
         after = px.index.searchsorted(day, side="right" if hour >= 16 else "left")   # after the close reacts next day, before the open reacts same day
@@ -3584,7 +3690,7 @@ def ern(t="", a="", **kw):
     if implied and moves:
         avg = float(np.mean(np.abs(moves)))
         notes.append(f"Past reports moved the stock {avg:.1f}% on average, so options are pricing {'more' if implied > avg else 'less'} than usual.")
-    return {"title": f"{t} ERN", "sub": "earnings", "ctx": t, "kpis": k, "kpis_after": True, "notes": notes, "next": [f"{t} EE", f"{t} OMON"],
+    return {"title": f"{t} ERN", "sub": "earnings", "ctx": t, "nx": nx, "imp": implied, "kpis": k, "kpis_after": True, "notes": notes, "next": [f"{t} EE", f"{t} OMON"],
             "blocks": [c, table(rows, [("date", "Report date", "date"), ("when", "Timing", "text"), ("est", "Expected EPS", "num2"), ("act", "Actual EPS", "num2"), ("sur", "Surprise %", "spct1"),
                                        ("res", "", "text"), ("move", "Stock move", "spct1")])],
             "source": "Earnings dates and EPS: Yahoo Finance via yfinance. Moves: close before the report to the first close after. Implied move: at-the-money call plus put price."}
@@ -4967,14 +5073,20 @@ def div(t="", a="", **kw):
 
 
 # ---- SCORE: five plain checks on a company
-def sales_by_year(t):
-    """Yearly sales {date: dollars}, kept a day."""
+def income_by_year(t):
+    """Yearly sales and profit {date: [sales, net income]}, kept a day."""
     def load():
         st = yft(t).income_stmt
         if st is None or "Total Revenue" not in st.index:
             return {}
-        return {str(c)[:10]: num(st.loc["Total Revenue", c]) for c in st.columns}
-    return cached(("scoreinc", t), 86400, load, disk=True, swr=7 * 86400)
+        ni = next((k_ for k_ in ("Net Income", "Net Income Common Stockholders") if k_ in st.index), None)
+        return {str(c)[:10]: [num(st.loc["Total Revenue", c]), num(st.loc[ni, c]) if ni else None] for c in st.columns}
+    return cached(("scoreinc2", t), 86400, load, disk=True, swr=7 * 86400)
+
+
+def sales_by_year(t):
+    """Yearly sales {date: dollars}."""
+    return {k_: v[0] for k_, v in income_by_year(t).items()}
 
 
 @fn("score", "Company scorecard: growth, profits, debt, cash and price in five plain checks", "AAPL SCORE")
@@ -5833,6 +5945,26 @@ def market_session(now=None):
     if hm >= (20, 0) and _trading_day(d + dt.timedelta(days=1)):
         return "overnight"
     return "closed"
+
+
+def session_clock(now=None):
+    """(when the current session ends, when stocks next open), in seconds. Holidays and early closes counted."""
+    now = now or et_now()
+    cur, end, op = market_session(now), None, None
+    for i in range(0, 8):
+        d_ = now.date() + dt.timedelta(days=i)
+        for h_, m_ in ((0, 0), (4, 0), (9, 30), (13, 0), (16, 0), (17, 0), (20, 0)):
+            at = now.replace(year=d_.year, month=d_.month, day=d_.day, hour=h_, minute=m_, second=0, microsecond=0)
+            if at <= now:
+                continue
+            s_ = market_session(at)
+            if end is None and s_ != cur:
+                end = at.timestamp()
+            if op is None and s_ == "open" and (h_, m_) == (9, 30):
+                op = at.timestamp()
+            if end and op:
+                return int(end), int(op)
+    return int(end or 0), int(op or 0)
 
 
 def next_open_text(now=None):
@@ -7241,11 +7373,14 @@ def _big(v):
 
 
 @fn("sheet", "Phone stock sheet: quote, key numbers, scorecard, your paper position, member ideas and sales by year in one call", "", hidden=True)
-def sheet(t="", **kw):
+def sheet(t="", full="", **kw):
+    """full=1: also the last years of sales and profit, the 52-week range, three headlines, what members wrote and your cash (computer Summary)."""
     ask = str(t or "").upper().strip()
     if re.fullmatch(r"[A-Z][A-Z.\-]{0,5}", ask):  # looks like a ticker: fetch its price, summary and sales side by side, not one after another
         ahead(("quote", ask), lambda: quote(ask))
         ahead(("sales", ask), lambda: sales_by_year(ask))
+        if full:
+            ahead(("news", ask), lambda: cached(("news", ask), 300, lambda: yft(ask).news or []))
     t = resolve(t) if t else T(t)
     q = quote(t)
     out = {"t": t, "ctx": t, "name": q.get("name") or t, "exch": q.get("exch") or "", "type": q.get("type") or "", "q": q, "stats": []}
@@ -7270,7 +7405,7 @@ def sheet(t="", **kw):
         f2 = lambda v: None if v is None else (f"{v:,.0f}" if abs(v) >= 1000 else f"{v:,.2f}")
         op, dh, dl, pc, a50, a200 = (num(i.get(k_)) for k_ in ("regularMarketOpen", "dayHigh", "dayLow", "regularMarketPreviousClose", "fiftyDayAverage", "twoHundredDayAverage"))
         st += [("Open", f2(op)), ("Day range", f"{f2(dl)} to {f2(dh)}" if dl and dh else None), ("Previous close", f2(pc)), ("50-day average", f2(a50)), ("200-day average", f2(a200))]
-        out["stats"] = [{"l": a_, "v": b_} for a_, b_ in st if b_][:6]
+        out["stats"] = [{"l": a_, "v": b_} for a_, b_ in st if b_][:20 if full else 6]
     except Exception as e:
         loop_log("sheet stats", e)
     if (out["type"] or "EQUITY") == "EQUITY":
@@ -7314,9 +7449,42 @@ def sheet(t="", **kw):
                         judged += 1
                         right += 1 if (r_ > 0) == (x["v"] == "Bullish") else 0
             out["ideas"] = {"bull": len(bull), "bear": len(bear), "watch": len(L) - len(bull) - len(bear), "judged": judged, "right": right}
+            if full:
+                out["posts"] = [{"name": x.get("name", ""), "v": x.get("v", ""), "text": str(x.get("text", ""))[:220], "ts": x.get("ts", ""),
+                                 "ret": (q["last"] / x["px"] - 1) * 100 if q.get("last") and x.get("px") else None} for x in L[::-1][:2]]
     except Exception as e:
         loop_log("sheet ideas", e)
+    if full:
+        sheet_more(t, out)
     return out
+
+
+def sheet_more(t, out):
+    try:
+        i = info(t) or {}
+        out["lo"], out["hi"] = num(i.get("fiftyTwoWeekLow")), num(i.get("fiftyTwoWeekHigh"))
+        v, av = num(i.get("regularMarketVolume")) or num(i.get("volume")), num(i.get("averageVolume")) or num(i.get("averageDailyVolume3Month"))
+        out["volx"] = v / av if v and av else None
+        out["biz"] = str(i.get("longBusinessSummary") or "")[:900]
+    except Exception as e:
+        loop_log("sheet more", e)
+    if (out.get("type") or "EQUITY") == "EQUITY":
+        try:
+            inc = income_by_year(t)
+            ys = sorted(k_ for k_, v in inc.items() if v and v[0])[-5:]
+            out["inc"] = [{"y": y[:4], "v": inc[y][0], "p": inc[y][1]} for y in ys]
+        except Exception as e:
+            loop_log("sheet income", e)
+    try:
+        out["news"] = news_top(t)
+    except Exception as e:
+        loop_log("sheet news", e)
+    if uid() or not hosted():
+        try:
+            p = paper_read(uid()) if uid() else paper_read()
+            out["cash"] = (p["cash"] - paper_reserved(p)) if p else PAPER_START
+        except Exception as e:
+            loop_log("sheet cash", e)
 
 
 @fn("line", "Phone stock sheet: closing prices only, for the small chart", "", hidden=True)
@@ -7357,7 +7525,7 @@ def ptab(**kw):
     rows = (_paper_board_read() or {}).get("rows", [])
     rank = next((i + 1 for i, r in enumerate(rows) if me and r["name"] == me), None)
     return {"signed": True, "val": val, "ret": (val / p["start"] - 1) * 100, "gain": val - p["start"], "cash": p["cash"], "name": me, "rank": rank, "of": len(rows), "open": market_open(),
-            "pos": pos, "orders": [{"id": o["id"], "side": o["side"], "t": o["t"], "sh": o["sh"], "limit": o.get("limit")} for o in p["orders"]],
+            "hist": [[str(x[0])[:10], round(float(x[1]), 2)] for x in p.get("hist", [])[-250:]], "pos": pos, "orders": [{"id": o["id"], "side": o["side"], "t": o["t"], "sh": o["sh"], "limit": o.get("limit")} for o in p["orders"]],
             "trades": [{"ts": x["ts"][:10], "side": x["side"], "t": x["t"], "sh": x["sh"], "px": x["px"]} for x in p["trades"][-20:]][::-1]}
 
 
@@ -7476,6 +7644,74 @@ def today(**kw):
                            "ret": (now / x["px"] - 1) * 100 if now and x.get("px") else None}
     except Exception as e:
         loop_log("today idea", e)
+    return out
+
+
+HOLIDAY_NAMES = {"01-01": "New Year's Day", "06-19": "Juneteenth", "06-18": "Juneteenth", "07-03": "Independence Day", "07-04": "Independence Day", "07-05": "Independence Day",
+                 "12-24": "Christmas", "12-25": "Christmas"}
+
+
+def _holiday_name(d):
+    m, w = d.month, d.isoformat()[5:]
+    return HOLIDAY_NAMES.get(w) or {1: "Martin Luther King Jr. Day", 2: "Presidents' Day", 3: "Good Friday", 4: "Good Friday", 5: "Memorial Day", 9: "Labor Day", 11: "Thanksgiving"}.get(m, "a holiday")
+
+
+def next_events(n=5):
+    """What is coming up: market holidays, the big economic reports, Fed days and earnings of your own stocks."""
+    today_ = et_now().date()
+    rows = []
+    for r in next((b["rows"] for b in cal(show="High impact + your earnings")["blocks"] if b.get("rows")), []):
+        rows.append({"d": r["date"], "tm": r.get("time") or "", "w": r["what"], "go": str(r.get("go") or "").split("|")[-1]})
+    for h_ in sorted(PAPER_HOLIDAYS):
+        d_ = dt.date.fromisoformat(h_)
+        if 0 <= (d_ - today_).days <= 21:
+            rows.append({"d": h_, "tm": "", "w": f"Market closed, {_holiday_name(d_)}", "go": "CAL"})
+    for h_ in sorted(PAPER_EARLY):
+        d_ = dt.date.fromisoformat(h_)
+        if 0 <= (d_ - today_).days <= 14:
+            rows.append({"d": h_, "tm": "1:00 PM", "w": "Market closes early", "go": "CAL"})
+    return sorted(rows, key=lambda r: (r["d"], r["tm"] != "", r["tm"]))[:n]
+
+
+def soon(key, ttl, f, wait=1.5, swr=6 * 3600):
+    """cached(), but a very first load that takes longer than a moment does not hold up the page: it gets None and asks again."""
+    if S.CACHE.get(key) or _hot_get(key):
+        return cached(key, ttl, f, swr=swr)
+    ahead(("soon",) + key, lambda: cached(key, ttl, f, swr=swr))
+    end = time.time() + wait
+    while time.time() < end:
+        hit = S.CACHE.get(key)
+        if hit:
+            return hit[1]
+        if _failed(key):
+            return None
+        time.sleep(0.04)
+    _note_old()
+    return None
+
+
+@fn("home2", "Computer Home: today, plus what is coming up, the open questions people bet on, your account's line and the top of the board", "", ticker=False, hidden=True)
+def home2(**kw):
+    mine = tuple(sorted(n_ for n_ in dict.fromkeys(port_tickers() + wl_all()) if not any(ch in n_ for ch in "^="))[:30])
+    ahead(("nextev",) + mine, lambda: cached(("nextev",) + mine, 1800, next_events, swr=6 * 3600))
+    out = today()
+    try:
+        out["odds"] = [o["title"] for o in (mhub() or {}).get("odds") or [] if o.get("title")]
+    except Exception as e:
+        loop_log("home2 odds", e)
+        out["odds"] = []
+    try:
+        out["next"] = soon(("nextev",) + mine, 1800, next_events)
+    except Exception as e:
+        loop_log("home2 next", e)
+        out["next"] = None
+    try:
+        out["board"] = [{"name": r["name"], "ret": r["ret"]} for r in (_paper_board_read() or {}).get("rows", [])[:3]]
+        p = (paper_read(uid()) if uid() else paper_read()) if out.get("signed") else None
+        if p and len(p.get("hist", [])) >= 2:
+            out["line"] = [round(float(x[1]), 2) for x in p["hist"][-60:]] + ([round(out["paper"]["val"], 2)] if (out.get("paper") or {}).get("val") else [])
+    except Exception as e:
+        loop_log("home2 board", e)
     return out
 
 
@@ -7877,6 +8113,10 @@ def filter_page(t="", a="", raw="", **kw):
 
 # ------------------------------------------------------------------ WHATSNEW: release notes shown once after an update
 CHANGELOG = [
+    ["0.19.0", "2026-12-22", [("A new layout on computers", "Your watchlist stays on the left with live prices. A stock shows its price, chart, news and key numbers on one screen, and everything else sits in the menu on the far left. Fold the menu or the list when you want more room. Prefer the old one? Pick Classic in the Layout menu at the top right."),
+                               ("Desk: build your own screen", "On a computer, open Desk to put a chart, your watchlist, news, options levels or any other page side by side. Drag a panel by its title to move it, and make as many desks as you like."),
+                               ("A new look, on phones too", "Clear glass over slowly moving light that turns a little green or red with the market. Highlights slide to where you tap, and you can drag a finger along the bottom bar on a phone. More colors are in Settings.", "SETTINGS"),
+                               ("Easier to read on a phone", "Labels under charts are short and no longer cut off, a move of zero has no plus or minus, and a stock shows the same price everywhere on the page.")]],
     ["0.18.12", "2026-12-21", [("Much faster, on every device", "The site opens right away with the last prices it had, then swaps in new ones a moment later. While it does, those numbers are slightly dimmed or the page says Updating. Tapping a stock shows its price at once, changing the chart range is instant on a phone, and pages use a lot less data on a weak signal."),
                                 ("Holds up when a source is down", "If a data source stops answering, pages now fall back to the last good numbers (marked Delayed) instead of making everyone wait. Paper orders are never filled on an old price.")]],
     ["0.18.11", "2026-12-21", [("Pages open at the top again on computers", "After visiting Home on a computer, every page you opened landed underneath the greeting and the market map. Now the page replaces Home, like it should.")]],
@@ -7980,7 +8220,7 @@ CHANGELOG = [
 
 @fn("whatsnew", "What's new: the latest features", "WHATSNEW", ticker=False, group="Help")
 def whatsnew(t="", a="", **kw):
-    rel = [{"v": v, "date": d_, "items": [{"title": ti, "text": tx, "cmd": c_} for ti, tx, c_ in items]} for v, d_, items in CHANGELOG]
+    rel = [{"v": v, "date": d_, "items": [{"title": i[0], "text": i[1], "cmd": i[2] if len(i) > 2 else ""} for i in items]} for v, d_, items in CHANGELOG]
     blocks = []
     for r in rel:
         rows = [{"what": i["title"], "text": i["text"], "go": f"try it|{i['cmd']}" if i["cmd"] else ""} for i in r["items"]]

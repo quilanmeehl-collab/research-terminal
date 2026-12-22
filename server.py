@@ -97,7 +97,7 @@ def signed_in(uid, name, v=0):
     return r
 
 
-OPEN_PATHS = ("/login", "/auth/", "/manifest.json", "/icon-", "/apple-touch-icon", "/favicon", "/api/discord/interactions")
+OPEN_PATHS = ("/login", "/auth/", "/manifest.json", "/icon-", "/apple-touch-icon", "/favicon", "/d2.js", "/d2.css", "/inter.woff2", "/api/discord/interactions")
 
 
 @app.middleware("http")
@@ -185,17 +185,27 @@ def auth_key(code: str):
     return r
 
 
-LOGIN_PAGE = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+LOGIN_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#07080f">
 <title>Research Terminal</title><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="manifest" href="/manifest.json">
-<style>body{margin:0;background:#0b0d10;color:#e6e6e6;font:15px system-ui,sans-serif;display:flex;min-height:100vh;align-items:center;justify-content:center}
-.c{max-width:360px;padding:28px;text-align:center}h1{font-size:22px;margin:0 0 6px;color:#ffb000;letter-spacing:.5px}p{color:#9aa0a6;line-height:1.5}
-a.b,button{display:block;width:100%;box-sizing:border-box;margin:18px 0 8px;padding:13px;border-radius:8px;border:0;background:#5865f2;color:#fff;font:600 15px system-ui;text-decoration:none;cursor:pointer}
-input{width:100%;box-sizing:border-box;padding:11px;border-radius:8px;border:1px solid #333;background:#14171c;color:#e6e6e6;font:16px system-ui}
-small{color:#6b7280;display:block;margin-top:18px;line-height:1.5}</style></head><body><div class="c">
+<style>html{background:#07080f}body{margin:0;color:#f5f7fc;font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;display:flex;flex-direction:column;min-height:100vh;min-height:100dvh;align-items:center;justify-content:center;box-sizing:border-box;padding:24px 16px;overflow-x:hidden;-webkit-font-smoothing:antialiased}
+/* slow light behind one pane of clear glass, like the terminal itself */
+.g{position:fixed;inset:0;z-index:-1;overflow:hidden;pointer-events:none}.g i{position:absolute;width:120vmax;height:120vmax;margin:-60vmax 0 0 -60vmax;border-radius:50%;will-change:transform;animation:g1 46s ease-in-out infinite alternate}
+.g i:nth-child(1){left:12%;top:6%;background:radial-gradient(closest-side,rgba(124,92,255,.5),rgba(124,92,255,.17) 46%,transparent)}.g i:nth-child(2){left:92%;top:24%;animation:g2 58s ease-in-out infinite alternate;background:radial-gradient(closest-side,rgba(16,190,176,.4),rgba(16,190,176,.14) 46%,transparent)}
+.g i:nth-child(3){left:20%;top:100%;animation:g2 52s ease-in-out infinite alternate-reverse;background:radial-gradient(closest-side,rgba(46,110,255,.4),rgba(46,110,255,.14) 46%,transparent)}
+@keyframes g1{from{transform:translate3d(-4%,-3%,0)}to{transform:translate3d(9%,7%,0) scale(1.08)}}@keyframes g2{from{transform:translate3d(4%,-4%,0) scale(1.05)}to{transform:translate3d(-10%,8%,0)}}
+.c{width:100%;max-width:400px;box-sizing:border-box;padding:34px 28px 24px;text-align:center;border-radius:30px;background:linear-gradient(180deg,rgba(255,255,255,.12),rgba(255,255,255,.05) 30%,rgba(255,255,255,.04));box-shadow:inset 0 0 0 1px rgba(255,255,255,.1),inset 0 1px 0 rgba(255,255,255,.34),0 30px 80px rgba(0,0,0,.35)}
+h1{font-size:25px;font-weight:650;letter-spacing:-.4px;margin:12px 0 6px}p{color:#c6cddd;margin:0 0 12px}.c>p:first-of-type{font-size:16px;color:#dfe4f0}
+a.b,button{display:block;width:100%;box-sizing:border-box;margin:14px 0 10px;padding:13px 18px;border-radius:999px;border:0;background:linear-gradient(180deg,rgba(255,255,255,.95),rgba(226,231,246,.84));box-shadow:inset 0 1px 0 #fff,0 8px 24px rgba(0,0,0,.26);color:#10121c;font-family:inherit;font-size:16px;font-weight:650;line-height:1.3;text-align:center;text-decoration:none;cursor:pointer;transition:transform .35s cubic-bezier(.3,1.5,.5,1),filter .15s}
+button.q{margin-top:0;background:rgba(255,255,255,.1);box-shadow:inset 0 0 0 1px rgba(255,255,255,.14),inset 0 1px 0 rgba(255,255,255,.2);color:#fff}a.b:hover,button:hover{filter:brightness(1.07)}a.b:active,button:active{transform:scale(.97)}
+input{width:100%;box-sizing:border-box;padding:13px 16px;border-radius:16px;border:1px solid rgba(255,255,255,.14);background:rgba(0,0,0,.28);color:#f5f7fc;font-family:inherit;font-size:16px;line-height:1.3;outline:none;transition:border-color .2s,box-shadow .2s}input::placeholder{color:#a3acc2}input:focus{border-color:rgba(255,255,255,.5);box-shadow:0 0 0 4px rgba(255,255,255,.09)}
+a{color:#fff;text-underline-offset:3px}a:focus-visible,button:focus-visible{outline:2px solid rgba(255,255,255,.75);outline-offset:3px}#msg{min-height:22px;margin:8px 0;color:#ffd9d4}.lk{display:inline-block;padding:8px;color:#b9c1d4;font-size:14px}
+small{color:#a3acc2;font-size:13px;display:block;margin-top:16px;line-height:1.5}
+@media(prefers-reduced-motion:reduce){.g i{animation:none}a.b,button{transition:none}}</style></head><body><div class="g" aria-hidden="true"><i></i><i></i><i></i></div><div class="c">
 <script>try{Object.keys(localStorage).forEach(function(k){if(k.indexOf('rt_s_')===0||k==='rt_in')localStorage.removeItem(k)});sessionStorage.removeItem('rt_bounce')}catch(e){}if((window.name||'').charAt(0)==='[')window.name='';
 function rtIn(){try{localStorage.setItem('rt_in','1')}catch(e){}}</script>
-<h1>RESEARCH TERMINAL</h1><p>Charts, financials, valuation, filings, screens and price alerts. Free.</p>__BODY__
-<small>Your portfolio, watchlist, notes and alerts are private to your account.<br>Not financial advice. Free data can be delayed or wrong.</small></div></body></html>"""
+<svg aria-hidden="true" width="44" height="44" viewBox="0 0 26 26" fill="none" stroke="#f5b942" stroke-width="1.6" stroke-linecap="round"><path d="M7 4v18M19 3v15"/><rect x="4" y="9" width="6" height="9" rx="1.6" fill="#f5b942"/><rect x="16" y="6" width="6" height="8" rx="1.6" fill="#12131f"/></svg>
+<h1>Research Terminal</h1><p>Stock research, charts, lessons and practice trading. Free.</p>__BODY__
+<small>Your portfolio, watchlist, notes and alerts are private to your account. Not financial advice. Free data can be delayed or wrong.</small></div></body></html>"""
 
 
 @app.get("/login")
@@ -672,7 +682,8 @@ async def share_discord(request: Request):
     return {"ok": True}
 
 
-PREF_KEYS = {"look", "layout", "start", "chart_add", "compact", "strip", "news", "tz", "beginner", "autorefresh", "chart_ind", "pins", "phone2"}
+PREF_KEYS = {"look", "layout", "start", "chart_add", "compact", "strip", "news", "tz", "beginner", "autorefresh", "chart_ind", "pins", "phone2", "desk2", "desks"}
+PREF_LONG = {"desks": 3000, "pins": 80, "chart_ind": 120}  # the rest are short words
 
 
 def _prefs_file(request):
@@ -707,7 +718,7 @@ async def prefs_set(request: Request):
         cur = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
     except Exception:
         pass
-    cur.update({k: str(v)[:40] for k, v in (d or {}).items() if k in PREF_KEYS})
+    cur.update({k: str(v)[:PREF_LONG.get(k, 40)] for k, v in (d or {}).items() if k in PREF_KEYS and len(str(v)) <= PREF_LONG.get(k, 1000)})
     f.write_text(json.dumps(cur), encoding="utf-8")
     return cur
 
@@ -737,29 +748,29 @@ def export_data(request: Request):
     return Response(buf.getvalue(), media_type="application/zip", headers={"Content-Disposition": 'attachment; filename="research-terminal-my-data.zip"', "Cache-Control": "no-store"})
 
 
-LOCAL_FORM = """<p style="color:#8a8f98;font-size:14px;line-height:1.45;margin:6px 0 0">New here? Pick a username and password, then tap <b style="color:#e6e6e6">Create account</b>. No email needed. Free: research, paper trading with $100,000 of pretend money, lessons and member ideas.</p>
-<div id="msg" style="min-height:22px;color:#ffb000;margin:10px 0"></div>
+LOCAL_FORM = """<p id="nw" style="font-size:14px;margin:0">New here? Pick a username and password, then tap <b style="color:#fff">Create account</b>. No email needed.</p>
+<div id="msg" role="status"></div>
 <div id="forms"><form id="f1" onsubmit="return go(event,'signin')"><input id="un" placeholder="Username" autocomplete="username" autocapitalize="none" required>
 <input id="pw" type="password" placeholder="Password (8+ characters)" autocomplete="current-password" required style="margin-top:8px">
 <input id="rc" placeholder="Recovery code (like ABCD-EFGH-JKLM-NPQR)" autocapitalize="characters" style="margin-top:8px;display:none">
 <button id="b1">Sign in</button></form>
-<button id="b2" style="background:#14171c;border:1px solid #333;margin-top:0" onclick="go(event,'signup')">Create account</button>
-<a href="#" id="fg" onclick="return forgot(event)" style="color:#8a8f98;font-size:13px">Forgot password?</a></div>
+<button id="b2" class="q" onclick="go(event,'signup')">Create account</button>
+<a href="#" id="fg" class="lk" onclick="return forgot(event)">Forgot password?</a></div>
 <div id="fpick" style="display:none;text-align:left">
  <div id="femail"><p style="margin:4px 0">Get a reset link by email (only works if you saved an email in Settings).</p>
  <input id="who" placeholder="Username or email" autocapitalize="none"><button onclick="sendLink(event)">Email me a reset link</button></div>
- <p style="margin:14px 0 4px">Have your recovery code? <a href="#" onclick="return useCode(event)" style="color:#ffb000">Reset with the code</a></p>
- <p style="margin:10px 0 4px;color:#8a8f98">Lost both? __SUPPORT__</p>
- <a href="/login" style="color:#8a8f98;font-size:13px;display:block;text-align:center;margin-top:14px">Back to sign in</a></div>
+ <p style="margin:14px 0 4px">Have your recovery code? <a href="#" onclick="return useCode(event)">Reset with the code</a></p>
+ <p style="margin:10px 0 4px">Lost both? __SUPPORT__</p>
+ <div style="text-align:center"><a href="/login" class="lk">Back to sign in</a></div></div>
 <div id="done" style="display:none"><p>Save this recovery code somewhere safe (a notes app or password manager). It resets your password if you forget it, and it is shown once.</p>
 <input id="code" readonly onclick="this.select()" style="text-align:center;font:600 17px ui-monospace,monospace;letter-spacing:1px"><a class="b" href="/?new=1">I saved it, open the terminal</a></div>
 <script>
 const $=i=>document.getElementById(i);let resetMode=false,linkTok='';const EMAIL=__EMAIL__;function say(t){$('msg').textContent=t;}
 if(!EMAIL)$('femail').style.display='none';
 const rq=new URLSearchParams(location.search).get('reset');
-if(rq&&rq.includes('.')){const i=rq.indexOf('.');$('un').value=rq.slice(0,i);linkTok=rq.slice(i+1);$('un').readOnly=true;$('pw').placeholder='New password (8+ characters)';
+if(rq&&rq.includes('.')){const i=rq.indexOf('.');$('un').value=rq.slice(0,i);linkTok=rq.slice(i+1);$('nw').style.display='none';$('un').readOnly=true;$('pw').placeholder='New password (8+ characters)';
  $('pw').autocomplete='new-password';$('b1').textContent='Save new password';$('b2').style.display='none';$('fg').style.display='none';say('Choose a new password for '+$('un').value+'.');}
-function forgot(e){e.preventDefault();$('forms').style.display='none';$('fpick').style.display='block';say('');return false;}
+function forgot(e){e.preventDefault();$('nw').style.display='none';$('forms').style.display='none';$('fpick').style.display='block';say('');return false;}
 function useCode(e){e.preventDefault();resetMode=true;$('fpick').style.display='none';$('forms').style.display='block';$('rc').style.display='block';$('pw').placeholder='New password (8+ characters)';
  $('b1').textContent='Reset password';$('b2').style.display='none';$('fg').style.display='none';say('Enter your username, your recovery code and a new password.');return false;}
 async function sendLink(e){e.preventDefault();const who=$('who').value.trim();if(!who)return say('Type your username or email first.');say('Sending...');
@@ -771,18 +782,18 @@ async function go(e,mode){e.preventDefault();if(resetMode)mode='reset';if(linkTo
  say('Working...');
  try{const r=await fetch('/auth/local/'+mode,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json().catch(()=>({}));
   if(!r.ok||!d.ok){say(d.error||'That did not work. Try again.');return false;}
-  rtIn();if(d.code){say('');$('forms').style.display='none';$('code').value=d.code;$('done').style.display='block';history.replaceState(null,'','/login');}else{location.href='/?new=1';}
+  rtIn();if(d.code){say('');$('nw').style.display='none';$('forms').style.display='none';$('code').value=d.code;$('done').style.display='block';history.replaceState(null,'','/login');}else{location.href='/?new=1';}
  }catch(x){say('Could not reach the server. Try again.');}
  return false;}
 </script>"""
 
 
-SUPA_FORM = """<div id="msg" style="min-height:22px;color:#ffb000;margin:10px 0"></div>
+SUPA_FORM = """<div id="msg" role="status"></div>
 <form id="f" onsubmit="return go(event,'in')"><input id="em" type="email" placeholder="Email" autocomplete="email" required>
 <input id="pw" type="password" placeholder="Password (8+ characters)" autocomplete="current-password" minlength="8" required style="margin-top:8px">
 <button id="b1">Sign in</button></form>
-<button id="b2" style="background:#14171c;border:1px solid #333;margin-top:0" onclick="go(event,'up')">Create account</button>
-<a href="#" id="fg" onclick="go(event,'forgot')" style="color:#8a8f98;font-size:13px">Forgot password?</a>
+<button id="b2" class="q" onclick="go(event,'up')">Create account</button>
+<a href="#" id="fg" class="lk" onclick="go(event,'forgot')">Forgot password?</a>
 <script>
 const U=__URL__,K=__KEY__,H={'apikey':K,'Content-Type':'application/json'};const $=i=>document.getElementById(i);
 function say(t){$('msg').textContent=t;}
@@ -952,6 +963,8 @@ def _dispatch(name, params):
             try:
                 out["_mkt"] = 1 if F.market_open() else 0  # stock market really open (weekends, holidays and early closes counted)
                 out["_sess"] = F.market_session()
+                if name in ("tape", "home2"):
+                    out["_clock"] = F.session_clock()
             except Exception:
                 pass
         if isinstance(out, dict) and box.get("t"):
@@ -1172,6 +1185,50 @@ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',
 var f=window.fetch;window.fetch=async function(){var r=await f.apply(this,arguments);if(r.status===401)bye();return r;};document.addEventListener('DOMContentLoaded',function(){(window.RT_BOOT||Promise.resolve(null)).then(function(b){var n=(b&&b.name)||'',a=document.createElement('a');a.id='acct';a.href='/auth/logout';
 a.textContent=n?n+' \u00b7 sign out':'Use on another device';if(!n)a.href='/auth/link';a.style.cssText='position:fixed;right:10px;bottom:6px;font:11px system-ui,sans-serif;color:#8a8f98;z-index:60;text-decoration:none;background:rgba(0,0,0,.45);padding:2px 6px;border-radius:4px';
 document.body.appendChild(a);});});})();</script>"""
+# The computer layout lives in its own files, so phones never download it. Their address carries a fingerprint of what is in them,
+# so browsers and Vercel may keep them for a year: a new version simply has a new address.
+_D2 = {}
+
+
+def _d2_file(name):
+    f = ROOT / "static" / name
+    key, hit = f.stat().st_mtime_ns, _D2.get(name)
+    if hit is None or hit["key"] != key:
+        raw = f.read_bytes()
+        hit = _D2[name] = {"key": key, "raw": raw, "gz": b"" if name.endswith(".woff2") else gzip.compress(raw, 6, mtime=0), "tag": hashlib.sha1(raw).hexdigest()[:12]}
+    return hit
+
+
+def _d2_send(request, name, kind):
+    d = _d2_file(name)
+    h = {"Vary": "Accept-Encoding", "ETag": f'"{d["tag"]}"'}
+    if request.query_params.get("h") == d["tag"]:
+        h["Cache-Control"] = "public, max-age=31536000, immutable"
+        h["Vercel-CDN-Cache-Control"] = "public, s-maxage=31536000"  # the address changes with the content, so the edge may keep it
+    else:
+        h["Cache-Control"] = "public, max-age=60"  # asked for by an older address: never let that stick
+    if d["tag"] in request.headers.get("if-none-match", ""):
+        return Response(status_code=304, headers=h)
+    if d["gz"] and _zip_ok(request):
+        return Response(d["gz"], media_type=kind, headers={**h, "Content-Encoding": "gzip"})
+    return Response(d["raw"], media_type=kind, headers=h)
+
+
+@app.get("/d2.js")
+def d2_js(request: Request):
+    return _d2_send(request, "d2.js", "text/javascript; charset=utf-8")
+
+
+@app.get("/d2.css")
+def d2_css(request: Request):
+    return _d2_send(request, "d2.css", "text/css; charset=utf-8")
+
+
+@app.get("/inter.woff2")
+def inter_font(request: Request):
+    return _d2_send(request, "inter.woff2", "font/woff2")
+
+
 _PAGE = None
 EDGE_CACHE = os.environ.get("RT_EDGE_CACHE", "").strip().lower() != "off"
 
@@ -1180,10 +1237,11 @@ def _page():
     """The page is the same for everyone (names and settings come from /api/boot), so it is prepared and compressed once."""
     global _PAGE
     f, v = ROOT / "static" / "index.html", F.app_version()
-    key, p_ = (f.stat().st_mtime_ns, v), _PAGE
+    js_, css_, font_ = (_d2_file(x)["tag"] for x in ("d2.js", "d2.css", "inter.woff2"))
+    key, p_ = (f.stat().st_mtime_ns, v, js_, css_, font_), _PAGE
     if p_ is None or p_["key"] != key:
         js = HOSTED_JS.replace("__DISCORD__", "true" if DISCORD_HOOK else "false").replace("__OPEN__", "true" if OPEN_LOGIN else "false").replace("__V__", re.sub(r"[^\w.]", "", v)) if HOSTED else ""
-        raw = f.read_text(encoding="utf-8").replace("<head>", "<head>" + js, 1).encode("utf-8")
+        raw = f.read_text(encoding="utf-8").replace("__D2JS__", js_).replace("__D2CSS__", css_).replace("__INTER__", font_).replace("<head>", "<head>" + js, 1).encode("utf-8")
         p_ = _PAGE = {"key": key, "raw": raw, "gz": gzip.compress(raw, 6, mtime=0), "tag": hashlib.sha1(raw).hexdigest()[:20]}
     return p_
 
