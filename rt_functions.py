@@ -2,7 +2,7 @@
 {title, sub, kpis:[{k,v,fmt}], notes:[], tabs:[{param,options,current}], blocks:[table|chart|text|links|grid], source}
 Free data only: yfinance, SEC EDGAR (edgartools), U.S. Treasury, NY Fed, BLS, OpenBB, QuantLib, Riskfolio-Lib.
 """
-import io, os, json, math, time, hashlib, secrets, pathlib, threading, datetime as dt
+import io, os, json, math, time, pickle, hashlib, secrets, pathlib, threading, contextlib, datetime as dt
 import numpy as np
 import pandas as pd
 import requests
@@ -61,6 +61,11 @@ UA = {"User-Agent": "research-terminal/1.0 (personal research use)"}
 AMBER, WHITE, GREY, UP, DN = "#ffb000", "#e8e6e1", "#8f8a80", "#3ddc84", "#ff5f56"
 PALETTE = [AMBER, WHITE, "#3ddc84", "#ff5f56", "#c586ff", "#ff8c42", "#8f8a80", "#f5e663"]
 FUNCS = {}
+# Pages that only show market data. They may answer at once with the last copy while the new one is fetched (the page then asks again).
+# Never add anything that trades, posts or saves: PAPER, PTAB, IDEAS and friends must always wait for the real price.
+FAST_OK = {"quote", "tape", "today", "wl", "mhub", "cfeed", "sheet", "line", "gp", "comp", "des", "mkt", "map", "n", "rv", "dcf", "ee", "ins", "hds", "omon", "scr", "fa", "cf",
+           "ycrv", "eco", "fed", "odds", "cot", "auc", "gex", "flow", "cal", "ern", "vol", "seas", "corr", "rot", "ibuy", "wire", "world", "breadth", "uvol", "sqz", "tsy", "fx",
+           "energy", "divcal", "div", "score", "funds", "own", "etf", "ipo"}
 
 
 def fn(name, desc, usage, ticker=True, group="Equity", hidden=False):
@@ -79,6 +84,140 @@ def _note_age(t0, ttl, stale=False):
     box["t"] = min(box.get("t", t0), t0)
     if stale:
         box["stale"] = True
+
+
+def _note_old():
+    """The answer uses a copy that is being refreshed right now: the page asks again a moment later."""
+    box = S.ASOF.get() if hasattr(S, "ASOF") else None
+    if box is not None:
+        box["old"] = True
+
+
+def _fast_on():
+    v = getattr(S, "FAST", None)
+    return bool(v is not None and v.get())
+
+
+def _fast_ok(t0, ttl):
+    """May this request show the last copy (fetched at t0) while the new one is on its way?
+    Prices: up to 30 minutes old while US stocks trade, 12 hours when they do not. Slow-moving data: hours to days."""
+    if not _fast_on():
+        return False
+    age = time.time() - t0
+    if ttl > 1800:
+        return age < ttl + 3 * 86400
+    if ttl > 300:
+        return age < 6 * 3600
+    return age < (1800 if market_session() in ("open", "pre", "post") else 12 * 3600)
+
+
+def _solid(f):
+    """Run a real fetch. Lookups inside it never take old copies, or old numbers would be saved as new ones."""
+    v = getattr(S, "FAST", None)
+    if v is None or not v.get():
+        return f()
+    tok = v.set(False)
+    try:
+        return f()
+    finally:
+        v.reset(tok)
+
+
+# Hosted site: several worker processes plus the background jobs. Each has its own memory, so without this every worker
+# fetched the same prices again and the warm-up done by the jobs process helped nobody. Fresh answers are also written here.
+HOT = DATA / "hot"
+HOT_SKIP = {"portopt"}  # one person's own numbers: no reason to share
+
+
+def _hot_path(key):
+    return HOT / (hashlib.sha1(repr(key).encode()).hexdigest() + ".pkl")
+
+
+def _hot_get(key):
+    """(time fetched, value) saved by any worker, or None."""
+    if not hosted():
+        return None
+    try:
+        with open(_hot_path(key), "rb") as fh:
+            t0, v = pickle.load(fh)
+        return t0, v
+    except Exception:
+        return None
+
+
+def _hot_put(key, t0, val):
+    if not hosted() or (isinstance(key, tuple) and key and key[0] in HOT_SKIP):
+        return
+    try:
+        raw = pickle.dumps((t0, val), protocol=5)
+        if len(raw) > 4_000_000:
+            return
+        HOT.mkdir(parents=True, exist_ok=True)
+        p_ = _hot_path(key)
+        tmp = p_.with_name(f"{p_.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        tmp.write_bytes(raw)
+        os.replace(tmp, p_)
+    except Exception:
+        pass
+
+
+def hot_clean(max_age=2 * 86400, keep=25000):
+    """Drop shared copies nobody has refreshed in two days (runs in the background jobs)."""
+    if not HOT.exists():
+        return 0
+    now, n, left = time.time(), 0, []
+    for e in os.scandir(HOT):
+        try:
+            m = e.stat().st_mtime
+            if now - m > max_age:
+                os.unlink(e.path)
+                n += 1
+            else:
+                left.append((m, e.path))
+        except OSError:
+            pass
+    for _m, p_ in sorted(left)[:max(0, len(left) - keep)]:
+        try:
+            os.unlink(p_)
+            n += 1
+        except OSError:
+            pass
+    return n
+
+
+def _klock(key):
+    """The lock for one cache key, so many people asking for the same thing cause one fetch."""
+    kl = getattr(S, "KEYLOCKS", None)
+    if kl is None:
+        return threading.Lock()
+    with S.KEYLOCKS_GUARD:
+        lk = kl.setdefault(key, threading.Lock())
+        if len(kl) > 20000:
+            for k_ in list(kl)[:5000]:
+                if not kl[k_].locked():
+                    kl.pop(k_, None)
+            lk = kl.setdefault(key, lk)
+    return lk
+
+
+_FAILED = {}  # key -> (when, the error)
+FAIL_REST = 20  # seconds a source that just failed is left alone
+WAIT_OLD, WAIT_NEW = 6, 25  # seconds to wait for someone else's download: with an older copy at hand, without one
+
+
+def _failed(key):
+    """The error this lookup gave moments ago, if it did. Without this, everyone waiting for a source that is down would try it
+    again one after another, each for the full timeout, until no request could get through at all."""
+    x = _FAILED.get(key)
+    if x and time.time() - x[0] < FAIL_REST:
+        return x[1]
+    return None
+
+
+def _note_failed(key, e):
+    if len(_FAILED) > 3000:
+        _FAILED.clear()
+    _FAILED[key] = (time.time(), e)
 
 
 def cached(key, ttl, f, disk=False, swr=0):
@@ -100,57 +239,77 @@ def cached(key, ttl, f, disk=False, swr=0):
                 hit = (j["t"], j["v"])
         except Exception:
             pass
+    elif path is None:
+        h = _hot_get(key)  # another worker or the jobs process may have it already
+        if h and (not hit or h[0] > hit[0]):
+            hit = _mem_put(key, h)
+            if now - h[0] < ttl:
+                _note_age(h[0], ttl)
+                return h[1]
     if swr and hit and now - hit[0] < ttl + swr:
         # stale-while-refresh: answer at once with the last copy, fetch the new one in the background
-        _refresh_bg(key, f, path)
+        _refresh_bg(key, f, path, ttl)
+        if _fast_on():
+            _note_old()
         return hit[1]
-    kl = getattr(S, "KEYLOCKS", None)
-    if kl is not None:
-        with S.KEYLOCKS_GUARD:
-            lk = kl.setdefault(key, threading.Lock())
-            if len(kl) > 20000:
-                for k_ in list(kl)[:5000]:
-                    if not kl[k_].locked():
-                        kl.pop(k_, None)
-                lk = kl.setdefault(key, lk)
-    else:
-        lk = None
-    if lk is not None:
-        lk.acquire()
+    if hit and _fast_ok(hit[0], ttl):  # the page said it will ask again, so it can have the last copy right now
+        _refresh_bg(key, f, path, ttl)
+        _note_age(hit[0], ttl)
+        _note_old()
+        return hit[1]
+    usable = lambda o: o is not None and now - o[0] < max(ttl * 30, 6 * 3600)
+    lk = _klock(key)
+    if not lk.acquire(timeout=WAIT_OLD if usable(hit) else WAIT_NEW):  # someone else has been downloading this for a while
+        hit = S.CACHE.get(key) or hit
+        if usable(hit):
+            _note_age(hit[0], ttl, stale=True)
+            return hit[1]
+        raise RuntimeError("The source for this page is slow right now. Try again in a moment.")
     try:
         hit2 = S.CACHE.get(key)
         if hit2 and time.time() - hit2[0] < ttl:  # someone else fetched it while we waited
             _note_age(hit2[0], ttl)
             return hit2[1]
-        try:
-            val = f()
-        except Exception:
+        err = _failed(key)
+        if err is None:
+            try:
+                val = _solid(f)
+            except Exception as e:
+                err = e
+                _note_failed(key, e)
+        if err is not None:
             old = hit2 or hit
-            if old is not None and now - old[0] < max(ttl * 30, 6 * 3600):
+            if usable(old):
                 _note_age(old[0], ttl, stale=True)
                 return old[1]
-            raise
+            raise err
         now = _cache_put(key, val, path)
         _note_age(now, ttl)
         return val
     finally:
-        if lk is not None:
-            lk.release()
+        lk.release()
 
 
-def _cache_put(key, val, path=None):
-    now = time.time()
+def _mem_put(key, entry):
     cap = int(os.environ.get("RT_CACHE_ITEMS", "2500") or 2500)  # per worker; lower = less memory, more refetching
     if len(S.CACHE) > cap:
         for k_, _v in sorted(list(S.CACHE.items()), key=lambda kv: kv[1][0])[:cap // 3]:
             S.CACHE.pop(k_, None)
-    S.CACHE[key] = (now, val)
+    S.CACHE[key] = entry
+    return entry
+
+
+def _cache_put(key, val, path=None):
+    now = time.time()
+    _mem_put(key, (now, val))
     if path is not None:
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             wjson(path, {"t": now, "v": val})
         except Exception:
             pass
+    else:
+        _hot_put(key, now, val)
     return now
 
 
@@ -158,26 +317,58 @@ _REFRESHING = set()
 _REFRESHING_LOCK = threading.Lock()
 
 
-def _refresh_bg(key, f, path):
+def _bg(name, f):
+    """Run f once in the background (skipped if the same work is already running). Keeps the signed-in user, never takes old copies."""
     with _REFRESHING_LOCK:
-        if key in _REFRESHING:
+        if name in _REFRESHING:
             return
-        _REFRESHING.add(key)
+        _REFRESHING.add(name)
     import contextvars
 
     def go():
         try:
-            _cache_put(key, f(), path)
+            v = getattr(S, "FAST", None)
+            if v is not None:
+                v.set(False)
+            if hasattr(S, "ASOF"):
+                S.ASOF.set(None)
+            f()
         except Exception as e:
             try:
-                loop_log(f"refresh {str(key)[:60]}", e)
+                loop_log(f"refresh {str(name)[:60]}", e)
             except Exception:
                 pass
         finally:
             with _REFRESHING_LOCK:
-                _REFRESHING.discard(key)
+                _REFRESHING.discard(name)
     ctx = contextvars.copy_context()
     threading.Thread(target=lambda: ctx.run(go), daemon=True).start()
+
+
+def ahead(name, f):
+    """Start a lookup the page is about to need, side by side with the one it needs first. f must go through cached(), info() or
+    closes(): the page then asks for the same thing and gets the one answer. A failure here is silent, the page's own call reports it."""
+    def go():
+        try:
+            f()
+        except Exception:
+            pass
+    _bg(("ahead",) + (name if isinstance(name, tuple) else (name,)), go)
+
+
+def _refresh_bg(key, f, path, ttl=0):
+    def go():
+        with _klock(key):  # anyone who asks for the new copy meanwhile waits for this one instead of fetching it twice
+            h = S.CACHE.get(key)
+            if (h and ttl and time.time() - h[0] < ttl) or _failed(key):
+                return
+            try:
+                v = f()
+            except Exception as e:
+                _note_failed(key, e)
+                raise
+            _cache_put(key, v, path)
+    _bg(key, go)
 
 
 import re as _re
@@ -304,6 +495,29 @@ def info(t):
     hit = S.CACHE.get(key)
     if hit and now - hit[0] < hit[2]:
         return hit[1]
+    h = _hot_get(key)  # saved as (time, (summary, seconds it stays good))
+    if h and (not hit or h[0] > hit[0]):
+        hit = _mem_put(key, (h[0], h[1][0], h[1][1]))
+        if now - hit[0] < hit[2]:
+            return hit[1]
+    if hit and _fast_ok(hit[0], 900):
+        _bg(key, lambda: _info_load(t))
+        _note_old()
+        return hit[1]
+    return _solid(lambda: _info_load(t))
+
+
+def _info_load(t):
+    key = ("info2", t)
+    with _klock(key):
+        hit = S.CACHE.get(key)
+        if hit and time.time() - hit[0] < hit[2]:  # someone else fetched it while we waited
+            return hit[1]
+        return _info_fetch(t)
+
+
+def _info_fetch(t):
+    key, now = ("info2", t), time.time()
     path = DATA / "cache" / ("info_" + hashlib.sha1(t.encode()).hexdigest()[:16] + ".json")
 
     def fetch():
@@ -338,7 +552,8 @@ def info(t):
             wjson(path, d)
         except Exception:
             pass
-    S.CACHE[key] = (now, d, ttl)
+    _mem_put(key, (now, d, ttl))
+    _hot_put(key, now, (d, ttl))
     return d
 
 
@@ -522,60 +737,127 @@ def store_maybe_run():
     threading.Thread(target=go, daemon=True).start()
 
 
+_YEARS = {"1mo": 0.2, "3mo": 0.3, "6mo": 0.6, "1y": 1.1, "2y": 2.1, "5y": 5.1}
+
+
 def closes(tickers, period="1y"):
     """Daily closes for many tickers. Each ticker is cached on its own, so users with different
     watchlists share the work: only tickers nobody fetched in the last 2 minutes are downloaded, in one batch."""
-    import yfinance as yf
     tickers = list(dict.fromkeys(tickers))
     ttl = 120
     now = time.time()
-    have, miss = {}, []
+    have, old, miss = {}, [], []
     for t_ in tickers:
-        h = S.CACHE.get(("c1", t_, period))
+        key = ("c1", t_, period)
+        h = S.CACHE.get(key)
+        if not h or now - h[0] >= ttl:
+            h2 = _hot_get(key)  # another worker or the jobs process may have it already
+            if h2 and (not h or h2[0] > h[0]):
+                h = _mem_put(key, h2)
         if h and now - h[0] < ttl:
             have[t_] = h[1]
             _note_age(h[0], ttl)
+        elif h and _fast_ok(h[0], ttl):  # last copy now, the new one a moment later
+            have[t_] = h[1]
+            old.append(t_)
+            _note_age(h[0], ttl)
         else:
             miss.append(t_)
+    if old:
+        _note_old()
+        _closes_bg(old, period)
     if miss:
-        def load():
-            px = yf.download(miss, period=period, interval="1d", auto_adjust=True, progress=False, threads=True)["Close"]
-            if isinstance(px, pd.Series):
-                px = px.to_frame(miss[0])
-            px.index = pd.to_datetime(px.index).tz_localize(None)
-            return px.dropna(how="all")
-        try:
-            px = cached(("closesb", tuple(miss), period), ttl, load)
-            got = time.time()
-            for t_ in miss:
-                if t_ in px and px[t_].notna().any():
-                    S.CACHE[("c1", t_, period)] = (got, px[t_].dropna())
-                    have[t_] = px[t_].dropna()
-        except Exception:
-            yrs = {"1mo": 0.2, "3mo": 0.3, "6mo": 0.6, "1y": 1.1, "2y": 2.1, "5y": 5.1}.get(period, 5)
-            for t_ in miss:  # source failed: fall back to the last good series, then to our own price store
-                h = S.CACHE.get(("c1", t_, period))
-                if h and now - h[0] < 6 * 3600:
-                    have[t_] = h[1]
-                    _note_age(h[0], ttl, stale=True)
-                    continue
-                st = store_daily(t_, yrs)
-                if st is not None and not st.empty:
-                    have[t_] = st["close"]
-                    _note_age(now - 86400 * 2, ttl, stale=True)
-            if not have:
-                raise
-        lost = [t_ for t_ in miss if t_ not in have]  # Yahoo can also fail quietly (empty answer, no error)
-        if lost:
-            yrs = {"1mo": 0.2, "3mo": 0.3, "6mo": 0.6, "1y": 1.1, "2y": 2.1, "5y": 5.1}.get(period, 5)
-            for t_ in lost:
-                st = store_daily(t_, yrs)
-                if st is not None and not st.empty:
-                    have[t_] = st["close"]
-                    _note_age(now - 86400 * 2, ttl, stale=True)
+        _closes_get(miss, period, ttl, have)
     if not have:
         return pd.DataFrame()
     return pd.concat([have[t_].rename(t_) for t_ in tickers if t_ in have], axis=1).dropna(how="all")
+
+
+_CBG, _CBG_LOCK = {}, threading.Lock()
+
+
+def _closes_bg(tickers, period):
+    """Refresh prices behind the page. Requests that arrive together are joined into one download."""
+    with _CBG_LOCK:
+        _CBG.setdefault(period, set()).update(tickers)
+
+    def go():
+        while True:
+            time.sleep(0.05)  # let requests that arrive together join this download
+            with _CBG_LOCK:
+                todo = _CBG.pop(period, None)
+            if not todo:
+                return
+            now = time.time()
+            todo = [t_ for t_ in sorted(todo) if now - (S.CACHE.get(("c1", t_, period)) or (0,))[0] >= 120]
+            if todo:
+                _closes_get(todo, period, 120, {})
+    _bg(("closes", period), go)
+
+
+def _closes_get(miss, period, ttl, have):
+    """Download these tickers into the cache and into have. If someone is already downloading one of them, wait for that instead."""
+    import yfinance as yf
+    mine, wait, now = [], [], time.time()
+    with S.CFLY_LOCK:
+        for t_ in miss:
+            if now - (S.CACHE.get(("c0", t_, period)) or (0,))[0] < ttl:
+                continue  # Yahoo had nothing for it a moment ago (delisted or mistyped): do not ask again on every page
+            ev = S.CFLY.get((t_, period))
+            if ev is None:
+                S.CFLY[(t_, period)] = threading.Event()
+                mine.append(t_)
+            else:
+                wait.append((t_, ev))
+    err = None
+    try:
+        if mine:
+            px = yf.download(mine, period=period, interval="1d", auto_adjust=True, progress=False, threads=True)["Close"]
+            if isinstance(px, pd.Series):
+                px = px.to_frame(mine[0])
+            px.index = pd.to_datetime(px.index).tz_localize(None)
+            px = px.dropna(how="all")
+            got = time.time()
+            for t_ in mine:
+                if t_ in px and px[t_].notna().any():
+                    s_ = px[t_].dropna()
+                    _mem_put(("c1", t_, period), (got, s_))
+                    _hot_put(("c1", t_, period), got, s_)
+                    have[t_] = s_
+                    _note_age(got, ttl)
+                else:
+                    _mem_put(("c0", t_, period), (got, 0))
+    except Exception as e:
+        err = e
+        for t_ in mine:
+            _mem_put(("c0", t_, period), (time.time() - ttl + FAIL_REST, 0))
+    finally:
+        with S.CFLY_LOCK:
+            done = [S.CFLY.pop((t_, period), None) for t_ in mine]
+        for ev in done:
+            if ev is not None:
+                ev.set()
+    for t_, ev in wait:
+        ev.wait(20)
+        h = S.CACHE.get(("c1", t_, period))
+        if h and time.time() - h[0] < ttl:
+            have[t_] = h[1]
+            _note_age(h[0], ttl)
+    now = time.time()
+    for t_ in miss:  # source failed (with an error, or quietly with an empty answer): the last good series, then our own price store
+        if t_ in have:
+            continue
+        h = S.CACHE.get(("c1", t_, period))
+        if h and now - h[0] < 6 * 3600:
+            have[t_] = h[1]
+            _note_age(h[0], ttl, stale=True)
+            continue
+        st = store_daily(t_, _YEARS.get(period, 5))
+        if st is not None and not st.empty:
+            have[t_] = st["close"]
+            _note_age(now - 86400 * 2, ttl, stale=True)
+    if err is not None and not have:
+        raise err
 
 
 def rsi(close, n=14):
@@ -1019,6 +1301,10 @@ def wl(t="", a="", **kw):
 
 @fn("mkt", "Market overview: indices, futures, rates, FX, commodities, sectors", "MKT", ticker=False, group="Markets")
 def mkt(t="", a="", **kw):
+    return dict(cached(("mktpage",), 45, _mkt_build))  # the same for everyone: built once, shared
+
+
+def _mkt_build():
     allt = [x for g in MKT_GROUPS.values() for x in g]
     px = closes(allt, "2y")
     cols = [("t", "Ticker", "cmd"), ("name", "Name", "text"), ("last", "Last", "num2"), ("d1", "1D", "spct2"), ("w1", "1W", "spct1"),
@@ -1089,13 +1375,19 @@ def quote(t="", **kw):
     t = T(t)
 
     def load():
+        px = {}
+
+        def live():
+            try:
+                fi = yft(t).fast_info
+                px["last"], px["prev"] = num(fi["last_price"]), num(fi["previous_close"])
+            except Exception:
+                pass
+        th = threading.Thread(target=live, daemon=True)  # both at once: the summary alone takes a second or more
+        th.start()
         i = info(t)
-        last = prev = None
-        try:
-            fi = yft(t).fast_info
-            last, prev = num(fi["last_price"]), num(fi["previous_close"])
-        except Exception:
-            pass
+        th.join(10)
+        last, prev = px.get("last"), px.get("prev")
         last = last or num(i.get("currentPrice")) or num(i.get("regularMarketPrice"))
         prev = prev or num(i.get("previousClose"))
         return {"t": t, "name": i.get("longName") or i.get("shortName") or NICE.get(t, t), "last": last,
@@ -1265,6 +1557,7 @@ def rv(t="", a="", peers="", **kw):
     if auto:
         names = cached(("peers2", t), 86400, lambda: auto_peers(t), disk=True)
     names = [t] + list(dict.fromkeys(names))[:9]
+    ahead(("closes1y", tuple(names)), lambda: closes(names, "1y"))
     from concurrent.futures import ThreadPoolExecutor
     def safe(x):
         try:
@@ -1342,10 +1635,15 @@ def implied_growth(fcf, target, r, gt):
     return (lo + hi) / 2 * 100
 
 
+def rate10y():
+    """The 10-year Treasury yield, kept 15 minutes for everybody."""
+    return cached(("tnx",), 900, lambda: float(yft("^TNX").history(period="5d")["Close"].dropna().iloc[-1]))
+
+
 def wacc_estimate(t, m):
     """CAPM cost of equity plus after-tax cost of debt, weighted by market value. A starting point, not a fact."""
     try:
-        rf = float(yft("^TNX").history(period="5d")["Close"].dropna().iloc[-1])
+        rf = rate10y()
     except Exception:
         rf = 4.5
     raw = m.get("beta")
@@ -1379,6 +1677,7 @@ def dcf(t="", a="", r="", g="", gt="", fcf="", mode="", **kw):
         return out
     nums = [num(x) for x in ar]
     pick = lambda named, i: num(named) if num(named) is not None else (nums[i] if len(nums) > i else None)
+    ahead("rate10y", rate10y)
     m = metrics(t)
     dcf_guard(t, m)
     price, shares = m["price"], m["shares"]
@@ -1510,8 +1809,13 @@ def ee(t="", a="", **kw):
             return v if v is not None and len(v) else None
         except Exception:
             return None
-    d = cached(("ee", t), 1800, lambda: {n_: grab(n_) for n_ in ("earnings_estimate", "revenue_estimate", "earnings_history", "eps_trend",
-                                                                  "recommendations", "upgrades_downgrades", "analyst_price_targets")})
+
+    def load():
+        from concurrent.futures import ThreadPoolExecutor
+        groups = (("earnings_estimate", "revenue_estimate", "eps_trend"), ("earnings_history",), ("recommendations",), ("upgrades_downgrades",), ("analyst_price_targets",))
+        with ThreadPoolExecutor(5) as ex:  # each group is one download, so ask for all five at once
+            return {k_: v for part in ex.map(lambda g_: {n_: grab(n_) for n_ in g_}, groups) for k_, v in part.items()}
+    d = cached(("ee", t), 1800, load)
     blocks, k = [], []
     pt = d.get("analyst_price_targets")
     if isinstance(pt, dict):
@@ -1594,6 +1898,7 @@ def hds(t="", a="", **kw):
             return v if v is not None and len(v) else None
         except Exception:
             return None
+    ahead(("info", t), lambda: info(t))
     d = cached(("hds", t), 3600, lambda: {n_: g(n_) for n_ in ("institutional_holders", "mutualfund_holders", "major_holders")})
     i = info(t)
     ss, sp = num(i.get("sharesShort")), num(i.get("sharesShortPriorMonth"))
@@ -1782,6 +2087,7 @@ YF_ORDER = {
 
 
 def fa_yahoo(t, stmt, freq):
+    ahead(("info", t), lambda: info(t))
     tk = yft(t)
     attr = {"IS": "income_stmt", "BS": "balance_sheet", "CF": "cashflow"}[stmt]
     df = getattr(tk, ("quarterly_" if freq == "QUARTERLY" else "") + attr)
@@ -2707,7 +3013,7 @@ def tape_news(pt):
 
 
 @fn("tape", "Moving ticker and headlines", "", ticker=False, hidden=True)
-def tape(**kw):
+def tape(h="", **kw):
     w, pt = wl_load(), port_tickers()
     names = list(dict.fromkeys(w + pt))
     rows = perf_rows(names, closes(names, "1y"))
@@ -2716,7 +3022,13 @@ def tape(**kw):
         news = cached(("tapenews", tuple(pt)), 300, lambda: tape_news(pt))
     except Exception:
         news = []
-    return {"quotes": quotes, "news": news}
+    out = {"quotes": quotes, "news": news}
+    if h:  # the stock in the page header, so the page needs one request a minute and not two
+        try:
+            out["h"] = quote(h)
+        except Exception:
+            pass
+    return out
 
 
 # ------------------------------------------------------------------ SUPPORT: feedback to whoever runs this community build
@@ -2792,9 +3104,8 @@ def opt_chain(t, max_exp=6, max_days=45):
         from concurrent.futures import ThreadPoolExecutor
         tk = yft(t)
         today = dt.date.today()
-        exps = [e for e in (tk.options or []) if 0 <= (dt.date.fromisoformat(e) - today).days <= max_days][:max_exp]
-        if not exps:
-            exps = list(tk.options or [])[:2]
+        every = list(tk.options or [])
+        exps = [e for e in every if 0 <= (dt.date.fromisoformat(e) - today).days <= max_days][:max_exp] or every[:2]
         if not exps:
             raise ValueError(f"No listed options found for {t}.")
 
@@ -3284,6 +3595,7 @@ def ern(t="", a="", **kw):
 def vol(t="", a="", **kw):
     t = T(t)
     t = OPT_ALIAS.get(t, t)
+    ahead(("chain", t), lambda: opt_chain(t))
     px = _naive_index(daily(t, 2)[0])["close"].dropna()
     lr = np.log(px / px.shift(1)).dropna()
     rv = lambda n_: float(lr.iloc[-n_:].std() * math.sqrt(252) * 100) if len(lr) >= n_ else None
@@ -3955,7 +4267,7 @@ def risk(t="", a="", sym="", stop="", dollars="", **kw):
                 "source": "Standard CME contract specs. Excludes commissions and slippage. Not advice."}
     n = int(usd // stop_)
     try:
-        px = last_price(sym)
+        px = paper_price(sym)
     except Exception:
         px = None
     k = [kpi("Shares", n, "num0"), kpi("Total risk", n * stop_, "money"), kpi("Position value", n * px if px else None, "money"), kpi("Price", px), kpi("Stop as % of price", stop_ / px * 100 if px else None, "pct1")]
@@ -4480,12 +4792,22 @@ DIV_UNIVERSE = ["AAPL", "MSFT", "JPM", "JNJ", "PG", "KO", "PEP", "XOM", "CVX", "
 
 def div_data(t):
     def load():
-        d = info(t) or {}
+        ahead(("info", t), lambda: info(t))
         s = yft(t).dividends
+        d = info(t) or {}
         hist = [[pd.Timestamp(i).strftime("%Y-%m-%d"), float(v)] for i, v in s.items()] if s is not None and len(s) else []
         return {"name": d.get("shortName") or d.get("longName") or t, "price": num(d.get("currentPrice") or d.get("regularMarketPrice") or d.get("navPrice") or d.get("previousClose")),
                 "payout": num(d.get("payoutRatio")), "exdiv": d.get("exDividendDate"), "hist": hist[-90:], "type": d.get("quoteType") or "EQUITY"}
     return cached(("divd", t), 24 * 3600, load, disk=True, swr=7 * 86400)
+
+
+def div_cash(t):
+    """Free cash flow and dividends paid, last full year."""
+    def load():
+        c = yft(t).cashflow
+        pick = lambda names_: next((num(c.loc[n_].iloc[0]) for n_ in names_ if n_ in c.index), None)
+        return {"fcf": pick(["Free Cash Flow"]), "paid": pick(["Cash Dividends Paid", "Common Stock Dividend Paid"])}
+    return cached(("divcf", t), 86400, load, disk=True, swr=7 * 86400)
 
 
 def div_summary(t, d):
@@ -4582,6 +4904,7 @@ def divcal(t="", a="", view="", **kw):
 @fn("div", "Dividend safety: is the payout covered by profits and cash, and has it grown?", "AAPL DIV")
 def div(t="", a="", **kw):
     t = T(t)
+    ahead(("divcash", t), lambda: div_cash(t))
     d = div_data(t)
     s = div_summary(t, d)
     if not s:
@@ -4607,11 +4930,7 @@ def div(t="", a="", **kw):
                                "Most of the profit goes to the dividend, so there is little cushion." if 0 < p <= 85 else
                                "Paying out more than it earns (or earning nothing) cannot last without borrowing. REITs and partnerships are the exception: they report profit differently."))
     try:
-        def cf_load():
-            c = yft(t).cashflow
-            pick = lambda names_: next((num(c.loc[n_].iloc[0]) for n_ in names_ if n_ in c.index), None)
-            return {"fcf": pick(["Free Cash Flow"]), "paid": pick(["Cash Dividends Paid", "Common Stock Dividend Paid"])}
-        cf_ = cached(("divcf", t), 86400, cf_load, disk=True, swr=7 * 86400)
+        cf_ = div_cash(t)
         if cf_.get("fcf") is not None and cf_.get("paid"):
             cover = cf_["fcf"] / abs(cf_["paid"])
             checks.append(flag_row("Cash cover (free cash flow / dividends)", f"{cover:.1f}x", "OK" if cover >= 1.5 else ("Look" if cover >= 1 else "Risk"),
@@ -4648,20 +4967,25 @@ def div(t="", a="", **kw):
 
 
 # ---- SCORE: five plain checks on a company
-@fn("score", "Company scorecard: growth, profits, debt, cash and price in five plain checks", "AAPL SCORE")
-def score(t="", a="", **kw):
-    t = T(t)
-    d = info(t) or {}
-    if (d.get("quoteType") or "EQUITY") != "EQUITY":
-        raise ValueError(f"The scorecard is for company stocks. For a fund, try {t} ETF.")
-
-    def inc_load():
+def sales_by_year(t):
+    """Yearly sales {date: dollars}, kept a day."""
+    def load():
         st = yft(t).income_stmt
         if st is None or "Total Revenue" not in st.index:
             return {}
         return {str(c)[:10]: num(st.loc["Total Revenue", c]) for c in st.columns}
+    return cached(("scoreinc", t), 86400, load, disk=True, swr=7 * 86400)
+
+
+@fn("score", "Company scorecard: growth, profits, debt, cash and price in five plain checks", "AAPL SCORE")
+def score(t="", a="", **kw):
+    t = T(t)
+    ahead(("sales", t), lambda: sales_by_year(t))
+    d = info(t) or {}
+    if (d.get("quoteType") or "EQUITY") != "EQUITY":
+        raise ValueError(f"The scorecard is for company stocks. For a fund, try {t} ETF.")
     try:
-        inc = cached(("scoreinc", t), 86400, inc_load, disk=True, swr=7 * 86400)
+        inc = sales_by_year(t)
     except Exception:
         inc = {}
     ys = sorted(k_ for k_, v in inc.items() if v)
@@ -5573,6 +5897,34 @@ def paper_price(t):
     return cached(("lastpx", t), 30, lambda: last_price(t))
 
 
+def paper_prices(tickers):
+    """Prices for several stocks at the same time. One after another, ten holdings meant ten waits in a row. Leaves out any that fail."""
+    ts = [t_ for t_ in dict.fromkeys(tickers) if t_]
+    now, out, slow = time.time(), {}, []
+    for t_ in ts:
+        h = S.CACHE.get(("lastpx", t_))
+        if h and now - h[0] < 30:
+            out[t_] = paper_price(t_)
+        else:
+            slow.append(t_)
+
+    def one(t_):
+        try:
+            return paper_price(t_)
+        except Exception:
+            return None
+    if len(slow) == 1:
+        out[slow[0]] = one(slow[0])
+    elif slow:
+        import contextvars
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=min(8, len(slow))) as ex:
+            jobs = [(t_, ex.submit(contextvars.copy_context().run, one, t_)) for t_ in slow]
+            for t_, j in jobs:
+                out[t_] = j.result()
+    return {t_: v for t_, v in out.items() if v is not None}
+
+
 def paper_value(p, px=None):
     px = px or {}
     pos_v = sum(v["sh"] * (px.get(t_) or v["cost"]) for t_, v in p["pos"].items())
@@ -5710,12 +6062,7 @@ def paper(t="", a="", view="", raw="", **kw):
         msg = paper_cmd(ar, raw)
     p = paper_read() or paper_new()
     held = list(p["pos"])
-    px = {}
-    for t_ in set(held) | {o["t"] for o in p["orders"]}:
-        try:
-            px[t_] = paper_price(t_)
-        except Exception:
-            pass
+    px = paper_prices(set(held) | {o["t"] for o in p["orders"]})
     if p["orders"] and market_open():
         with ulock("paper"):
             p = paper_read() or p
@@ -5836,6 +6183,9 @@ def paper_cmd(ar, raw=""):
             price = None
         if not price:
             raise ValueError(f"Could not get a price for {t_}. Check the ticker.")
+        got = S.CACHE.get(("lastpx", t_))
+        if got and now - got[0] > 300 and market_open():  # the source is down and this is its last answer: do not trade on it
+            raise ValueError("The price source is not answering right now, so nothing was ordered. Try again in a few minutes.")
         if price < 1:
             raise ValueError(f"{t_} trades under $1. Paper trading is limited to stocks at $1 or more.")
         if lim is not None and not (0.2 * price <= lim <= 5 * price):
@@ -6018,12 +6368,7 @@ def paper_jobs():
             if not (want_fill or want_snap or want_split):
                 continue
             tick = set(p["pos"]) | {o["t"] for o in p["orders"]}
-            px = {}
-            for t_ in tick:
-                try:
-                    px[t_] = paper_price(t_)
-                except Exception:
-                    pass
+            px = paper_prices(tick)
             with ulock("paper"):
                 p = paper_read()
                 if want_split:
@@ -6268,9 +6613,9 @@ LESSON_X = {
     "B4": {"deep": "Worked example: change the growth rate in a DCF from 10% to 12% and the fair value can jump 20% or more. That sensitivity is the lesson. Use the grid on the DCF page to see a range, and be suspicious of any single precise number.",
            "find": ("num", "Run Microsoft's DCF with the default settings. What fair value per share does it show?", "MSFT DCF", lambda: next(k["v"] for k in dcf(t="MSFT")["kpis"] if k["k"] == "Fair value / share"), "$", 0, 0.03, "${:,.2f}")},
     "C1": {"deep": "Worked example: when the 10-year yield rises from 3% to 5%, a safe bond pays a lot more, so investors demand more from stocks too. Fast-growing companies whose profits are far in the future usually get hit hardest, because those future dollars are now worth less today.",
-           "find": ("num", "What is the 10-year Treasury yield right now, in percent?", "YCRV", lambda: last_price("^TNX"), "%", 0.15, 0, "{:.2f}%")},
+           "find": ("num", "What is the 10-year Treasury yield right now, in percent?", "YCRV", lambda: paper_price("^TNX"), "%", 0.15, 0, "{:.2f}%")},
     "C2": {"deep": "Worked example: when the 3-month yield sits above the 10-year (an inverted curve), markets expect the Fed to cut later, often because they expect the economy to slow. Inversions have come before most US recessions, though the timing has varied a lot.",
-           "find": ("num", "How much higher is the 10-year yield than the 3-month yield, in percentage points? (negative if the curve is inverted)", "YCRV", lambda: last_price("^TNX") - last_price("^IRX"), "pp", 0.2, 0, "{:+.2f} points")},
+           "find": ("num", "How much higher is the 10-year yield than the 3-month yield, in percentage points? (negative if the curve is inverted)", "YCRV", lambda: paper_price("^TNX") - paper_price("^IRX"), "pp", 0.2, 0, "{:+.2f} points")},
     "C3": {"deep": "Worked example: at 3% inflation, $100 buys about $74 of today's goods after 10 years. Stocks of companies that can raise prices without losing customers tend to hold up best; cash under a mattress loses ground every year.",
            "find": ("num", "TIP is a fund of inflation-protected Treasury bonds. What is its return over the last year, in percent?", "TIP GP 1Y", lambda: _m_ret("TIP", 252), "%", 1.0, 0, "{:+.1f}%")},
     "C4": {"deep": "Worked example: a company beats profit estimates by 5% but the stock falls 8%. That happens when guidance (what they expect next quarter) disappoints, or when the beat was already priced in. The forecast usually matters more than the last quarter.",
@@ -6897,6 +7242,10 @@ def _big(v):
 
 @fn("sheet", "Phone stock sheet: quote, key numbers, scorecard, your paper position, member ideas and sales by year in one call", "", hidden=True)
 def sheet(t="", **kw):
+    ask = str(t or "").upper().strip()
+    if re.fullmatch(r"[A-Z][A-Z.\-]{0,5}", ask):  # looks like a ticker: fetch its price, summary and sales side by side, not one after another
+        ahead(("quote", ask), lambda: quote(ask))
+        ahead(("sales", ask), lambda: sales_by_year(ask))
     t = resolve(t) if t else T(t)
     q = quote(t)
     out = {"t": t, "ctx": t, "name": q.get("name") or t, "exch": q.get("exch") or "", "type": q.get("type") or "", "q": q, "stats": []}
@@ -6934,12 +7283,7 @@ def sheet(t="", **kw):
         except Exception as e:
             loop_log("sheet score", e)
         try:
-            def inc_load():
-                st_ = yft(t).income_stmt
-                if st_ is None or "Total Revenue" not in st_.index:
-                    return {}
-                return {str(c)[:10]: num(st_.loc["Total Revenue", c]) for c in st_.columns}
-            inc = cached(("scoreinc", t), 86400, inc_load, disk=True, swr=7 * 86400)
+            inc = sales_by_year(t)
             ys = sorted(k_ for k_, v in inc.items() if v)[-4:]
             if len(ys) >= 2:
                 g = (inc[ys[-1]] / inc[ys[-2]] - 1) * 100 if inc[ys[-2]] else None
@@ -6975,6 +7319,24 @@ def sheet(t="", **kw):
     return out
 
 
+@fn("line", "Phone stock sheet: closing prices only, for the small chart", "", hidden=True)
+def line(t="", period="", **kw):
+    """Five years of daily closes in one small answer (the phone cuts 1M, 3M, YTD, 1Y and 5Y out of it without asking again),
+    or today's and this week's prices for 1D and 5D."""
+    t = T(t)
+    period = str(period or "").upper()
+    if period in INTRA:
+        p, i = INTRA[period]
+        df = cached(("hist", t, p, i), 60, lambda: yft(t).history(period=p, interval=i, auto_adjust=False).rename(columns=str.lower)).dropna(subset=["close"])
+        x = [d.strftime("%Y-%m-%d %H:%M") for d in df.index]
+    else:
+        df, _src = daily(t, 5)
+        x = [d.strftime("%Y-%m-%d") for d in df.index]
+    if df.empty:
+        raise ValueError(f"No price data for {t}")
+    return {"t": t, "x": x, "y": [round(float(v), 4) for v in df["close"]], "cut": DAILY_DAYS}
+
+
 @fn("ptab", "Phone Trade tab: your paper account, positions, open orders and recent trades in one call", "", ticker=False, hidden=True)
 def ptab(**kw):
     if hosted() and not uid():
@@ -6984,12 +7346,7 @@ def ptab(**kw):
     except Exception as e:
         loop_log("ptab fill", e)
     p = paper_read() or paper_new()
-    px = {}
-    for t_ in list(p["pos"]):
-        try:
-            px[t_] = paper_price(t_)
-        except Exception:
-            pass
+    px = paper_prices(p["pos"])
     val = paper_value(p, px)
     pos = []
     for t_, v in sorted(p["pos"].items(), key=lambda kv: -(kv[1]["sh"] * (px.get(kv[0]) or kv[1]["cost"]))):
@@ -7009,12 +7366,7 @@ def cfeed(**kw):
     me = uid() or "local"
     bn = banned()
     L = [x for x in _ideas() if not x.get("hidden") and x.get("u") not in bn][-40:][::-1]
-    px = {}
-    for t_ in {x["t"] for x in L}:
-        try:
-            px[t_] = paper_price(t_)
-        except Exception:
-            pass
+    px = paper_prices({x["t"] for x in L})
     feed = []
     for x in L:
         now = px.get(x["t"])
@@ -7046,11 +7398,9 @@ def mhub(**kw):
             idx.append({"t": nm, "name": NICE.get(nm, nm), "last": float(s_.iloc[-1]), "chg": ret(s_, 1), "sp": tail})
         sec = sorted([{"t": r["t"], "name": r["name"] or r["t"], "chg": r["d1"]} for r in perf_rows(MKT_GROUPS["Sectors"], px) if r["d1"] is not None], key=lambda r: -r["chg"])
         return {"idx": idx, "sec": sec}
-    out = dict(cached(("mhub",), 60, load, swr=600))
-    ev = []
-    try:  # titles only: the odds themselves are shown by Polymarket's own widgets on the ODDS page
-        today = dt.date.today().isoformat()
-        seen = set()
+
+    def odds_titles():  # titles only: the odds themselves are shown by Polymarket's own widgets on the ODDS page
+        ev, today, seen = [], dt.date.today().isoformat(), set()
         for topic, qs in ODDS_TOPICS.items():
             for q_, must in qs[:1]:
                 for e in poly_events(q_, must):
@@ -7058,10 +7408,15 @@ def mhub(**kw):
                         continue
                     seen.add(e["slug"])
                     ev.append({"title": e["title"], "end": e["end"], "topic": topic, "vol": e["vol"]})
-        ev = sorted(ev, key=lambda e: -e["vol"])[:4]
-    except Exception as e:
-        loop_log("mhub odds", e)
-    out["odds"] = [{"title": e["title"], "end": e["end"], "topic": e["topic"]} for e in ev]
+        return [{"title": e["title"], "end": e["end"], "topic": e["topic"]} for e in sorted(ev, key=lambda e: -e["vol"])[:4]]
+    out = dict(cached(("mhub",), 60, load, swr=600))
+    out["odds"] = []
+    if time.time() - S.CACHE.get(("mhubodds_fail",), (0, 0))[0] > 60:
+        try:
+            out["odds"] = cached(("mhubodds",), 900, odds_titles, swr=6 * 3600)
+        except Exception as e:
+            S.CACHE[("mhubodds_fail",)] = (time.time(), 0)
+            loop_log("mhub odds", e)
     return out
 
 
@@ -7090,7 +7445,7 @@ def today(**kw):
     try:
         p = paper_read(uid()) if uid() else paper_read()
         if p and p.get("trades"):
-            px = {t_: paper_price(t_) for t_ in list(p["pos"])[:12]}
+            px = paper_prices(list(p["pos"])[:12])
             val = paper_value(p, {k_: v_ for k_, v_ in px.items() if v_})
             nm = next((n_ for n_, u_ in paper_names().items() if u_ == me), None)
             rows = (_paper_board_read() or {}).get("rows", [])
@@ -7522,6 +7877,8 @@ def filter_page(t="", a="", raw="", **kw):
 
 # ------------------------------------------------------------------ WHATSNEW: release notes shown once after an update
 CHANGELOG = [
+    ["0.18.12", "2026-12-21", [("Much faster, on every device", "The site opens right away with the last prices it had, then swaps in new ones a moment later. While it does, those numbers are slightly dimmed or the page says Updating. Tapping a stock shows its price at once, changing the chart range is instant on a phone, and pages use a lot less data on a weak signal."),
+                                ("Holds up when a source is down", "If a data source stops answering, pages now fall back to the last good numbers (marked Delayed) instead of making everyone wait. Paper orders are never filled on an old price.")]],
     ["0.18.11", "2026-12-21", [("Pages open at the top again on computers", "After visiting Home on a computer, every page you opened landed underneath the greeting and the market map. Now the page replaces Home, like it should.")]],
     ["0.18.10", "2026-12-21", [("Bug fixes", "The Discord link page opens. Changing Look or Menu on a phone keeps the new layout, and turning the phone no longer breaks it. The Phone layout setting no longer empties itself. Paper orders placed after hours show as successful. You can pick a public name while posting an idea, deleting an idea asks first, and long row names wrap.")]],
     ["0.18.9", "2026-12-21", [("Discord commands", "In servers with Giggy's Terminal bot: /leaderboard, /rank (a trader's rank and return), /ideas (the most-liked ideas on a stock) and /link (ties your Discord to your account so /rank shows you).", "LINK")]],
@@ -8310,20 +8667,124 @@ def check_digest_user():
     notify(title, body, tags="sunrise")
 
 
-_WARM = {"last": 0.0, "busy": False}
+_WARM = {"last": 0.0, "busy": False, "lists": 0.0, "clean": 0.0}
+
+
+_VISIT = {"t": 0.0}
+
+
+def note_visit():
+    """Remember that somebody is using the site right now (only the time), so the background jobs can rest when nobody is."""
+    now = time.time()
+    if now - _VISIT["t"] < 60 or not hosted():
+        return
+    _VISIT["t"] = now
+    try:
+        (DATA / "lastvisit").touch()
+    except Exception:
+        pass
+
+
+def quiet_for():
+    """Seconds since anybody opened something."""
+    try:
+        return time.time() - (DATA / "lastvisit").stat().st_mtime
+    except Exception:
+        return 1e9
+
+
+def seen_ticker(t):
+    """Count which stocks get opened (a number per ticker, never who), so the background jobs can keep the popular ones ready."""
+    try:
+        t = str(t or "").upper().strip()
+        if not hosted() or not TICKER_RE.fullmatch(t):
+            return
+        p_ = S.__dict__.setdefault("POP", {})
+        p_[t] = p_.get(t, 0) + 1
+        if sum(p_.values()) < 8:
+            return
+        got, S.__dict__["POP"] = p_, {}
+        f = DATA / "popular.json"
+        try:
+            old = json.loads(f.read_text(encoding="utf-8"))
+        except Exception:
+            old = {}
+        new = {k_: v * 0.97 for k_, v in old.items()}  # older interest fades
+        for k_, v in got.items():
+            new[k_] = new.get(k_, 0) + v
+        wjson(f, dict(sorted(new.items(), key=lambda kv: -kv[1])[:200]))
+    except Exception:
+        pass
+
+
+def popular_tickers(n=12):
+    try:
+        d = json.loads((DATA / "popular.json").read_text(encoding="utf-8"))
+        return [k_ for k_, _v in sorted(d.items(), key=lambda kv: -kv[1])[:n]]
+    except Exception:
+        return []
+
+
+def active_list_tickers(cap=150):
+    """Tickers on the open watchlist and portfolio of everyone who used the site today or yesterday, most shared first."""
+    try:
+        d = json.loads((DATA / "usage.json").read_text(encoding="utf-8"))
+        ids = {u for k_ in sorted(d)[-2:] for u in d[k_].get("users", [])}
+    except Exception:
+        return []
+    n = {}
+    for u in ids:
+        mine = set()
+        try:
+            w = json.loads((DATA / "users" / u / "watchlists.json").read_text(encoding="utf-8"))
+            mine |= set(w["lists"].get(w.get("active"), []))
+        except Exception:
+            pass
+        try:
+            mine |= {str(x).upper().strip() for x in pd.read_csv(DATA / "users" / u / "portfolio.csv", comment="#")["ticker"].tolist()}
+        except Exception:
+            pass
+        for t_ in mine:
+            if TICKER_RE.fullmatch(t_):
+                n[t_] = n.get(t_, 0) + 1
+    return sorted(n, key=lambda t_: -n[t_])[:cap]
 
 
 def warm():
-    """Hosted site: keep the most-viewed pages in the shared cache so visitors never wait for a cold fetch."""
-    if _WARM["busy"] or time.time() - _WARM["last"] < 100:
+    """Hosted site: keep the most-viewed pages in the shared cache so visitors never wait for a cold fetch.
+    Runs in the jobs process; every web worker reads what it saves (see _hot_put). When nobody has been here for 15 minutes it
+    slows right down, so an empty site does not keep asking Yahoo all night: the first visitor then gets the last copy and a new one behind it."""
+    trading = market_session() in ("open", "pre", "post")
+    every = 55 if quiet_for() < 900 else 600 if trading else 1800
+    if _WARM["busy"] or time.time() - _WARM["last"] < every:
         return
     _WARM["busy"], _WARM["last"] = True, time.time()
 
+    def lists():  # every regular visitor's own list: their first screen is then ready before they open the site
+        if time.time() - _WARM["lists"] < (600 if trading else 3 * 3600):
+            return
+        _WARM["lists"] = time.time()
+        names = active_list_tickers()
+        for i in range(0, len(names), 40):
+            closes(names[i:i + 40], "1y")
+
+    def popular():
+        if not trading:
+            return
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=3) as ex:
+            list(ex.map(lambda t_: (quote(t_), daily(t_, 5)), popular_tickers(12)))
+
+    def clean_up():
+        if time.time() - _WARM["clean"] > 3600:
+            _WARM["clean"] = time.time()
+            hot_clean()
+
     def go():
         try:
-            for job in (lambda: closes(WL_DEFAULT, "1y"), lambda: mkt(), lambda: rot(),
+            for job in (lambda: closes(WL_DEFAULT, "1y"), lambda: _today_mood(), lambda: mhub(), lambda: mkt(), lambda: quote("NQ=F"), lambda: rot(), popular, lists,
                         lambda: [(earnings_date(n_), earn_session(n_)) for n_ in BIG_EARN], lambda: breadth(),
-                        lambda: [uvol(view=v_) for v_ in UVOL_VIEWS]):
+                        lambda: [uvol(view=v_) for v_ in UVOL_VIEWS], clean_up):
                 try:
                     job()
                 except Exception as e:

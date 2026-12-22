@@ -3,12 +3,12 @@ Personal install: run start_terminal.bat, then open http://127.0.0.1:8765
 Hosted for many users: set RT_MODE=hosted in settings.txt (see HOSTING.md). Each signed-in user gets their own data folder.
 """
 import importlib, threading, time, math, datetime as dt, pathlib, traceback
-import os, re, json, hmac, hashlib, base64, secrets, collections
+import os, re, gzip, json, hmac, hashlib, base64, secrets, collections
 from urllib.parse import urlencode
 import pandas as pd
 import requests
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, JSONResponse, HTMLResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, HTMLResponse, RedirectResponse, Response
 from starlette.concurrency import run_in_threadpool
 
 import rt_config
@@ -28,7 +28,7 @@ OPEN_LOGIN = LOGIN_MODE not in ("discord", "supabase", "local")
 SUPA_URL = os.environ.get("SUPABASE_URL", "").strip().rstrip("/")
 SUPA_KEY = os.environ.get("SUPABASE_KEY", "").strip()  # the publishable (anon) key, safe to show in a browser
 ADMINS = {x.strip() for x in os.environ.get("RT_ADMIN", "").split(",") if x.strip()}
-RATE = int(os.environ.get("RT_RATE_PER_MIN", "90") or 90)
+RATE = int(os.environ.get("RT_RATE_PER_MIN", "150") or 150)
 COOKIE, MAX_AGE = "rt_s", 30 * 86400
 HITS = collections.defaultdict(collections.deque)
 
@@ -118,6 +118,7 @@ async def gate(request: Request, call_next):
         fresh = "a" + secrets.token_hex(12)
         sess = {"u": fresh, "n": ""}
     request.state.user = sess
+    request.state.fresh = bool(fresh)
     if sess is None and not path.startswith(OPEN_PATHS):
         if path.startswith("/api/"):
             return JSONResponse({"error": "Please sign in again.", "login": True}, status_code=401)
@@ -128,7 +129,7 @@ async def gate(request: Request, call_next):
         ip = _client_ip(request)
         if not allow(sess["u"]) or (OPEN_LOGIN and not allow("ip:" + ip[:60], RATE * 3)):
             return JSONResponse({"error": "ValueError: Slow down a little. Too many requests in the last minute, try again shortly."})
-    elif sess and path.startswith(("/api/prefs", "/api/export", "/auth/account")) and not allow("x:" + sess["u"], 40):
+    elif sess and path.startswith(("/api/prefs", "/api/boot", "/api/export", "/auth/account")) and not allow("x:" + sess["u"], 40):
         return JSONResponse({"error": "Slow down a little and try again in a minute."}, status_code=429)
     resp = await call_next(request)
     resp.headers.setdefault("X-Content-Type-Options", "nosniff")
@@ -191,6 +192,8 @@ LOGIN_PAGE = """<!doctype html><html><head><meta charset="utf-8"><meta name="vie
 a.b,button{display:block;width:100%;box-sizing:border-box;margin:18px 0 8px;padding:13px;border-radius:8px;border:0;background:#5865f2;color:#fff;font:600 15px system-ui;text-decoration:none;cursor:pointer}
 input{width:100%;box-sizing:border-box;padding:11px;border-radius:8px;border:1px solid #333;background:#14171c;color:#e6e6e6;font:16px system-ui}
 small{color:#6b7280;display:block;margin-top:18px;line-height:1.5}</style></head><body><div class="c">
+<script>try{Object.keys(localStorage).forEach(function(k){if(k.indexOf('rt_s_')===0||k==='rt_in')localStorage.removeItem(k)});sessionStorage.removeItem('rt_bounce')}catch(e){}if((window.name||'').charAt(0)==='[')window.name='';
+function rtIn(){try{localStorage.setItem('rt_in','1')}catch(e){}}</script>
 <h1>RESEARCH TERMINAL</h1><p>Charts, financials, valuation, filings, screens and price alerts. Free.</p>__BODY__
 <small>Your portfolio, watchlist, notes and alerts are private to your account.<br>Not financial advice. Free data can be delayed or wrong.</small></div></body></html>"""
 
@@ -768,7 +771,7 @@ async function go(e,mode){e.preventDefault();if(resetMode)mode='reset';if(linkTo
  say('Working...');
  try{const r=await fetch('/auth/local/'+mode,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json().catch(()=>({}));
   if(!r.ok||!d.ok){say(d.error||'That did not work. Try again.');return false;}
-  if(d.code){say('');$('forms').style.display='none';$('code').value=d.code;$('done').style.display='block';history.replaceState(null,'','/login');}else{location.href='/?new=1';}
+  rtIn();if(d.code){say('');$('forms').style.display='none';$('code').value=d.code;$('done').style.display='block';history.replaceState(null,'','/login');}else{location.href='/?new=1';}
  }catch(x){say('Could not reach the server. Try again.');}
  return false;}
 </script>"""
@@ -784,7 +787,7 @@ SUPA_FORM = """<div id="msg" style="min-height:22px;color:#ffb000;margin:10px 0"
 const U=__URL__,K=__KEY__,H={'apikey':K,'Content-Type':'application/json'};const $=i=>document.getElementById(i);
 function say(t){$('msg').textContent=t;}
 async function finish(tok){const r=await fetch('/auth/supabase',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:tok})});
- if(r.ok){location.href='/';}else{say('Sign-in did not finish. Try again.');}}
+ if(r.ok){rtIn();location.href='/';}else{say('Sign-in did not finish. Try again.');}}
 const rec=new URLSearchParams(location.hash.slice(1));
 if(rec.get('type')==='recovery'&&rec.get('access_token')){$('em').style.display='none';$('em').required=false;$('b2').style.display='none';$('fg').style.display='none';$('b1').textContent='Save new password';say('Choose a new password.');}
 async function go(e,mode){e.preventDefault();const em=$('em').value.trim(),pw=$('pw').value;
@@ -919,6 +922,7 @@ def dispatch(name, params, user=None):
 
 def _dispatch(name, params):
     name = name.lower()
+    fast = params.pop("fast", None)  # "give me the last copy now, I will ask again": only pages that just show market data
     if name == "_help":
         return {"funcs": [{"name": k.upper(), "desc": v["desc"], "usage": v["usage"], "ticker": v["ticker"], "group": v["group"]}
                           for k, v in F.FUNCS.items() if not v.get("hidden")],
@@ -931,8 +935,15 @@ def _dispatch(name, params):
         return {"error": f"Unknown function {name.upper()}.{hint} Type HELP or press Ctrl+K for every page."}
     box = {}
     atok = S.ASOF.set(box) if hasattr(S, "ASOF") else None
+    ftok = S.FAST.set(True) if fast and hasattr(S, "FAST") and name in getattr(F, "FAST_OK", ()) and not (name == "wl" and params.get("a")) else None
     try:
         out = f["fn"](**params)
+        if isinstance(out, dict):
+            out = dict(out)  # it may be the shared cached copy: never write this request's labels into it
+        if name in ("sheet", "gp", "des"):
+            F.seen_ticker(params.get("t"))
+        if name != "tape":  # the price strip also ticks in tabs nobody is looking at
+            F.note_visit()
         try:
             F.track(name)
         except Exception:
@@ -947,6 +958,8 @@ def _dispatch(name, params):
             out["_asof"] = int(box["t"])
             if box.get("stale"):
                 out["_stale"] = True
+        if isinstance(out, dict) and box.get("old"):
+            out["_old"] = 1  # a newer copy is on its way: the page asks once more
         return out
     except Exception as e:
         try:
@@ -960,8 +973,22 @@ def _dispatch(name, params):
         tb = traceback.format_exc(limit=4)
         return {"error": f"{type(e).__name__}: {str(e)[:400]}", "trace": tb[-1200:]}
     finally:
+        if ftok is not None:
+            S.FAST.reset(ftok)
         if atok is not None:
             S.ASOF.reset(atok)
+
+
+def _packed(res, zip_ok):
+    """The answer as bytes, compressed. Done in the worker thread so big answers never hold up everyone else's."""
+    raw = json.dumps(clean(res), ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
+    if zip_ok and len(raw) > 900:
+        return gzip.compress(raw, 5, mtime=0), {"Content-Encoding": "gzip", "Vary": "Accept-Encoding"}
+    return raw, {}
+
+
+def _zip_ok(request):
+    return "gzip" in request.headers.get("accept-encoding", "").lower()
 
 
 @app.api_route("/api/fn/{name}", methods=["GET", "POST"])
@@ -975,8 +1002,25 @@ async def fn(name: str, request: Request):
         except Exception:
             pass
     sess = getattr(request.state, "user", None) if HOSTED else None
-    res = await run_in_threadpool(dispatch, name, params, sess["u"] if sess else None)
-    return JSONResponse(clean(res), headers={"Cache-Control": "no-store"})
+    u_, z_ = sess["u"] if sess else None, _zip_ok(request)
+    raw, h_ = await run_in_threadpool(lambda: _packed(dispatch(name, params, u_), z_))
+    return Response(raw, media_type="application/json", headers={"Cache-Control": "no-store", **h_})
+
+
+@app.get("/api/boot")
+def boot(request: Request, h: str = ""):
+    """What the page needs before it can draw, in one answer: the list of pages (only if the browser's copy is out of date),
+    this person's settings, their name, and the version."""
+    sess = (getattr(request.state, "user", None) or {}) if HOSTED else {}
+    help_ = _dispatch("_help", {})
+    hv = hashlib.sha1((json.dumps(help_, sort_keys=True) + repr(sorted(getattr(F, "FAST_OK", ())))).encode()).hexdigest()[:12]
+    out = {"v": F.app_version(), "h": hv, "prefs": prefs_get(request), "name": sess.get("n", ""),
+           "me": hmac.new(_key(), b"me:" + sess["u"].encode(), hashlib.sha256).hexdigest()[:10] if sess.get("u") else "local",
+           "news": (getattr(F, "CHANGELOG", None) or [[""]])[0][0]}
+    if h != hv:
+        out["help"] = {**help_, "fast": sorted(x.upper() for x in getattr(F, "FAST_OK", ()))}
+    raw, hd = _packed(out, _zip_ok(request))
+    return Response(raw, media_type="application/json", headers={"Cache-Control": "no-store", **hd})
 
 
 @app.get("/api/_reload")
@@ -1092,19 +1136,19 @@ def _start():
 
 @app.get("/manifest.json")
 def manifest():
-    return FileResponse(ROOT / "static" / "manifest.json", media_type="application/manifest+json")
+    return FileResponse(ROOT / "static" / "manifest.json", media_type="application/manifest+json", headers={"Cache-Control": "public, max-age=86400"})
 
 
 @app.get("/icon-{size}.png")
 def icon(size: int):
     f = ROOT / "static" / f"icon-{512 if size > 180 else 180}.png"
-    return FileResponse(f, media_type="image/png")
+    return FileResponse(f, media_type="image/png", headers={"Cache-Control": "public, max-age=604800"})
 
 
 @app.get("/apple-touch-icon.png")
 @app.get("/apple-touch-icon-precomposed.png")
 def touch_icon():
-    return FileResponse(ROOT / "static" / "icon-180.png", media_type="image/png")
+    return FileResponse(ROOT / "static" / "icon-180.png", media_type="image/png", headers={"Cache-Control": "public, max-age=604800"})
 
 
 @app.get("/preview")
@@ -1116,20 +1160,55 @@ def preview(q: str = "", w: int = 390, h: int = 780):
                         f'<iframe src="{src}" style="width:{w}px;height:{h}px;border:0;border-radius:18px"></iframe></body>')
 
 
-HOSTED_JS = """<script>window.RT_HOSTED=true;window.RT_DISCORD=__DISCORD__;(function(){var f=window.fetch;window.fetch=async function(){var r=await f.apply(this,arguments);
-if(r.status===401){location.href='/login';}return r;};document.addEventListener('DOMContentLoaded',function(){var a=document.createElement('a');a.id='acct';a.href='/auth/logout';
-a.textContent=__NAME__?__NAME__+' \u00b7 sign out':'Use on another device';if(!__NAME__)a.href='/auth/link';a.style.cssText='position:fixed;right:10px;bottom:6px;font:11px system-ui,sans-serif;color:#8a8f98;z-index:60;text-decoration:none;background:rgba(0,0,0,.45);padding:2px 6px;border-radius:4px';
-document.body.appendChild(a);});})();</script>"""
+# bye(): not signed in, so go to the sign-in page. If the visitor keeps being sent back and forth (a page copy from before a settings
+# change, or a browser that refuses cookies), it asks the server itself, and after that it stops: one open tab must never circle forever.
+HOSTED_JS = """<script>window.RT_HOSTED=true;window.RT_DISCORD=__DISCORD__;window.RT_OPEN=__OPEN__;window.RT_V="__V__";(function(){
+function bye(){if(window.RT_BYE)return;window.RT_BYE=1;try{localStorage.removeItem('rt_in');}catch(e){}
+var now=Date.now(),L=null;try{L=JSON.parse(sessionStorage.getItem('rt_bounce')||'[]');}catch(e){try{L=JSON.parse(window.name||'[]');}catch(x){}}
+if(!Array.isArray(L))L=[];L=L.filter(function(x){return now-x<60000;});L.push(now);var s=JSON.stringify(L);try{sessionStorage.setItem('rt_bounce',s);}catch(e){window.name=s;}
+if(L.length<3){location.href='/login';return;}if(L.length<5){location.replace('/?v='+now);return;}
+var show=function(){document.body.innerHTML='<div style="max-width:340px;margin:30vh auto 0;padding:0 20px;font:16px/1.5 system-ui,sans-serif;text-align:center;color:#ececec">You are not signed in, and opening the sign-in page did not work. Check that this browser allows cookies for this site.<br><br><a href="/login" style="color:#ffb000">Try again</a></div>';};
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',show);else show();}
+var f=window.fetch;window.fetch=async function(){var r=await f.apply(this,arguments);if(r.status===401)bye();return r;};document.addEventListener('DOMContentLoaded',function(){(window.RT_BOOT||Promise.resolve(null)).then(function(b){var n=(b&&b.name)||'',a=document.createElement('a');a.id='acct';a.href='/auth/logout';
+a.textContent=n?n+' \u00b7 sign out':'Use on another device';if(!n)a.href='/auth/link';a.style.cssText='position:fixed;right:10px;bottom:6px;font:11px system-ui,sans-serif;color:#8a8f98;z-index:60;text-decoration:none;background:rgba(0,0,0,.45);padding:2px 6px;border-radius:4px';
+document.body.appendChild(a);});});})();</script>"""
+_PAGE = None
+EDGE_CACHE = os.environ.get("RT_EDGE_CACHE", "").strip().lower() != "off"
+
+
+def _page():
+    """The page is the same for everyone (names and settings come from /api/boot), so it is prepared and compressed once."""
+    global _PAGE
+    f, v = ROOT / "static" / "index.html", F.app_version()
+    key, p_ = (f.stat().st_mtime_ns, v), _PAGE
+    if p_ is None or p_["key"] != key:
+        js = HOSTED_JS.replace("__DISCORD__", "true" if DISCORD_HOOK else "false").replace("__OPEN__", "true" if OPEN_LOGIN else "false").replace("__V__", re.sub(r"[^\w.]", "", v)) if HOSTED else ""
+        raw = f.read_text(encoding="utf-8").replace("<head>", "<head>" + js, 1).encode("utf-8")
+        p_ = _PAGE = {"key": key, "raw": raw, "gz": gzip.compress(raw, 6, mtime=0), "tag": hashlib.sha1(raw).hexdigest()[:20]}
+    return p_
 
 
 @app.get("/")
 def index(request: Request):
-    f = ROOT / "static" / "index.html"
+    p_ = _page()
+    raw, gz, tag = p_["raw"], p_["gz"], p_["tag"]
+    h = {"ETag": f'"{tag}"', "Vary": "Accept-Encoding"}
     if not HOSTED:
-        return FileResponse(f, headers={"Cache-Control": "no-store"})
-    name = json.dumps((getattr(request.state, "user", None) or {}).get("n", "")).replace("<", "\\u003c")
-    html = f.read_text(encoding="utf-8").replace("<head>", "<head>" + HOSTED_JS.replace("__NAME__", name).replace("__DISCORD__", "true" if DISCORD_HOOK else "false"), 1)
-    return HTMLResponse(html, headers={"Cache-Control": "no-store"})
+        h["Cache-Control"] = "no-cache"
+    elif getattr(request.state, "fresh", False):
+        h = {"Cache-Control": "no-store"}  # first visit in open mode: this answer sets their cookie
+    elif OPEN_LOGIN or not EDGE_CACHE:
+        h["Cache-Control"] = "private, no-cache"
+    else:
+        # Nothing personal in it, so Vercel may keep a copy close to the visitor. An old copy fixes itself: the page compares
+        # its version with /api/boot and reloads once. Signed-out people are sent to /login by the first 401.
+        h["Cache-Control"] = "public, max-age=0, must-revalidate"
+        h["Vercel-CDN-Cache-Control"] = "public, s-maxage=60, stale-while-revalidate=86400"
+    if "ETag" in h and tag in request.headers.get("if-none-match", ""):
+        return Response(status_code=304, headers=h)
+    if _zip_ok(request):
+        return Response(gz, media_type="text/html; charset=utf-8", headers={**h, "Content-Encoding": "gzip"})
+    return Response(raw, media_type="text/html; charset=utf-8", headers=h)
 
 
 if __name__ == "__main__":

@@ -73,7 +73,12 @@ User data lives in `data/users/` and is never touched by an update. Back that fo
 - Prices come from Yahoo Finance through yfinance, which is meant for personal use. A shared server can be
   throttled or blocked by Yahoo without warning. If that happens, people can still use the install-your-own version.
 - SEC, Treasury, NY Fed and BLS data are public.
-- Each person is limited to 90 requests a minute by default (`RT_RATE_PER_MIN`).
+- Each person is limited to 150 requests a minute by default (`RT_RATE_PER_MIN`).
+- If Vercel sits in front of the server: the site's page is the same for everyone, so Vercel keeps a copy for a minute and answers from the
+  copy nearest the visitor. Prices, accounts and trades are never kept there. `RT_EDGE_CACHE=off` turns this off.
+- Vercel's free plan includes 1,000,000 requests and 100 GB a month and pauses the project when either runs out, so watch the Usage page before
+  promoting the site to a big group. Tailscale Funnel has a bandwidth limit of its own that cannot be raised.
+- `data/hot/` and `data/cache/` hold shared copies of public market data so pages open quickly. They rebuild themselves: leave them out of backups.
 - Optional Supabase sign-in (email + password with email reset): `RT_LOGIN=supabase`, `SUPABASE_URL`, `SUPABASE_KEY` (the publishable key). In Supabase set Site URL to your address and add `https://YOUR-ADDRESS/login` to Redirect URLs.
 - `RT_LOGIN=` (empty) means no sign-in: an account lives in the browser that made it. Clearing cookies loses access unless the person saved their private link.
 - Optional Discord sign-in: set `RT_LOGIN=discord`, `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` (discord.com/developers > OAuth2, redirect URL `https://YOUR-ADDRESS/auth/callback`). `DISCORD_GUILD_ID` limits it to one server.
