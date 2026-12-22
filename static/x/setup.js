@@ -41,7 +41,7 @@ RTX.css('setup',`
 .wxs b{display:block;font-size:15px}.wxs span{color:var(--dim);font-size:12.5px}
 .wxl{background:none;border:0;padding:0;color:var(--text);font-weight:650;min-width:52px;min-height:28px;text-align:left}
 .wxf{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0}
-.wxf input{background:var(--bg);border:1px solid var(--line);border-radius:999px;color:var(--text);font:inherit;padding:8px 14px;width:170px;text-transform:uppercase;outline:none}
+.wxf input{background:color-mix(in srgb,var(--text) 6%,transparent);border:1px solid var(--line);border-radius:999px;color:var(--text);font:inherit;padding:8px 14px;width:170px;text-transform:uppercase;outline:none}
 .wxf input:focus{border-color:var(--text)}
 .wxf input::placeholder{text-transform:none;color:var(--dim)}
 .wxb{background:var(--text);color:var(--bg);border:0;border-radius:999px;padding:9px 18px;font-weight:650}

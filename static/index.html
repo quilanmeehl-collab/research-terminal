@@ -1129,8 +1129,10 @@ function phoneHelp(){const p={fn:'HELP',t:'',a:'',params:{}};mk(p);V.forEach(x=>
   p.el.querySelector('.t').textContent='How it works';
   p.el.querySelector('.pbody').innerHTML=`<div class="vguide">
    ${q('Find a company','Tap the search box at the top and type a name or ticker, like apple or NVDA. The tabs under its name switch between overview, chart, financials and value.','AAPL DES|Open Apple')}
-   ${q('The bottom bar','Home brings you back here. Markets is the big picture for today. Search jumps to the search box. Trade is paper trading. More has every other page.','')}
+   ${q('The bottom bar','Home brings you back here. Markets is the big picture for today. Trade has the page for the morning, your journal and paper trading. More has every other page.','')}
    ${q('Practice trading','Everyone gets $100,000 of pretend money. Buy and sell real stocks at real prices and climb the leaderboard. Nothing real is at risk.','PAPER|Open paper trading')}
+   ${q('Day and week trades','Before the bell shows what is moving, who reports and what news is due. Game plan, under any stock, lists the prices that matter today and this week.','PREP|Open Before the bell')}
+   ${q('Trade journal','Bring in the file from your broker. It pairs your trades, checks them against your own rules and shows what makes and what costs you money. Only you can see it.','JOURNAL|Open the journal')}
    ${q('Learn as you go','Short lessons with a one-question check, each tied to a real page. Turn on Beginner mode in Settings and every number gets a plain-English note.','LEARN|Open lessons')}
    ${q('Member ideas and lists','Post a bull or bear take on a stock, like the good ones, and copy watchlists other members share. Keep it clean: no ads, links or slurs.','IDEAS|Open ideas')}
    ${q('Charts','Pinch or tap + to zoom, swipe sideways to move. Drag the price axis on the right to stretch prices, then drag the chart any way. Reset or double tap fits it again.','SPY GP|Open a chart')}
@@ -1145,7 +1147,7 @@ function help(){if(IW<=820)return phoneHelp();const p={fn:'HELP',t:'',a:'',param
   <h2>Start here</h2>
   <div class="step"><div class="n">1</div><div>Click the search box at the top (or press <kbd>/</kbd>) and type a company name or ticker, like <b>apple</b> or <b>NVDA</b>. Pick it from the list or press Enter.</div></div>
   <div class="step"><div class="n">2</div><div>The company opens with its name and price at the top. Use the row of tabs under the name (Overview, Chart, Financials...) to look at it from different angles.</div></div>
-  <div class="step"><div class="n">3</div><div>The menu (<b>Markets, Research, Macro, Community, Portfolio</b>) holds everything that is not about one company. Each group shows the everyday pages first and the rest under More. Tap the star next to any page to pin it to the top. Click the <b>RESEARCH TERMINAL</b> logo to go back to the home screen.</div></div>
+  <div class="step"><div class="n">3</div><div>The menu (<b>Markets, Research, Macro, Trade, Journal, Community, Portfolio</b>) holds everything that is not about one company. Each group shows the everyday pages first and the rest under More. Tap the star next to any page to pin it to the top. Click the <b>RESEARCH TERMINAL</b> logo to go back to the home screen.</div></div>
   <div class="step"><div class="n">4</div><div>Click <b>Split view</b> to see two things side by side, for example the chart next to the financials. Anything in the accent color can be clicked.</div></div>
   <div class="step"><div class="n">5</div><div>On any page: <b>Share</b> copies a link to it, and <b>Download CSV</b> above a table saves it as a spreadsheet file. Next to each page title, a dot shows how fresh the data is: <b class="up">Live</b>, <b class="amber">Delayed</b> or <b class="dn">source not answering</b>. Your look, start page, alerts and account are in <b>Settings</b> (the gear at the top right).</div></div>
 
@@ -1153,6 +1155,7 @@ function help(){if(IW<=820)return phoneHelp();const p={fn:'HELP',t:'',a:'',param
   <table><tr><th class="l">Tab</th><th class="l">What it answers</th><th></th></tr>
   ${row('Overview','What is this company, how big is it, how expensive is the stock, how profitable is it?',T_+' DES')}
   ${row('Chart','How has the price moved? The top buttons change the time range. The third row adds Bollinger bands, VWAP, MACD or earnings dates. To compare, type a second ticker after VS, like '+T_+' GP 1Y VS QQQ.',T_+' GP')}
+  ${row('Game plan','Which prices matter today and this week? Recent highs and lows, averages and option levels, how far it usually moves, and what news is due.',T_+' PLAN')}
   ${row('Financials','Revenue, profit, debt and cash over several years or quarters.',T_+' FA')}
   ${row('Valuation','What is a share worth? Put in your own WACC and growth for a fair value, or flip to see how much growth the price already assumes.',T_+' DCF')}
   ${row('Peers','How does it stack up against similar companies on price and profitability?',T_+' RV')}
@@ -1188,6 +1191,15 @@ function help(){if(IW<=820)return phoneHelp();const p={fn:'HELP',t:'',a:'',param
   ${row('Futures positioning','Who is long and short NQ, ES, gold, oil, Treasuries and more, from the weekly CFTC report.','COT')}
   ${row('News wire','Press releases straight from the Fed, SEC, the government economic data office and the CFTC.','WIRE')}
   ${row('Treasury auctions','Upcoming auctions and how much demand the last ones saw.','AUC')}
+  <tr><th class="l" colspan="3">Trade</th></tr>
+  ${row('Before the bell','The morning on one page: futures, your stocks, what is moving before the open and why, who reports, what news is due and which stocks are halted.','PREP')}
+  ${row('What happened next','Pick a setup, like a gap up or a 52-week high. See how often stocks were higher afterwards, next to an ordinary day, and which ones show it today.','SETUP')}
+  ${row('Paper trading','$100,000 of pretend money to buy and sell real stocks at real prices, with a leaderboard.','PAPER')}
+  <tr><th class="l" colspan="3">Journal</th></tr>
+  ${row('Trade journal','Bring in the file from your broker. It pairs your trades, checks them against your own rules and shows what makes and what costs you money. Only you can see it.','JOURNAL')}
+  <tr><th class="l" colspan="3">Community</th></tr>
+  ${row('Ideas','What members are watching and why, and how each call has done since it was posted.','IDEAS')}
+  ${row('Learning paths','Short lessons with a one-question check, each tied to a real page.','LEARN')}
   <tr><th class="l" colspan="3">Portfolio</th></tr>
   ${row('My portfolio','Your holdings, profit and loss, and risk. Add positions right on the page. The Report card tab grades it against simply owning SPY.','PORT')}
   ${row('Watchlist','Up to 10 lists (for example swings or earnings plays). The one you pick runs in the moving strip at the top.','WL')}
@@ -1443,13 +1455,13 @@ function palette(){if(document.querySelector('.pal'))return;const m=document.cre
   m.addEventListener('click',e=>{if(e.target===m)return close();const pi=e.target.closest('.pi');if(pi)go(list[+pi.dataset.i]);});
   draw();setTimeout(()=>inp.focus(),0);}
 const TOUR=[['#cmd','Search anything','Type a company or ticker, like apple or NVDA, and press Enter. You land on its overview with tabs for the chart, financials, valuation and more.'],
-  ['nav','Every page lives in these menus','Markets for the big picture, Research to find and compare stocks, Macro for the economy and the Fed, Community for paper trading, ideas and lessons, Portfolio for your watchlist, portfolio and alerts. Tap the star next to a page to pin it to the top. Help is at the bottom.'],
+  ['nav','Every page lives in these menus','Markets for the big picture, Research to find and compare stocks, Macro for the economy and the Fed, Trade for the morning and paper trading, Journal for your own trades, Community for ideas and lessons, Portfolio for your watchlist, portfolio and alerts. Tap the star next to a page to pin it to the top. Help is at the bottom.'],
   ['[data-run="SETTINGS"]','Make it yours','Settings has the look, your start page, alerts to your phone, and Beginner mode, which explains every number in plain English.'],
   ['.helpbtn[data-run="HELP"]','Stuck? Help is here','Help explains every page. On a computer, Ctrl+K jumps to any page by name. Everything here is free.'],
   [null,'You are set','Try it on a real company now.']];
 const TOURP=[['#cmd','Search anything','Type a company or ticker, like apple or NVDA. You land on its overview with tabs for the chart, financials and valuation.'],
   ['.mtab div[data-n="Markets"]','The big picture','Markets shows indexes, sectors, rates and what is moving today.'],
-  ['.mtab div[data-n="Trade"]','Practice with pretend money','Trade gives you $100,000 of pretend money to practice with, plus a leaderboard.'],
+  ['.mtab div[data-n="Trade"]','For your trading','The morning on one page, a journal for your own trades, and $100,000 of pretend money to practice with.'],
   ['.mtab div[data-n="More"]','Everything else is here','More has every page: watchlist, alerts, calendar, lessons, member ideas, Settings (turn on Beginner mode there) and Help.'],
   [null,'You are set','Try it on a real company now.']];
 const TT=()=>IW<=820?TOURP:window.D2ON&&D2ON()?D2TOUR:TOUR;
