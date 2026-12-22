@@ -1,11 +1,11 @@
 """Trade journal: storage, fills into trades, the person's rules and the numbers."""
-import contextlib, datetime as dt, json, sqlite3, time, pathlib
+import contextlib, datetime as dt, json, sqlite3, threading, time, pathlib
 from zoneinfo import ZoneInfo
 import rt_functions as F
 import rt_journal_read as R
 
 NY = ZoneInfo("America/New_York")
-MAX_FILLS, MAX_ACCOUNTS, MAX_NOTE, MIN_GROUP = 50_000, 20, 1000, 20
+MAX_FILLS, MAX_ACCOUNTS, MAX_NOTE, MIN_GROUP = 20_000, 20, 1000, 20
 EPS = 1e-7
 SETUPS = ["Breakout", "Pullback", "Reversal", "Trend", "Range"]
 MISTAKES = ["Moved the stop", "Too big", "Chased", "No plan", "Cut the winner early", "Let the loser run", "Revenge trade", "No stop"]
@@ -618,6 +618,20 @@ def join_legs(trades, split, joins, con=None):
 
 
 # ------------------------------------------------------------------ everything about every trade
+_HELD = threading.local()  # the trades this request has loaded
+
+
+def let_go():
+    """A trade knows its copies on other accounts and they know it: a circle that Python only cleans up much later. With thousands of
+    trades that adds up quickly, so every request takes its own apart when it is done."""
+    for trades in getattr(_HELD, "lists", None) or []:
+        for t in trades:
+            for x in t.get("legs") or []:
+                x.clear()
+            t.clear()
+    _HELD.lists = []
+
+
 def load(con, news=None):
     """All trades of this person with tags, the automatic facts and verdicts, oldest first."""
     news = news or news_book()
@@ -683,6 +697,7 @@ def load(con, news=None):
         count[k] = t["nth"] = count.get(k, 0) + 1
     judge(trades, [dict(r, p=json.loads(r["params"])) for r in con.execute("SELECT * FROM rules ORDER BY id")])
     link(trades, kv(con, "link_copies", True))
+    _HELD.lists = (getattr(_HELD, "lists", None) or []) + [trades]
     return trades
 
 

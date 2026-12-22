@@ -1054,6 +1054,8 @@ def journal(t="", a="", raw="", **kw):
         raise
     except Exception as e:
         _trouble(e)
+    finally:
+        C.let_go()
     return {"title": "JOURNAL", "sub": "", "source": SOURCE, "blocks": [{"type": "x", "x": "journal", **out}]}
 
 
