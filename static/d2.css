@@ -83,7 +83,7 @@ body.d2 #d2rail .ri span{flex:none;height:19px;overflow:hidden;line-height:19px;
 body.d2 #d2rail .sp{flex:1}
 body.d2 #d2rail .sm{flex:none;align-self:center;width:42px;height:38px;border-radius:12px;display:flex;align-items:center;justify-content:center;color:var(--dim)}body.d2 #d2rail .sm.on{color:var(--pkc)}
 body.d2 #d2rail .fo{flex:none;margin-top:6px;height:34px;border-radius:11px;display:flex;align-items:center;justify-content:center;gap:5px;background:var(--btnb);color:var(--mid);font-size:12px;font-weight:500}body.d2 #d2rail .fo svg{transition:transform .3s}
-body.d2.navfold{--rail:54px;--ri:44px}body.d2.navfold #d2rail .ri span{height:0;opacity:0}body.d2.navfold #d2rail .fo span{display:none}body.d2.navfold #d2rail .fo svg{transform:rotate(180deg)}
+@media(max-height:760px){body.d2{--ri:47px}body.d2 #d2rail .ri span{height:16px;line-height:16px;font-size:10.5px}body.d2 #d2rail .sm{height:32px}}body.d2.navfold{--rail:54px;--ri:44px}body.d2.navfold #d2rail .ri span{height:0;opacity:0}body.d2.navfold #d2rail .fo span{display:none}body.d2.navfold #d2rail .fo svg{transform:rotate(180deg)}
 
 /* ---------- list column */
 body.d2 #d2list{display:block;flex:none;width:264px;overflow:hidden;position:relative;background:var(--bg);border-right:1px solid var(--ln)}

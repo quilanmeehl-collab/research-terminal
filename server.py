@@ -955,6 +955,8 @@ def _dispatch(name, params):
             F.seen_ticker(params.get("t"))
             if isinstance(out, dict) and not out.get("error"):
                 F.warm_next(out.get("ctx") or out.get("t") or params.get("t"))  # the other tabs of this stock, behind the page
+        elif name in ("n", "cf", "txt", "diff") and isinstance(out, dict) and not out.get("error"):
+            F.warm_next(out.get("ctx") or params.get("t"), "sec")  # the annual report pages sit next to these and take longest
         if name != "tape":  # the price strip also ticks in tabs nobody is looking at
             F.note_visit()
         try:

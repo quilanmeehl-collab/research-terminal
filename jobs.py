@@ -28,6 +28,9 @@ except OSError:
 import rt_functions as F  # noqa: E402  (loads settings.txt too)
 
 
+F.YAHOO_WAIT = max(F.YAHOO_WAIT, 20)  # nobody is waiting for this process, so it can be more patient with Yahoo
+
+
 def main():
     parent = os.getppid()
     print(f"jobs: started pid {os.getpid()}, parent {parent}", flush=True)

@@ -452,13 +452,25 @@ def ahead(name, f):
     _bg(("ahead",) + (name if isinstance(name, tuple) else (name,)), go)
 
 
-def pmap(f, items, n=6):
-    """f over items, n at a time, answers in order. Unlike a plain pool the threads know who is asking and whether the last copy will do."""
+def pmap(f, items, n=6, wait=None):
+    """f over items, n at a time, answers in order. Unlike a plain pool the threads know who is asking and whether the last copy will do.
+    With wait (seconds), a page that is going to ask again anyway takes what came back in that time, None for the others, and gets
+    those with its second request: they keep loading behind it. f must keep its answers in cached() or info() for that to help."""
     import contextvars
-    from concurrent.futures import ThreadPoolExecutor
+    from concurrent.futures import ThreadPoolExecutor, TimeoutError as Late
     todo = [(contextvars.copy_context(), x) for x in items]
-    with ThreadPoolExecutor(n) as ex:
-        return list(ex.map(lambda p_: p_[0].run(f, p_[1]), todo))
+    if not (wait and _fast_on()):
+        with ThreadPoolExecutor(n) as ex:
+            return list(ex.map(lambda p_: p_[0].run(f, p_[1]), todo))
+    ex, until, out = ThreadPoolExecutor(n), time.time() + wait, []
+    for j in [ex.submit(c_.run, f, x) for c_, x in todo]:
+        try:
+            out.append(j.result(timeout=max(0, until - time.time())))
+        except Late:
+            out.append(None)
+            _note_old()
+    ex.shutdown(wait=False)
+    return out
 
 
 def _refresh_bg(key, f, path, ttl=0):
@@ -590,9 +602,29 @@ def df_table(df, title="", fmts=None, rename=None, max_rows=60, index=False):
     return table(df.to_dict("records"), cols, title)
 
 
-def yft(t):
+YAHOO_WAIT = float(os.environ.get("RT_YAHOO_WAIT", "").strip() or 8)  # seconds (the jobs process allows itself more, see jobs.py)
+
+
+def _yf():
+    """Our Yahoo library, told to give up on a request after YAHOO_WAIT seconds. By itself it waits up to 30, so one request that got
+    stuck held up a whole page, and everyone else who was waiting for the same page."""
     import yfinance as yf
-    return yf.Ticker(t)
+    try:
+        from yfinance.data import YfData
+        real = YfData._make_request
+        if not getattr(real, "rt_wait", False):
+            def ask(self, *a_, **k_):
+                k_["timeout"] = min(num(k_.get("timeout")) or 30, YAHOO_WAIT)
+                return real(self, *a_, **k_)
+            ask.rt_wait = True
+            YfData._make_request = ask
+    except Exception:
+        pass  # another version of the library: it keeps its own limit
+    return yf
+
+
+def yft(t):
+    return _yf().Ticker(t)
 
 
 def info(t):
@@ -828,7 +860,7 @@ def store_universe():
 def store_update(force=False, batch=40, pause=3.0):
     """Download recent daily bars for the whole universe in small batches and save them. Runs nightly in the background.
     After a stock split Yahoo's past prices change, so a stock whose saved closes no longer match gets its five years again."""
-    import yfinance as yf
+    yf = _yf()
     c = _store_conn()
     fresh_ = (dt.date.today() - dt.timedelta(days=24)).isoformat()  # not updated for that long: a month of new bars would leave a hole
     have = {r[0] for r in c.execute("SELECT t, MAX(d) FROM bars GROUP BY t") if r[1] >= fresh_}
@@ -1022,6 +1054,7 @@ def yahoo_quotes(tickers, size=180):
         return {}
     out = {}
     try:
+        _yf()
         from yfinance.data import YfData
         d = YfData()
         for i in range(0, len(tickers), size):
@@ -1075,7 +1108,7 @@ def _closes_top_up(names, period, have):
 
 def _closes_get(miss, period, ttl, have):
     """Download these tickers into the cache and into have. If someone is already downloading one of them, wait for that instead."""
-    import yfinance as yf
+    yf = _yf()
     mine, wait, now = [], [], time.time()
     with S.CFLY_LOCK:
         for t_ in miss:
@@ -1664,7 +1697,7 @@ def _mkt_build():
 # ------------------------------------------------------------------ search and quote (used by the page itself)
 def search(q, n=7):
     def load():
-        import yfinance as yf
+        yf = _yf()
         out = []
         for x in (yf.Search(q, max_results=n, news_count=0).quotes or [])[:n]:
             if x.get("symbol"):
@@ -1942,7 +1975,7 @@ def news(t="", a="", **kw):
 def auto_peers(t, n=6):
     """Industry and sector leaders from Yahoo, ranked by how close they are in size to the target.
     Yahoo's list says how much of the industry each company is, so their sizes follow from that without looking up each one."""
-    import yfinance as yf
+    yf = _yf()
     m = metrics(t)
     cand, caps = {}, {}
     for cls, key in ((yf.Industry, m.get("ikey")), (yf.Sector, info(t).get("sectorKey"))):
@@ -2006,7 +2039,11 @@ def rv(t="", a="", peers="", **kw):
             return metrics(x)
         except Exception:
             return None
-    ms = [m for m in pmap(safe, names) if m and (m["price"] or m["mcap"])]
+    got = pmap(safe, names, n=10, wait=7)
+    late = [x for x, m in zip(names, got) if m is None]
+    ms = [m for m in got if m and (m["price"] or m["mcap"])]
+    if not ms:
+        raise RuntimeError("Yahoo is slow with company numbers right now. Try again in a moment.")
     px = closes([m["t"] for m in ms], "1y").ffill()
     rows = []
     for m in ms:
@@ -2030,6 +2067,8 @@ def rv(t="", a="", peers="", **kw):
                               "marker": {"size": 12, "color": [AMBER if r["t"] == t else GREY for r in sc]}}],
                             {"xaxis": {"title": "Revenue growth YoY %"}, "yaxis": {"title": "Forward P/E"}}, 340, "Growth vs forward P/E"))
     notes = ["Peers were picked automatically: same industry or sector, closest in size. Change them in the box."] if auto else []
+    if late:
+        notes.append(f"Still waiting for {', '.join(late)}." if _fast_on() else f"No numbers from Yahoo for {', '.join(late)}.")
     return {"title": f"{t} RV", "sub": "relative value", "ctx": t, "notes": notes, "params": {"peers": " ".join(n_ for n_ in names if n_ != t)},
             "blocks": blocks, "source": "Yahoo Finance via yfinance"}
 
@@ -2427,7 +2466,7 @@ def scr(t="", a="", screen="", **kw):
         screen = "GARP"
 
     def load():
-        import yfinance as yf
+        yf = _yf()
         res = yf.screen(SCREENS[screen], count=50)
         return res.get("quotes", []) if isinstance(res, dict) else []
     q = cached(("scr", screen), 300, load)
@@ -3199,8 +3238,7 @@ PORT_VIEWS = ["Holdings", "Report card"]
 def split_history(t):
     """[(YYYY-MM-DD, ratio)] stock splits for a ticker, from Yahoo; cached a day."""
     def load():
-        import yfinance as yf
-        sp = yf.Ticker(t).splits
+        sp = yft(t).splits
         return [(d.strftime("%Y-%m-%d"), float(r)) for d, r in sp.items() if r and float(r) > 0 and float(r) != 1.0]
     try:
         return cached(("splits", t), 86400, load, disk=True, swr=7 * 86400)
@@ -9688,12 +9726,13 @@ def warm_pages():
 
 # The tabs of one stock: what each one keeps, and for how long that copy is good enough to skip the work
 STOCK_TABS = (("ern", ("erndates",), 86400), ("fa", ("fa3",), 86400), ("ee", ("ee",), 86400), ("hds", ("hds",), 2 * 86400), ("ins", ("ins",), 86400), ("rv", ("peers2",), 5 * 86400),
-              ("gex", ("optchain",), 3600))
+              ("gex", ("optchain",), 3600), ("txt", ("txt",), 20 * 3600), ("diff", ("diff10k2",), 6 * 86400))
+SEC_TABS = ("txt", "diff")  # whole annual reports: up to 15 seconds of reading each, so only for stocks whose news or filings somebody opens
 
 
 def _tab_key(tab, t):
     return {"ern": ("erndates", t), "fa": ("fa3", t, "IS", "ANNUAL", "SEC" if has_identity() else "YAHOO"), "ee": ("ee", t), "hds": ("hds", t), "ins": ("ins", t), "rv": ("peers2", t),
-            "gex": ("optchain", t, 6, 45)}[tab]
+            "gex": ("optchain", t, 6, 45), "txt": ("txt", t), "diff": ("diff10k2", t)}[tab]
 
 
 def _tab_ready(tab, t, good):
@@ -9711,7 +9750,7 @@ def warm_stock(t, pause=1.0, tabs=None, stop=lambda: False):
     """Prepare the slow tabs of one stock, one at a time. Skips what is there already. Returns how many it had to fetch."""
     n = 0
     for tab, _k, good in STOCK_TABS:
-        if (tabs and tab not in tabs) or stop() or yahoo_resting():
+        if (tabs and tab not in tabs) or stop() or (yahoo_resting() and tab not in SEC_TABS):
             continue
         if _tab_ready(tab, t, good):
             continue
@@ -9736,13 +9775,14 @@ _NEXT = {"on": False, "done": {}}
 _NEXT_LOCK = threading.Lock()
 
 
-def warm_next(t):
+def warm_next(t, what=""):
+    """what: "" for the usual tabs, "sec" for the annual report pages."""
     if not hosted() or os.environ.get("RT_WARM_TABS", "").strip().lower() == "off":
         return
     t = str(t or "").upper().strip()
     if not STOCKISH.fullmatch(t):  # stocks and funds only: indexes, futures and coins have none of these tabs
         return
-    p_ = NEXT_DIR / t
+    p_ = NEXT_DIR / (t + ("~" + what if what else ""))
     try:
         if time.time() - p_.stat().st_mtime < 1800:
             return
@@ -9755,8 +9795,25 @@ def warm_next(t):
         pass
 
 
-def _next_note():
-    """The newest note nobody has worked on yet (at most ten minutes old), or None. Notes of yesterday are thrown away."""
+def _sec_child(names, limit=240):
+    """Read the annual reports of these stocks in a process of its own: at the lowest priority, so pages never feel it, and the memory a
+    big report takes is given back when it ends."""
+    import subprocess
+    import sys
+    names = [x for x in names if not all(_tab_ready(b_, x, g_) for b_, _k, g_ in STOCK_TABS if b_ in SEC_TABS)]
+    if not names or not has_identity():
+        return
+    code = "import sys, rt_functions as F\nfor t in sys.argv[1:]:\n    F.warm_stock(t, pause=0.5, tabs=F.SEC_TABS)"
+    try:
+        subprocess.run(["nice", "-n", "15", sys.executable, "-c", code, *names], cwd=str(pathlib.Path(__file__).resolve().parent), timeout=limit,
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception as e:
+        loop_log("prepare annual reports", e)
+
+
+def _next_note(sec=False):
+    """The newest note nobody has worked on yet (at most ten minutes old), or None. Notes of yesterday are thrown away.
+    Notes about annual reports only with sec, and only when nothing else is waiting."""
     now, best = time.time(), None
     try:
         with os.scandir(NEXT_DIR) as it:
@@ -9764,11 +9821,13 @@ def _next_note():
                 m = e.stat().st_mtime
                 if now - m > 86400:
                     os.unlink(e.path)
-                elif now - m < 600 and _NEXT["done"].get(e.name, 0) < m and (best is None or m > best[0]):
-                    best = (m, e.name)
+                elif now - m < 600 and _NEXT["done"].get(e.name, 0) < m and (sec or "~" not in e.name):
+                    r_ = ("~" not in e.name, m, e.name)
+                    if best is None or r_ > best:
+                        best = r_
     except OSError:
         return None
-    return best
+    return best and best[1:]
 
 
 def start_next():
@@ -9777,23 +9836,27 @@ def start_next():
         return
     _NEXT["on"] = True
 
-    def go():
+    def go(sec):  # only the second helper reads annual reports, so the other one is always free for the quick tabs
         while True:
             try:
                 with _NEXT_LOCK:
-                    n = _next_note()
+                    n = _next_note(sec)
                     if n:
                         if len(_NEXT["done"]) > 5000:
                             _NEXT["done"].clear()
                         _NEXT["done"][n[1]] = n[0]
                 if n:
-                    warm_stock(n[1], pause=0.2)
+                    t_, _x, what = n[1].partition("~")
+                    if what == "sec":
+                        _sec_child([t_])
+                    else:
+                        warm_stock(t_, pause=0.2, tabs=[x[0] for x in STOCK_TABS if x[0] not in SEC_TABS])
                     continue
             except Exception as e:
                 loop_log("prepare tabs", e)
             time.sleep(0.5)
-    for _ in range(2):
-        threading.Thread(target=go, daemon=True).start()
+    for sec in (False, True):
+        threading.Thread(target=go, args=(sec,), daemon=True).start()
 
 
 _NIGHT = {"busy": False, "day": "", "try": 0.0}
@@ -9848,6 +9911,10 @@ def warm_night():
                         break
             else:
                 wjson(mark, {"day": day, "stocks": done, "pages": got, "at": int(time.time())})
+                first = night_list()[:60]
+                for i in range(0, len(first), 10):  # their annual reports last: mostly there already, a new one comes once a year
+                    if not 5 <= dt.datetime.now(ZoneInfo("America/New_York")).hour < 21:
+                        _sec_child(first[i:i + 10], 900)
         finally:
             _NIGHT["busy"] = False
             loop_log("night preparation", RuntimeError(f"{done} stocks looked at, {got} pages prepared"))

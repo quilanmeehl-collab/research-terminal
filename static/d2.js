@@ -27,6 +27,7 @@ const P={Home:'M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8M3 10a2 2 0 0 1 .709-1.
  Desk:'M4 3h6a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM14 3h6a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1h-6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM14 12h6a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-6a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1zM4 17h6a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-2a1 1 0 0 1 1-1z',
  Markets:'M16 7h6v6M22 7l-8.500 8.500-5-5L2 17',Research:'M19 11a8 8 0 1 1-16 0 8 8 0 0 1 16 0zM21 21l-4.340-4.340',
  Trade:'M9 5v4M7 9h4a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1zM9 16v3M17 3v3M15 6h4a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1zM17 16v5',
+ Journal:'M5 4h12a2 2 0 0 1 2 2v14H7a2 2 0 0 1-2-2zM5 18a2 2 0 0 1 2-2h12M9 8h6',
  Macro:'M10 18v-7M11.119 2.205a2 2 0 0 1 1.762 0l7.840 3.846A.5.5 0 0 1 20.500 7h-17a.5.5 0 0 1-.22-.949zM14 18v-7M18 18v-7M3 22h18M6 18v-7',
  Community:'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M16 3.128a4 4 0 0 1 0 7.744M22 21v-2a4 4 0 0 0-3-3.870M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0z',
  Portfolio:'M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4',
@@ -41,9 +42,11 @@ const wait=h=>`<div class="waitx" style="height:${h}px"></div>`;
 /* ---------- which pages belong together */
 const G={};{let g='';NAV.forEach(x=>{if(x.length===1){g=x[0];G[g]=[];}else G[g].push([x[0],x[1]]);});}
 G.Community=[['IDEAS','Ideas'],['LEADERS','Leaderboard'],['LEARN','Learning paths'],['LISTS','Shared watchlists']];
-G.Trade=[['PREP','Before the bell'],['SETUP','What happened next'],['PAPER','Paper account'],['JOURNAL','Trade journal'],['RISK','Position size'],['OPT','Option calculator']];
+G.Trade=[['PREP','Before the bell'],['SETUP','What happened next'],['PAPER','Paper account'],['RISK','Position size'],['OPT','Option calculator']];
+G.Journal=[['JOURNAL','Overview'],['JOURNAL DAYS','Days'],['JOURNAL REVIEW','Review'],['JOURNAL TRADES','All trades'],['JOURNAL RULES','My rules'],['JOURNAL IMPORT','Bring in trades']];   // one page with several views: the second word says which
 G.Portfolio=[['PORT','My portfolio'],['WL','Watchlists'],['ALRT','Alerts'],['BOND','Bond calculator']];
-const RAIL=['Home','Desk','Markets','Research','Trade','Macro','Community','Portfolio'],GOF={};Object.keys(G).forEach(g=>G[g].forEach(x=>GOF[x[0]]=g));
+const RAIL=['Home','Desk','Markets','Research','Trade','Journal','Macro','Community','Portfolio'],GOF={};Object.keys(G).forEach(g=>G[g].forEach(x=>GOF[x[0]]=g));
+const pageKey=p=>{if(!p)return '';const k=p.fn+' '+(p.a||'').trim().toUpperCase().split(/\s+/)[0];return GOF[k]?k:p.fn;};
 const PNAME=c=>(G[GOF[c]]||[]).filter(x=>x[0]===c).map(x=>x[1])[0]||NAME[c]||c;
 // a stock's tabs, and the pages behind each one
 const T_=[['Summary',[['DES','Overview'],['SCORE','Scorecard']]],['Chart',[['GP','Price'],['SEAS','By month']]],['Plan',[['PLAN','Game plan']]],['Financials',[['FA','Statements'],['DCF','Valuation'],['RV','Peers'],['DIV','Dividends']]],['Earnings',[['ERN','Reports'],['EE','Estimates']]],
@@ -116,19 +119,19 @@ function clock(){if(!sess||!on())return;const k=SESS||'closed',n={open:'Market o
 
 /* ---------- after anything opens: light up the menu, the list, the tabs and the side column for it */
 function sync(){if(!on())return;const p=cur(),B=document.body,c=B.classList;if(view&&p&&!p.home&&!p.desk)view='';if(view!=='desk')deskClear();
-  const stock=!view&&isStock(p),fn=p?p.fn:'',grp=!view&&!stock&&p?GOF[fn]||'':'',pages=!!grp,open=listOpen();
-  if(grp)ST.tab[grp]=fn;
+  const stock=!view&&isStock(p),fn=p?p.fn:'',key=pageKey(p),grp=!view&&!stock&&p?GOF[key]||'':'',pages=!!grp,open=listOpen();
+  if(grp)ST.tab[grp]=key;
   c.toggle('is-home',view==='home');c.toggle('is-desk',view==='desk');c.toggle('is-stock',stock);c.toggle('is-tabs',pages&&!open);
   const low=innerHeight<=520;c.toggle('short',low);c.toggle('navfold',!!ST.wide||!ST.nav||low);c.toggle('listfold',!open);c.toggle('nolist',view==='desk'||(pages&&!open)||!!ST.wide||low);
   B.dataset.fn=view?'':fn;
   const sd=!ST.wide&&!low&&view!=='desk'&&(stock?!!ST[sideKey()]:view==='home'||SIDE.has(fn)&&!(p&&(p.a||'').trim()));c.toggle('noside',!sd);c.toggle('under',sd&&!stock&&IW<1040);
-  const r=view==='home'?0:view==='desk'?1:RAIL.indexOf(grp),hl=q1('.hl',rail);if(r>=0){const h=c.contains('navfold')?44:54,w=(c.contains('navfold')?54:78)-12-(c.contains('lq')?0:1);glide(hl,{x:0,y:r*(h+2),w,h});hl.style.opacity=1;}else hl.style.opacity=0;
+  const r=view==='home'?0:view==='desk'?1:RAIL.indexOf(grp),hl=q1('.hl',rail);if(r>=0){const h=parseFloat(getComputedStyle(rail).getPropertyValue('--ri'))||54,w=(c.contains('navfold')?54:78)-12-(c.contains('lq')?0:1);glide(hl,{x:0,y:r*(h+2),w,h});hl.style.opacity=1;}else hl.style.opacity=0;
   qa('.ri',rail).forEach((b,i)=>{b.classList.toggle('on',i===r);b.setAttribute('aria-current',i===r?'page':'false');});
   qa('.sm',rail).forEach(b=>b.classList.toggle('on',b.dataset.d2==='help'?fn==='HELP':fn==='SETTINGS'));
   const fo=q1('.fo',rail),fl=c.contains('navfold')?'Open the menu':'Fold the menu to icons';fo.title=fl;fo.setAttribute('aria-label',fl);
   const w=id('d2wide');w.classList.toggle('on',!!ST.wide);w.innerHTML=sv(ST.wide?'back':'wide',16,2)+`<span>${ST.wide?'Back to normal':'Wide view'}</span>`;w.title=ST.wide?'Bring the menu, list and side column back':'Fold everything and give the page the whole window';w.setAttribute('aria-pressed',!!ST.wide);
   c.toggle('nocrawl',id('crawl').style.display==='none');
-  listMode(pages?grp:'',fn);if(stock)stockTabs(fn);else if(pages)pageTabs(grp,fn);else if(view==='desk')deskTabs();
+  listMode(pages?grp:'',key);if(stock)stockTabs(fn);else if(pages)pageTabs(grp,key);else if(view==='desk')deskTabs();
   id('sec').style.display=stock||view==='desk'?'block':'none';
   if(p&&!view&&!stock){const t=q1('.ptitle .t',p.el);if(t&&fn==='HELP'&&!t.textContent)t.textContent='Help';if(t&&grp){const n=PNAME(fn),x=t.textContent;if(x!==n&&(x===NAME[fn]||x.endsWith(' \u00b7 '+NAME[fn])))t.textContent=n;}}
   if(sd)sideDraw(stock?'stock':view||fn,fn);
@@ -232,7 +235,7 @@ function goStock(t,fn){const p=cur(),was=isStock(p)&&!view?p.fn:'',odd_=kind(t);
 function goTab(name){const L=tabsFor(),i=L.findIndex(t=>t[0]===name),p=cur(),j=p?tabOf(p.fn):-1;if(i<0)return;if(i===j&&p.fn===L[i][1][0][0]&&!(p.a||'').trim())return;dirN=j<0?0:i>j?1:i<j?-1:0;const last=ST.sub&&ST.sub[name];const f=i!==j&&last&&L[i][1].some(x=>x[0]===last)?last:L[i][1][0][0];open(f,ctx);}
 function goSub(f){const p=cur();if(p&&p.fn===f&&!(p.a||'').trim())return;const n=(tabsFor()[tabOf(f)]||[''])[0];ST.sub=ST.sub||{};if(n&&n!=='Summary')ST.sub[n]=f;keepST();open(f,ctx);}
 function goPage(c){popOff();if(c==='COMP'&&ctx&&!odd(ctx)&&ctx!=='SPY')return run(`${ctx} SPY COMP`);run(c);}
-function goRail(g){popOff();if(g==='Home')return home();if(g==='Desk')return desk();if(!view&&cur()&&GOF[cur().fn]===g&&!isStock(cur())){return goPage(G[g][0][0]);}goPage(ST.tab[g]&&G[g].some(x=>x[0]===ST.tab[g])?ST.tab[g]:G[g][0][0]);}
+function goRail(g){popOff();if(g==='Home')return home();if(g==='Desk')return desk();if(!view&&cur()&&GOF[cur().fn]===g&&!isStock(cur())){return goPage(G[g][0][0]);}goPage(g!=='Journal'&&ST.tab[g]&&G[g].some(x=>x[0]===ST.tab[g])?ST.tab[g]:G[g][0][0]);}
 const _open=window.open,_home=window.home,_header=window.header,_headerDraw=window.headerDraw,_tabsBar=window.tabsBar,_fresh=window.fresh,_applyLook=window.applyLook,_help=window.help,_settings=window.settings,_tapeDraw=window.tapeDraw,_run=window.run,_strips=window.applyStrips;
 function wrapAll(){
   window.open=function(fn){if(!on())return _open.apply(this,arguments);if(view==='desk'){V=[];deskClear();}view='';if(split){split=false;views.classList.remove('split');V.slice(0,-1).forEach(x=>x.el.remove());V=V.slice(-1);}popOff();
@@ -548,7 +551,7 @@ const BOX={M:[[0,0,56,63],[56,0,22,63],[78,0,22,63],[0,63,28,37],[28,63,28,37],[
 const AUTO=[0,[[0,0,100,100]],[[0,0,60,100],[60,0,40,100]],[[0,0,60,100],[60,0,40,50],[60,50,40,50]],[[0,0,60,60],[60,0,40,60],[0,60,50,40],[50,60,50,40]],[[0,0,56,60],[56,0,22,60],[78,0,22,60],[0,60,50,40],[50,60,50,40]],BOX.M,
  [[0,0,50,60],[50,0,25,60],[75,0,25,60],[0,60,25,40],[25,60,25,40],[50,60,25,40],[75,60,25,40]],[[0,0,40,55],[40,0,20,55],[60,0,20,55],[80,0,20,55],[0,55,25,45],[25,55,25,45],[50,55,25,45],[75,55,25,45]],[0,1,2].flatMap(r=>[0,1,2].map(c=>[c*33.34,r*33.34,c<2?33.34:33.32,r<2?33.34:33.32]))];
 const PNL={chart:['Chart',1],list:['Watchlist',0],gamma:['Gamma',1],sales:['Sales and profit',1],news:['News',1],keys:['Key numbers',1],score:['Scorecard',1],earn:['Earnings',1],paper:['Paper account',0],sect:['Sectors today',0],next:['Coming up',0],odds:['Prediction odds',0]};
-const DEF=()=>[{n:'Morning',k:'M',p:['chart','list','gamma','sales','paper','news']},{n:'Options',k:'O',p:['chart','gamma','list','sales','paper','news']},{n:'Earnings',k:'E',p:['sales','chart','list','news','earn','paper']}];
+const DEF=()=>[{n:'Morning',k:'M',p:['chart','list','gamma','sales','paper','news']},{n:'Day',k:'O',p:['chart','p:PLAN','list','p:PREP','gamma','news']},{n:'Week',k:'M',p:['chart','list','next','sect','earn','p:SETUP']},{n:'Options',k:'O',p:['chart','gamma','list','sales','paper','news']},{n:'Earnings',k:'E',p:['sales','chart','list','news','earn','paper']}];
 let DK=null,DP=[],deskRg='3M';
 function deskGet(){if(DK)return DK;let r=null;try{r=JSON.parse((PREFS&&PREFS.desks)||lsG('rt_desks')||'null');}catch(e){}if(r&&Array.isArray(r.d)&&r.d.length)DK={a:Math.max(0,Math.min(r.d.length-1,r.a|0)),d:r.d.filter(x=>x&&x.n&&Array.isArray(x.p)).map(x=>({n:String(x.n).slice(0,20),k:BOX[x.k]?x.k:'',p:x.p.filter(okPanel).slice(0,9)}))};if(!DK||!DK.d.length)DK={a:0,d:DEF()};return DK;}
 const okPanel=k=>!!PNL[k]||/^p:/.test(k)&&!!FN[String(k).slice(2)];
@@ -597,10 +600,10 @@ window.d2Also=()=>{if(!on())return [];const L=[],open_=MKT_OPEN!==false,ac=W.ac|
 window.d2Got=A=>{if(!on())return;if(A.home2&&!A.home2.error)homeDraw(A.home2);['HOME','NDX','MY'].forEach(k=>{const d=A['map'+k];if(!d||d.error)return;d.at=Date.now()-(d._old?18e4:0);MP.d[k]=d;if(view==='home'&&MP.k===k)mapDraw();});
   const a=A.ptab;if(a&&!a.error&&a.signed!==false&&a.val!=null){W.ac=a;acctDraw();if(view==='desk')DP.filter(x=>x.k==='paper').forEach(deskPaper);}};
 function deskAdd(btn){const d=DK.d[DK.a];if(d.p.length>=9)return toast('Nine panels is the most that stays readable. Take one off first.');const left=k=>!d.p.includes(k),it=k=>`<button class="b m" data-addp="${esc(k)}">${esc(pName(k))}</button>`;
-  popAt(btn,`<div class="bx" style="padding-bottom:4px"><input placeholder="Any page, like insiders or economy" aria-label="Find a page to add" id="d2ap"></div><div id="d2al"></div>`);const L=id('d2al'),i=id('d2ap'),pages=[...T_.flatMap(t=>t[1]),...Object.values(G).flat()].filter(x=>!['DES','GP','N','GEX','ERN','WL','COMP'].includes(x[0]));
+  popAt(btn,`<div class="bx" style="padding-bottom:4px"><input placeholder="Any page, like insiders or economy" aria-label="Find a page to add" id="d2ap"></div><div id="d2al"></div>`);const L=id('d2al'),i=id('d2ap'),pages=[...T_.flatMap(t=>t[1]),...Object.values(G).flat()].filter(x=>!['DES','GP','N','GEX','ERN','WL','COMP','JOURNAL'].includes(x[0].split(' ')[0]));
   const draw=()=>{const q=i.value.trim().toLowerCase();L.innerHTML=q?(Object.keys(PNL).filter(k=>left(k)&&PNL[k][0].toLowerCase().includes(q)).map(it).join('')+pages.filter(x=>left('p:'+x[0])&&(x[1]+' '+(NAME[x[0]]||'')+' '+x[0]).toLowerCase().includes(q)).slice(0,10).map(x=>it('p:'+x[0])).join('')||'<div class="dmsg">Nothing by that name.</div>'):Object.keys(PNL).filter(left).map(it).join('')||'<div class="dmsg">All the ready-made panels are on this desk. Search for any other page.</div>';};draw();i.oninput=draw;i.onkeydown=e=>{if(e.key==='Enter'){const f=q1('.m',L);if(f)f.click();}};i.focus();const r=btn.getBoundingClientRect();pop.style.maxHeight=(innerHeight-r.bottom-20)+'px';pop.style.top=r.bottom+6+'px';}
 function deskMenu(btn){const d=DK.d[DK.a],b=DEF().find(x=>x.n===d.n);popAt(btn,`<div class="bx"><b>Name of this desk</b><input id="d2dn" maxlength="20" value="${esc(d.n)}" style="margin-top:8px"><button class="b go" data-d2="deskname">Save the name</button></div><div class="hr"></div>${b?'<button class="b m" data-d2="deskreset">Put it back the way it was</button>':''}${DK.d.length>1?'<button class="b m" data-d2="deskdel">Delete this desk</button>':''}`);}
-function deskNew(btn){if(DK.d.length>=8)return toast('You have 8 desks. Delete one first.');popAt(btn,'<div class="bx"><b>New desk</b><p>Give it a name. It starts with a chart and your watchlist, and you add the rest.</p><input id="d2dn" maxlength="20" placeholder="Like Swings or Macro day"><button class="b go" data-d2="deskmake">Make it</button></div>');const i=id('d2dn');i.focus();i.onkeydown=e=>{if(e.key==='Enter')q1('[data-d2=deskmake]',pop).click();};}
+function deskNew(btn){if(DK.d.length>=8)return toast('You have 8 desks. Delete one first.');const pre=DEF().filter(d=>!DK.d.some(x=>x.n===d.n));popAt(btn,`<div class="bx"><b>New desk</b><p>Give it a name. It starts with a chart and your watchlist, and you add the rest.</p><input id="d2dn" maxlength="20" placeholder="Like Swings or Macro day"><button class="b go" data-d2="deskmake">Make it</button></div>${pre.length?`<div class="hr"></div><div class="ph" style="padding:4px 12px">Or a ready-made one</div>${pre.map(d=>`<button class="b m" data-deskpre="${d.n}">${d.n}</button>`).join('')}`:''}`);const i=id('d2dn');i.focus();i.onkeydown=e=>{if(e.key==='Enter')q1('[data-d2=deskmake]',pop).click();};}
 function deskDrag(e){const h=e.target.closest('.dh0');if(!h||e.button||e.target.closest('button'))return;const s=h.closest('.dp'),x=DP.find(z=>z.e===s);if(!x)return;const r=deskE.getBoundingClientRect(),x0=e.clientX,y0=e.clientY,d=DK.d[DK.a],B=boxes(d);let over=x.i,on_=false;h.setPointerCapture(e.pointerId);
   const at=(px_,py)=>B.findIndex(b=>px_>=b[0]&&px_<b[0]+b[2]&&py>=b[1]&&py<b[1]+b[3]);
   const mv=ev=>{const dx=ev.clientX-x0,dy=ev.clientY-y0;if(!on_&&Math.hypot(dx,dy)<5)return;on_=true;s.classList.add('drag');s.style.transform=`translate(${dx}px,${dy}px)`;const o=at((ev.clientX-r.left)/r.width*100,(ev.clientY-r.top)/r.height*100);if(o!==over){over=o;DP.forEach(z=>z.e.classList.toggle('over',z!==x&&z.i===o));}};
@@ -665,12 +668,13 @@ function click(e){if(!on())return;const t=e.target,c=s=>t.closest(s);
   if((x=c('[data-irep]'))){call('ideas',{a:'REPORT '+x.dataset.irep}).then(d=>toast(d&&d.error?say(d):'Reported. Thanks.'));return;}
   if((x=c('[data-idel]'))){if(!confirm('Delete this idea? This cannot be undone.'))return;call('ideas',{a:'DEL '+x.dataset.idel}).then(d=>{if(d&&d.error)return toast(say(d));const a=x.closest('article');if(a)a.remove();toast('Deleted');});return;}
   if((x=c('[data-desk]'))){const i=+x.dataset.desk;if(i===DK.a)return pop.for===x?popOff():deskMenu(x);popOff();DK.a=i;deskSave();return deskDraw();}
+  if((x=c('[data-deskpre]'))){const d=DEF().find(z=>z.n===x.dataset.deskpre);popOff();if(d){DK.d.push(d);DK.a=DK.d.length-1;deskSave();deskDraw();}return;}
   if((x=c('[data-addp]'))){popOff();DK.d[DK.a].p.push(x.dataset.addp);deskSave();return deskDraw();}
   if((x=c('[data-pclose]'))){const d=DK.d[DK.a];d.p=d.p.filter(k=>k!==x.dataset.pclose);deskSave();return deskDraw();}}
 // pages by name for the search box
 window.D2ON=on;window.D2PAGES=w=>{const L=[['HOME','Home'],['DESK','Desk'],...Object.values(G).flat(),['SETTINGS','Settings'],['HELP','Help'],['WHATSNEW',"What's new"]].filter(x=>x[1].toLowerCase().includes(w)||(PAL_KW[x[0]]||'').includes(w)&&w.length>2);const o=L.slice(0,4).map(x=>({h:'Pages',b:x[1],e:'',s:GOF[x[0]]||'',run:x[0]}));
   if(ctx&&!odd(ctx))T_.forEach(t=>t[1].forEach(x=>{if(o.length<6&&(x[1].toLowerCase().includes(w)||t[0].toLowerCase().includes(w)))o.push({h:'Pages',b:`${ctx} ${x[1].toLowerCase()}`,e:'',s:t[0],run:`${ctx} ${x[0]}`});}));return o;};
-window.D2TOUR=[['#cmd','Search anything','Type a company, a ticker or the name of a page, and press Enter.'],['#d2rail','Everything is in this menu','Home is your day at a glance. Desk puts several panels side by side. The other five hold every page on the site.'],['#d2list','Your stocks stay here','Click one and the page you are on switches to it. Hold and drag to change the order. The arrow squeezes the list.'],
+window.D2TOUR=[['#cmd','Search anything','Type a company, a ticker or the name of a page, and press Enter.'],['#d2rail','Everything is in this menu','Home is your day at a glance. Desk puts several panels side by side, Journal keeps your own trades. The others hold every page on the site.'],['#d2list','Your stocks stay here','Click one and the page you are on switches to it. Hold and drag to change the order. The arrow squeezes the list.'],
  ['#look','Pick your layout','This is the new one. Classic, the layout from before, is one click away here.'],[null,'You are set','Try it on a real company now.']];
 // ---------- start
 {built=true;build();wrapAll();const _save=window.save;window.save=function(){if(on()&&view){try{lsS('rt_ws3',JSON.stringify({ctx,ctxType,split:false,views:[]}));}catch(e){}return;}if(on())lsS('rt_d2v','');return _save.apply(this,arguments);};
