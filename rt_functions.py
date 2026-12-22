@@ -804,6 +804,7 @@ STORE_DB = DATA / "prices.sqlite"
 STORE_CORE = ["SPY", "QQQ", "DIA", "IWM", "TLT", "GLD", "SLV", "USO", "UNG", "HYG", "LQD", "EEM", "EFA", "VNQ", "SMH", "XBI", "ARKK", "KRE", "XHB",
               "AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "TSLA", "AVGO", "BRK-B", "JPM", "V", "MA", "UNH", "XOM", "LLY", "COST", "WMT", "HD",
               "NFLX", "AMD", "PLTR", "COIN", "MSTR", "INTC", "BA", "DIS", "NKE", "PYPL", "SOFI", "HOOD", "ASTS", "RKLB", "SMCI", "ORCL", "CRM", "ADBE"]
+STORE_FUNDS = set(STORE_CORE[:STORE_CORE.index("AAPL")])  # the first ones in that list are funds, from AAPL on it is companies
 _STORE = {"busy": False, "last_try": 0.0}
 
 
@@ -5081,7 +5082,7 @@ def store_matrix(days=320):
 
 def store_stocks(cols):
     """Only company shares: drop funds, indexes, futures and crypto, keep names from the SEC list when we have it."""
-    skip = set(STORE_CORE) | {x for v in MKT_GROUPS.values() for x in v} | set(WL_DEFAULT) | {e for e, _ in ROT_ETFS}
+    skip = STORE_FUNDS | {x for v in MKT_GROUPS.values() for x in v} | set(WL_DEFAULT) | {e for e, _ in ROT_ETFS}
     names = {}
     try:
         t2c, _ = sec_tickers()
