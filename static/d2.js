@@ -285,10 +285,16 @@ addEventListener('resize',()=>{clearTimeout(dress.t);dress.t=setTimeout(()=>{if(
 /* ---------- side column */
 const SIDE=new Set(['MKT','IDEAS','PAPER']);
 const SH={};   // what we know about each stock: price, key numbers, scorecard, news, your position
-async function sheet(t,draw,quiet){const h=SH[t];if(h&&draw)draw(h.d,true);if(h&&Date.now()-h.at<45000&&!quiet)return h.d;
+async function sheet(t,draw,quiet){const h=SH[t];if(h&&draw)draw(h.d,true);if(h&&Date.now()-h.at<45000&&!quiet){if(!h.d._old||!draw)return h.d;quiet=true;}
   let d;try{d=await call('sheet',{t,full:1,...(quiet?{}:{fast:1})});}catch(e){d={error:'The numbers did not arrive. Try again in a moment.'};}
   if(d.error){if(draw&&!h)draw(d,false);return d;}SH[d.t]=SH[t]={d,at:Date.now()};const k=Object.keys(SH);if(k.length>60)delete SH[k[0]];if(draw)draw(d,false);
-  if(d._old&&!quiet){await nap(1300);return sheet(t,draw,true);}return d;}
+  if(d._old&&!quiet&&draw){await nap(AGAIN);return sheet(t,draw,true);}return d;}
+// what a click here would open, so it can be fetched a moment before (see soon() in the page)
+window.d2Cmd=t=>{if(!on())return null;let x;if((x=t.closest('[data-sub]')))return ctx?ctx+' '+x.dataset.sub:'';
+  if((x=t.closest('[data-tab]'))){const L=tabsFor().find(z=>z[0]===x.dataset.tab),l=ST.sub&&ST.sub[x.dataset.tab];return L&&ctx?ctx+' '+(l&&L[1].some(y=>y[0]===l)?l:L[1][0][0]):'';}
+  if((x=t.closest('[data-pgo]')))return x.dataset.pgo==='COMP'?'':x.dataset.pgo;if((x=t.closest('[data-rail]'))){const g=G[x.dataset.rail],l=ST.tab[x.dataset.rail];return g?(l&&g.some(y=>y[0]===l)?l:g[0][0]):'';}
+  if((x=t.closest('[data-w],[data-tile]')))return view==='desk'?'':(x.dataset.w||x.dataset.tile)+' '+(x.dataset.w&&isStock(cur())&&!view?cur().fn:'DES');return null;};
+window.d2Soon=(f,t)=>{if(!on())return false;if(f==='DES'){const T=String(t||ctx||'').toUpperCase(),h=SH[T];if(TICK.test(T)&&(!h||Date.now()-h.at>45000)){sheet(T,null).catch(()=>{});lineGet(T,ST.rg||'1D').catch(()=>{});}return true;}return !!LOAD[f];};
 let sideKeyNow='';
 function sideDraw(what,fn){const box=q1('.in',side);
   if(what==='stock'){const g=['FA'].includes(fn)?'FA':['ERN','EE'].includes(fn)?'ERN':fn==='GEX'?'GEX':fn==='HDS'?'HDS':fn==='N'?'SN':'S',k=g+':'+ctx;if(sideKeyNow!==k){sideKeyNow=k;box.scrollTop=0;box._h='';box.innerHTML=wait(120)+'<div class="hr"></div>'+wait(150);if(g==='S'||g==='SN')sideStock();}return;}
@@ -323,19 +329,20 @@ const whenX=(x,k,tick)=>{const d=parseX(x);if(k==='1D')return d.toLocaleTimeStri
 async function lineGet(t,k){const intra=k==='1D'||k==='5D',key=t+'|'+(intra?k:'D'),h=LN[key];if(h&&Date.now()-h.at<(intra?50000:600000))return h.d;const d=await call('line',{t,period:intra?k:'',fast:1});if(!d.error){LN[key]={d,at:Date.now()};const ks=Object.keys(LN);if(ks.length>50)delete LN[ks[0]];}return d;}
 function cut(d,k){if(k==='1D'||k==='5D')return {x:d.x,y:d.y};let n=d.cut&&d.cut[k];if(k==='YTD'){const y=d.x[d.x.length-1].slice(0,4);const i=d.x.findIndex(x=>x.slice(0,4)===y);n=d.x.length-Math.max(0,i-1);}n=Math.min(d.x.length,n||d.x.length);return {x:d.x.slice(-n),y:d.y.slice(-n)};}
 const NP=221;
-const rs_=a=>{const o=[];for(let i=0;i<NP;i++)o.push(a[Math.round(i*(a.length-1)/(NP-1))]);return o;};
+// the same line with a fixed number of points, so one range can glide into the next. Points in between lie on the line, never on a step
+const rs_=a=>{const o=[],m=a.length-1;for(let i=0;i<NP;i++){const f=i*m/(NP-1),j=Math.min(m-1,Math.floor(f));o.push(a[j]+(a[j+1]-a[j])*(f-j));}return o;};
 class Line{
   constructor(box,xl){this.b=box;this.xl=xl;box.innerHTML=`<svg role="img" viewBox="0 0 1000 400" preserveAspectRatio="none"><defs><linearGradient id="d2ga" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="currentColor" stop-opacity=".2"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs><path d="M0 50H1000M0 150H1000M0 250H1000M0 350H1000" stroke="var(--gridl)" fill="none" vector-effect="non-scaling-stroke"/><path class="ar" fill="url(#d2ga)"/><path class="pv" stroke="#6b7690" stroke-dasharray="2 5" fill="none" vector-effect="non-scaling-stroke"/><path class="ln" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>
     ${[12.5,37.5,62.5,87.5].map(t=>`<span class="yl" style="top:${t}%"></span>`).join('')}<div class="dot" aria-hidden="true"><i></i><i></i></div><div class="hv" aria-hidden="true"><div class="ln"></div><div class="pt"></div><div class="tx"></div></div>`;
     box.addEventListener('pointermove',e=>this.hover(e));box.addEventListener('pointerleave',()=>{q1('.hv',box).style.display='none';});}
   set(x,y,k,prev,name){if(!y||y.length<2)return;const lo0=Math.min(...y),hi0=Math.max(...y);let lo=lo0,hi=hi0;if(prev&&k==='1D'){lo=Math.min(lo,prev);hi=Math.max(hi,prev);}if(hi===lo){hi+=1;lo-=1;}this.x=x;this.y=y;this.k=k;this.lo=lo;this.hi=hi;this.pv=k==='1D'?prev:null;
-    const to=rs_(y).map(v=>1-(v-lo)/(hi-lo)),base=this.pv||y[0],chg=(y[y.length-1]/base-1)*100,c=ud(chg);this.b.classList.remove('u','d');this.b.classList.add(c);
+    const all=y.map(v=>1-(v-lo)/(hi-lo)),to=rs_(all),base=this.pv||y[0],chg=(y[y.length-1]/base-1)*100,c=ud(chg);this.b.classList.remove('u','d');this.b.classList.add(c);
     q1('svg',this.b).setAttribute('aria-label',`${name||''} price, ${RGN[k]||k}, ${pc(chg)}`);const from=this.c&&!calm()?this.c:to;cancelAnimationFrame(this.r);clearTimeout(this.t);
-    const end=()=>{cancelAnimationFrame(this.r);this.c=to;this.draw(to);};if(from===to||document.hidden)end();else{const t0=performance.now();this.t=setTimeout(end,640);const st=n=>{const p=Math.min(1,Math.max(0,(n-t0)/480)),e=1-Math.pow(1-p,3);this.c=to.map((v,i)=>from[i]+(v-from[i])*e);this.draw(this.c);if(p<1)this.r=requestAnimationFrame(st);else clearTimeout(this.t);};this.r=requestAnimationFrame(st);}
+    const end=()=>{cancelAnimationFrame(this.r);this.c=to;this.draw(all);};if(from===to||document.hidden)end();else{const t0=performance.now();this.t=setTimeout(end,640);const st=n=>{const p=Math.min(1,Math.max(0,(n-t0)/480)),e=1-Math.pow(1-p,3);this.c=to.map((v,i)=>from[i]+(v-from[i])*e);this.draw(this.c);if(p<1)this.r=requestAnimationFrame(st);else{clearTimeout(this.t);this.c=to;this.draw(all);}};this.r=requestAnimationFrame(st);}
     qa('.yl',this.b).forEach((s,i)=>{const f=([.125,.375,.625,.875][i]*400-14)/372;s.textContent=px(hi-(hi-lo)*f);});
     if(this.xl)this.xl.innerHTML=[0,.25,.5,.75,1].map(f=>`<span>${whenX(x[Math.round(f*(x.length-1))],k,1)}</span>`).join('');return chg;}
-  draw(a){const p=a.map((v,i)=>(i/(NP-1)*1000).toFixed(1)+' '+(14+v*372).toFixed(1));q1('path.ln',this.b).setAttribute('d','M'+p.join('L'));q1('.ar',this.b).setAttribute('d','M'+p.join('L')+'L1000 400L0 400z');
-    q1('.pv',this.b).setAttribute('d',this.pv?`M0 ${(14+(1-(this.pv-this.lo)/(this.hi-this.lo))*372).toFixed(1)}H1000`:'');q1('.dot',this.b).style.top=(14+a[NP-1]*372)/4+'%';}
+  draw(a){const m=a.length-1,p=a.map((v,i)=>(i/m*1000).toFixed(2)+' '+(14+v*372).toFixed(1));q1('path.ln',this.b).setAttribute('d','M'+p.join('L'));q1('.ar',this.b).setAttribute('d','M'+p.join('L')+'L1000 400L0 400z');
+    q1('.pv',this.b).setAttribute('d',this.pv?`M0 ${(14+(1-(this.pv-this.lo)/(this.hi-this.lo))*372).toFixed(1)}H1000`:'');q1('.dot',this.b).style.top=(14+a[m]*372)/4+'%';}
   hover(e){if(!this.y)return;const r=this.b.getBoundingClientRect(),w=r.width-70,f=Math.max(0,Math.min(1,(e.clientX-r.left)/w)),i=Math.round(f*(this.y.length-1)),g=i/(this.y.length-1)*100,v=this.y[i],h=q1('.hv',this.b),m=(this.y[this.y.length-1]/v-1)*100;h.style.display='block';
     q1('.ln',h).style.left=g+'%';const pt=q1('.pt',h);pt.style.left=g+'%';pt.style.top=(14+(1-(v-this.lo)/(this.hi-this.lo))*372)/4+'%';const tx=q1('.tx',h);tx.innerHTML=`<b>${px(v)}</b> <span class="${ud(m)}">${pc(m,1)} since</span> ${whenX(this.x[i],this.k)}`;tx.style.left=Math.max(tx.offsetWidth/2/w*100+1,Math.min(100-tx.offsetWidth/2/w*100-1,g))+'%';}
 }
@@ -354,7 +361,7 @@ function sumFrame(p){const b=q1('.pbody',p.el);b.style.padding='0';b.innerHTML=`
   SUM={p,t:'',rg:ST.rg,line:new Line(q1('.ac0',b),q1('.xl',b))};requestAnimationFrame(()=>rgMark(q1('.rgb',b),ST.rg));}
 async function sumLine(t,quiet){const S=SUM;if(!S||S.t!==t)return;const k=S.rg;let d;try{d=await lineGet(t,k);}catch(e){d={error:1};}if(SUM!==S||S.t!==t||S.rg!==k||!S.p.el.isConnected)return;
   const box=S.line.b;if(!d||d.error||!d.x||d.x.length<2){if(!S.line.y)box.insertAdjacentHTML('beforeend','<div class="emptyx" style="position:absolute;left:24px;right:90px;top:20%">No price history came back for this one yet.</div>');return;}const em=q1('.emptyx',box);if(em)em.remove();
-  const c=cut(d,k),y=c.y.slice(),q=HQ&&HQ.t===t?HQ:null;if(q&&q.last&&k!=='1D'&&k!=='5D'&&y.length)y[y.length-1]=q.last;const prev=q&&q.last&&!bad(q.abs)?q.last-q.abs:null;S.ch=S.line.set(c.x,y,k,prev,t);sumRg();if(d._old&&!quiet){await nap(1200);delete LN[t+'|'+(k==='1D'||k==='5D'?k:'D')];sumLine(t,true);}}
+  const c=cut(d,k),y=c.y.slice(),q=HQ&&HQ.t===t?HQ:null;if(q&&q.last&&k!=='1D'&&k!=='5D'&&y.length)y[y.length-1]=q.last;const prev=q&&q.last&&!bad(q.abs)?q.last-q.abs:null;S.ch=S.line.set(c.x,y,k,prev,t);sumRg();if(d._old&&!quiet){await nap(AGAIN);delete LN[t+'|'+(k==='1D'||k==='5D'?k:'D')];sumLine(t,true);}}
 function sumRg(){const r=SUM&&q1('.rgr .rs',SUM.p.el);if(r)r.innerHTML=`${SUM.rg==='1D'?(SESS==='open'?'Today':'Last session'):RGN[SUM.rg]} <b class="${ud(SUM.ch)}">${pc(SUM.ch)}</b>`;}
 function sumTick(q){const S=SUM;if(!S||S.t!==q.t||!S.line.y||!S.p.el.isConnected||bad(q.last))return;const L=S.line;if(S.rg==='1D'||S.rg==='5D')return;const y=L.y.slice();if(y[y.length-1]===q.last)return;y[y.length-1]=q.last;S.ch=L.set(L.x,y,S.rg,null,S.t);sumRg();}
 function sumDraw(p,d){const b=q1('.pbody',p.el),two=q1('.two',b),more=q1('.more',b);if(!two)return;const L=(d.inc||[]).filter(r=>r.v>0),h=[];if(L.length>1)h.push(barsCard(L));if(d.score&&d.score.items.length)h.push(scoreCard(d.score));
@@ -465,9 +472,6 @@ function segMark(s){const o=q1('.t.on',s);let m=q1(':scope>.slid',s);if(!m){m=E(
 
 /* ---------- market map: sectors share the space, then each sector's companies share its box. Drawn as plain boxes, so Home needs no chart library. */
 const MP={k:'HOME',zoom:null,d:{}};
-function squar(L,W_,H){const tot=L.reduce((a,b)=>a+b.w,0)||1,A=L.map(q=>({i:q.i,a:q.w/tot*W_*H})),out={};let x=0,y=0,w=W_,h=H,row=[];const sum=r=>r.reduce((a,b)=>a+b.a,0),worst=(r,s)=>{const t=sum(r);return Math.max(...r.map(q=>Math.max(s*s*q.a/(t*t),t*t/(s*s*q.a))));};
-  const lay=r=>{const t=sum(r);if(!t)return;if(w>=h){const k=t/h;let z=y;r.forEach(q=>{out[q.i]={x,y:z,w:k,h:q.a/k};z+=q.a/k;});x+=k;w-=k;}else{const k=t/w;let z=x;r.forEach(q=>{out[q.i]={x:z,y,w:q.a/k,h:k};z+=q.a/k;});y+=k;h-=k;}};
-  A.forEach(q=>{const s=Math.min(w,h);if(!row.length||worst([...row,q],s)<=worst(row,s))row.push(q);else{lay(row);row=[q];}});if(row.length)lay(row);return out;}
 const tint=mapTint;
 const SHORTS={'Consumer Cyclical':'Consumer','Consumer Defensive':'Staples','Basic Materials':'Materials','Financial':'Financials','Healthcare':'Health care','Industrials':'Industrials'};
 function mapRows(d){const b=(d.blocks||[]).find(x=>x.kind==='heat');if(!b)return null;const t=b.traces[0],L=[];t.ids.forEach((i,j)=>{const par=t.parents[j];if(!t.values[j]||!par)return;const c=t.customdata[j]||[],v=parseFloat(String(c[0]).replace('\u2212','-'));L.push({t:t.labels[j],id:i,s:String(par).replace(/^S:/,''),w:t.values[j],c:isNaN(v)?null:v,n:c[1]||''});});return L;}

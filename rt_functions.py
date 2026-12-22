@@ -65,7 +65,7 @@ FUNCS = {}
 # Never add anything that trades, posts or saves: PAPER, PTAB, IDEAS and friends must always wait for the real price.
 FAST_OK = {"quote", "tape", "today", "home2", "wl", "mhub", "cfeed", "sheet", "line", "gp", "comp", "des", "mkt", "map", "n", "rv", "dcf", "ee", "ins", "hds", "omon", "scr", "fa", "cf",
            "ycrv", "eco", "fed", "odds", "cot", "auc", "gex", "flow", "cal", "ern", "vol", "seas", "corr", "rot", "ibuy", "wire", "world", "breadth", "uvol", "sqz", "tsy", "fx",
-           "energy", "divcal", "div", "score", "funds", "own", "etf", "ipo"}
+           "energy", "divcal", "div", "score", "funds", "own", "etf", "ipo", "port", "screen", "feed", "follow", "diff", "txt", "risk"}
 
 
 def fn(name, desc, usage, ticker=True, group="Equity", hidden=False):
@@ -98,17 +98,47 @@ def _fast_on():
     return bool(v is not None and v.get())
 
 
-def _fast_ok(t0, ttl):
+# What a request may show for the second or two it takes to get the new copy, and how old that may be:
+# news and daily bars carry their own dates, so days are fine. Lists that show today's move must be from the same trading day.
+FAST_LONG = {"news", "daily", "tapenews", "bsky"}
+FAST_DAY = {"c1", "heat2", "scr"}
+
+
+def bars_from(now=None):
+    """When (unix time) the trading day started that the last daily bar belongs to: this morning's open once US stocks have opened,
+    otherwise the open of the last trading day before."""
+    now = now or et_now()
+    d = now.date()
+    if not (_trading_day(d) and (now.hour, now.minute) >= (9, 30)):
+        d -= dt.timedelta(days=1)
+        while not _trading_day(d):
+            d -= dt.timedelta(days=1)
+    return dt.datetime.combine(d, dt.time(9, 30), tzinfo=now.tzinfo).timestamp()
+
+
+def _fast_ok(t0, ttl, key=None):
     """May this request show the last copy (fetched at t0) while the new one is on its way?
-    Prices: up to 30 minutes old while US stocks trade, 12 hours when they do not. Slow-moving data: hours to days."""
+    Live prices: up to 30 minutes old while US stocks trade, over the weekend when they do not. Slow-moving data: days."""
     if not _fast_on():
         return False
     age = time.time() - t0
+    kind = key[0] if isinstance(key, tuple) and key else None
     if ttl > 1800:
-        return age < ttl + 3 * 86400
-    if ttl > 300:
-        return age < 6 * 3600
-    return age < (1800 if market_session() in ("open", "pre", "post") else 12 * 3600)
+        return age < ttl + 10 * 86400
+    if kind in FAST_DAY:
+        return t0 >= bars_from()
+    if ttl > 300 or kind in FAST_LONG:
+        return age < 4 * 86400
+    return age < (1800 if market_session() in ("open", "pre", "post") else 3 * 86400)
+
+
+def _peek(key):
+    """The newest saved copy of a lookup as (time, value), from this process or any other, however old. Fetches nothing."""
+    hit = S.CACHE.get(key)
+    h = _hot_get(key)
+    if h and (not hit or h[0] > hit[0]):
+        hit = _mem_put(key, h)
+    return hit
 
 
 def _solid(f):
@@ -126,7 +156,7 @@ def _solid(f):
 # Hosted site: several worker processes plus the background jobs. Each has its own memory, so without this every worker
 # fetched the same prices again and the warm-up done by the jobs process helped nobody. Fresh answers are also written here.
 HOT = DATA / "hot"
-HOT_SKIP = {"portopt"}  # one person's own numbers: no reason to share
+HOT_SKIP = {"portopt"}  # one person's own numbers (older versions): no reason to share
 
 
 def _hot_path(key):
@@ -161,8 +191,65 @@ def _hot_put(key, t0, val):
         pass
 
 
-def hot_clean(max_age=2 * 86400, keep=25000):
-    """Drop shared copies nobody has refreshed in two days (runs in the background jobs)."""
+# One download for the whole server: the web workers and the jobs process leave a small marker file while they fetch something,
+# so the others wait for that copy instead of asking the source for the same thing at the same moment.
+def _busy(key):
+    return _hot_path(key).with_suffix(".busy")
+
+
+def _claim(key, life=25):
+    """True when this process may fetch key now, False when another process started on it less than `life` seconds ago."""
+    if not hosted():
+        return True
+    p_ = _busy(key)
+    try:
+        HOT.mkdir(parents=True, exist_ok=True)
+        os.close(os.open(p_, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+        return True
+    except FileExistsError:
+        try:
+            if time.time() - p_.stat().st_mtime > life:  # whoever left it is gone or very slow
+                os.utime(p_)
+                return True
+            return False
+        except OSError:
+            return True
+    except OSError:
+        return True
+
+
+def _unclaim(key):
+    if hosted():
+        try:
+            _busy(key).unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _elsewhere(key, since, until, path=None):
+    """Another process is fetching key: wait for its copy (newer than since) until the time `until`. None when it did not come."""
+    def look():
+        if path is None:
+            return _hot_get(key)
+        try:
+            j = json.loads(path.read_text(encoding="utf-8"))
+            return j["t"], j["v"]
+        except Exception:
+            return None
+    nap = 0.04
+    while True:
+        gone = not _busy(key).exists()  # looked at before the copy: a copy is always written before its marker goes
+        h = look()
+        if h and h[0] > since:
+            return h
+        if gone or time.time() > until:
+            return None
+        time.sleep(nap)
+        nap = min(0.25, nap * 1.3)
+
+
+def hot_clean(max_age=10 * 86400, keep=30000):
+    """Drop shared copies nobody has refreshed in ten days (runs in the background jobs)."""
     if not HOT.exists():
         return 0
     now, n, left = time.time(), 0, []
@@ -252,7 +339,7 @@ def cached(key, ttl, f, disk=False, swr=0):
         if _fast_on():
             _note_old()
         return hit[1]
-    if hit and _fast_ok(hit[0], ttl):  # the page said it will ask again, so it can have the last copy right now
+    if hit and _fast_ok(hit[0], ttl, key):  # the page said it will ask again, so it can have the last copy right now
         _refresh_bg(key, f, path, ttl)
         _note_age(hit[0], ttl)
         _note_old()
@@ -272,11 +359,18 @@ def cached(key, ttl, f, disk=False, swr=0):
             return hit2[1]
         err = _failed(key)
         if err is None:
+            if not _claim(key):
+                h = _elsewhere(key, time.time() - ttl, time.time() + 12, path)
+                if h:
+                    _mem_put(key, h)
+                    _note_age(h[0], ttl)
+                    return h[1]
             try:
                 val = _solid(f)
             except Exception as e:
                 err = e
                 _note_failed(key, e)
+                _unclaim(key)
         if err is not None:
             old = hit2 or hit
             if usable(old):
@@ -284,6 +378,7 @@ def cached(key, ttl, f, disk=False, swr=0):
                 return old[1]
             raise err
         now = _cache_put(key, val, path)
+        _unclaim(key)
         _note_age(now, ttl)
         return val
     finally:
@@ -356,18 +451,29 @@ def ahead(name, f):
     _bg(("ahead",) + (name if isinstance(name, tuple) else (name,)), go)
 
 
+def pmap(f, items, n=6):
+    """f over items, n at a time, answers in order. Unlike a plain pool the threads know who is asking and whether the last copy will do."""
+    import contextvars
+    from concurrent.futures import ThreadPoolExecutor
+    todo = [(contextvars.copy_context(), x) for x in items]
+    with ThreadPoolExecutor(n) as ex:
+        return list(ex.map(lambda p_: p_[0].run(f, p_[1]), todo))
+
+
 def _refresh_bg(key, f, path, ttl=0):
     def go():
         with _klock(key):  # anyone who asks for the new copy meanwhile waits for this one instead of fetching it twice
             h = S.CACHE.get(key)
-            if (h and ttl and time.time() - h[0] < ttl) or _failed(key):
+            if (h and ttl and time.time() - h[0] < ttl) or _failed(key) or not _claim(key):
                 return
             try:
                 v = f()
+                _cache_put(key, v, path)
             except Exception as e:
                 _note_failed(key, e)
                 raise
-            _cache_put(key, v, path)
+            finally:
+                _unclaim(key)
     _bg(key, go)
 
 
@@ -503,8 +609,34 @@ def info(t):
     if hit and _fast_ok(hit[0], 900):
         _bg(key, lambda: _info_load(t))
         _note_old()
-        return hit[1]
+        return hit[1] if hit[0] >= bars_from() else {**hit[1], **INFO_DAY}
+    if _fast_on():
+        d = _info_disk(t)
+        if d:
+            _bg(key, lambda: _info_load(t))
+            _note_old()
+            return d
     return _solid(lambda: _info_load(t))
+
+
+INFO_DAY = {k_: None for k_ in ("postMarketPrice", "preMarketPrice", "regularMarketVolume", "volume", "dayHigh", "dayLow", "regularMarketOpen", "regularMarketDayHigh",
+                                "regularMarketDayLow", "regularMarketPreviousClose", "regularMarketChangePercent", "regularMarketChange")}  # about one day only
+
+
+def _info_path(t):
+    return DATA / "cache" / ("info_" + hashlib.sha1(t.encode()).hexdigest()[:16] + ".json")
+
+
+def _info_disk(t, days=10):
+    """The last full summary saved for this stock, if it is not older than that. Its prices are blanked: only the slow numbers are used."""
+    try:
+        p_ = _info_path(t)
+        if time.time() - p_.stat().st_mtime > days * 86400:
+            return None
+        d = json.loads(p_.read_text(encoding="utf-8"))
+        return {**d, **INFO_DAY}
+    except Exception:
+        return None
 
 
 def _info_load(t):
@@ -513,12 +645,19 @@ def _info_load(t):
         hit = S.CACHE.get(key)
         if hit and time.time() - hit[0] < hit[2]:  # someone else fetched it while we waited
             return hit[1]
-        return _info_fetch(t)
+        if not _claim(key):
+            h = _elsewhere(key, time.time() - 900, time.time() + 10)
+            if h:
+                return _mem_put(key, (h[0], h[1][0], h[1][1]))[1]
+        try:
+            return _info_fetch(t)
+        finally:
+            _unclaim(key)
 
 
 def _info_fetch(t):
     key, now = ("info2", t), time.time()
-    path = DATA / "cache" / ("info_" + hashlib.sha1(t.encode()).hexdigest()[:16] + ".json")
+    path = _info_path(t)
 
     def fetch():
         d = yft(t).info or {}
@@ -577,6 +716,8 @@ def daily(t, years=5):
     def load():
         src, df = "yfinance", None
         try:
+            if not (S.OBB["ready"] and S.OBB["enabled"]):
+                raise RuntimeError("OpenBB is not in use here")  # never load it on the spot: that takes up to a minute
             from openbb import obb
             start = (dt.date.today() - dt.timedelta(days=int(365.25 * years) + 5)).isoformat()
             df = obb_call(lambda: obb.equity.price.historical(t, start_date=start, provider="yfinance").to_df())
@@ -604,7 +745,25 @@ def daily(t, years=5):
                 return st, "the terminal's own end-of-day price store (Yahoo was not answering)"
             raise ValueError(f"No price data for {t}")
         return df, src
-    return cached(("daily", t, years), 120, load)
+    key = ("daily", t, years)
+    if _fast_on() and not _peek(key):
+        st = _store_quick(t, years)
+        if st is not None:
+            _refresh_bg(key, load, None, 120)
+            _note_old()
+            return st, "the terminal's own end-of-day prices, newer ones are loading"
+    return cached(key, 120, load)
+
+
+def _store_quick(t, years=5, days=6):
+    """Our nightly bars for one stock when they are recent and look whole, or None."""
+    st = store_daily(t, years)
+    if st is None or len(st) < 40 or (dt.date.today() - st.index[-1].date()).days > days:
+        return None
+    c = st["close"]
+    if float((c / c.shift(1) - 1).abs().max()) > 0.6:  # a split that is not worked in yet, or a broken row
+        return None
+    return st
 
 
 # ------------------------------------------------------------------ end-of-day price store (our own copy, so Yahoo outages do not take the site down)
@@ -666,47 +825,82 @@ def store_universe():
 
 
 def store_update(force=False, batch=40, pause=3.0):
-    """Download recent daily bars for the whole universe in small batches and save them. Runs nightly in the background."""
+    """Download recent daily bars for the whole universe in small batches and save them. Runs nightly in the background.
+    After a stock split Yahoo's past prices change, so a stock whose saved closes no longer match gets its five years again."""
     import yfinance as yf
     c = _store_conn()
-    have = {r[0]: r[1] for r in c.execute("SELECT t, MAX(d) FROM bars GROUP BY t")}
+    fresh_ = (dt.date.today() - dt.timedelta(days=24)).isoformat()  # not updated for that long: a month of new bars would leave a hole
+    have = {r[0] for r in c.execute("SELECT t, MAX(d) FROM bars GROUP BY t") if r[1] >= fresh_}
     uni = store_universe()
-    done, failed = 0, 0
+    done, failed, again = 0, 0, store_jumps(c)
+
+    def get(group, period, whole=False):
+        nonlocal done, failed
+        try:
+            df = yf.download(group, period=period, interval="1d", auto_adjust=False, progress=False, threads=True, group_by="ticker")
+        except Exception as e:
+            loop_log("price store", e)
+            failed += len(group)
+            return
+        for x in group:
+            try:
+                sub = df[x] if isinstance(df.columns, pd.MultiIndex) else df
+                sub = sub.rename(columns=str.lower).dropna(subset=["close"])
+                if sub.empty:
+                    failed += 1
+                    continue
+                rows = [(x, pd.Timestamp(d_).strftime("%Y-%m-%d"), float(r["open"]), float(r["high"]), float(r["low"]), float(r["close"]), float(r.get("volume") or 0))
+                        for d_, r in sub.iterrows()]
+                if not whole and _store_moved(c, x, rows):
+                    again.append(x)
+                    continue
+                if whole:
+                    c.execute("DELETE FROM bars WHERE t=?", (x,))
+                c.executemany("INSERT OR REPLACE INTO bars VALUES (?,?,?,?,?,?,?)", rows)
+                done += 1
+            except Exception:
+                failed += 1
+        c.commit()
+
     for i in range(0, len(uni), batch):
         chunk = uni[i:i + batch]
-        new = [x for x in chunk if x not in have]
-        for group, period in ((new, "5y"), ([x for x in chunk if x in have], "1mo")):
-            if not group:
-                continue
-            try:
-                df = yf.download(group, period=period, interval="1d", auto_adjust=False, progress=False, threads=True, group_by="ticker")
-            except Exception as e:
-                loop_log("price store", e)
-                failed += len(group)
-                continue
-            rows = []
-            for x in group:
-                try:
-                    sub = df[x] if isinstance(df.columns, pd.MultiIndex) else df
-                    sub = sub.rename(columns=str.lower).dropna(subset=["close"])
-                    if sub.empty:
-                        failed += 1
-                        continue
-                    for d_, r in sub.iterrows():
-                        rows.append((x, pd.Timestamp(d_).strftime("%Y-%m-%d"), float(r["open"]), float(r["high"]), float(r["low"]), float(r["close"]),
-                                     float(r.get("volume") or 0)))
-                    done += 1
-                except Exception:
-                    failed += 1
-            if rows:
-                c.executemany("INSERT OR REPLACE INTO bars VALUES (?,?,?,?,?,?,?)", rows)
-                c.commit()
+        for group, period in (([x for x in chunk if x not in have], "5y"), ([x for x in chunk if x in have], "1mo")):
+            if group:
+                get(group, period)
+        time.sleep(pause)
+    again = list(dict.fromkeys(again))[:200]
+    for i in range(0, len(again), batch):
+        get(again[i:i + batch], "5y", whole=True)
         time.sleep(pause)
     c.execute("INSERT OR REPLACE INTO meta VALUES ('last_run', ?)", (dt.datetime.now().isoformat(timespec="seconds"),))
-    c.execute("INSERT OR REPLACE INTO meta VALUES ('last_count', ?)", (f"{done} saved, {failed} failed, {len(uni)} in universe",))
+    c.execute("INSERT OR REPLACE INTO meta VALUES ('last_count', ?)", (f"{done} saved, {failed} failed, {len(again)} reloaded, {len(uni)} in universe",))
     c.commit()
     c.close()
     return done, failed, len(uni)
+
+
+def _store_moved(c, t, rows):
+    """True when the saved closes and the new ones for the same days differ by more than 2%: a split (or a correction) since the last run."""
+    new = {r[1]: r[5] for r in rows[:-2]}  # the last two days can still change on their own
+    old = dict(c.execute("SELECT d, c FROM bars WHERE t=? AND d>=?", (t, rows[0][1])).fetchall())
+    q = sorted(new[d_] / old[d_] for d_ in new if old.get(d_))
+    return len(q) >= 3 and abs(q[len(q) // 2] - 1) > 0.02
+
+
+def store_jumps(c):
+    """Stocks whose saved closes jump by 28% or more from one day to the next in the last three months: either a big day or a split from before
+    the check above existed. Each jump is looked at once."""
+    since = (dt.date.today() - dt.timedelta(days=95)).isoformat()
+    out, last = [], (None, None)
+    for t_, d_, v in c.execute("SELECT t, d, c FROM bars WHERE d>=? ORDER BY t, d", (since,)).fetchall():
+        if last[0] == t_ and last[1] and v and not 0.72 < v / last[1] < 1.39:
+            out.append((t_, d_))
+        last = (t_, v)
+    seen = dict(c.execute("SELECT k, v FROM meta WHERE k LIKE 'jump:%'").fetchall())
+    new = [(t_, d_) for t_, d_ in out if seen.get("jump:" + t_, "") < d_]
+    for t_, d_ in new:
+        c.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", ("jump:" + t_, d_))
+    return list(dict.fromkeys(t_ for t_, _ in new))
 
 
 def store_maybe_run():
@@ -746,7 +940,8 @@ def closes(tickers, period="1y"):
     tickers = list(dict.fromkeys(tickers))
     ttl = 120
     now = time.time()
-    have, old, miss = {}, [], []
+    have, old, miss, was = {}, [], [], []
+    fast, day0 = _fast_on(), None
     for t_ in tickers:
         key = ("c1", t_, period)
         h = S.CACHE.get(key)
@@ -757,12 +952,25 @@ def closes(tickers, period="1y"):
         if h and now - h[0] < ttl:
             have[t_] = h[1]
             _note_age(h[0], ttl)
-        elif h and _fast_ok(h[0], ttl):  # last copy now, the new one a moment later
+        elif h and fast and now - h[0] < 6 * 86400:  # last copy now, the new one a moment later
             have[t_] = h[1]
             old.append(t_)
+            day0 = day0 or bars_from()
+            if h[0] < day0:
+                was.append(t_)
             _note_age(h[0], ttl)
         else:
             miss.append(t_)
+    if miss and fast:
+        day0 = day0 or bars_from()
+        for t_ in list(miss):
+            st = _store_quick(t_, _YEARS.get(period, 1.1))
+            if st is not None:
+                have[t_] = st["close"]
+                old.append(t_)
+                miss.remove(t_)
+                if st.index[-1].date() < dt.datetime.fromtimestamp(day0, et_now().tzinfo).date():
+                    was.append(t_)
     if old:
         _note_old()
         _closes_bg(old, period)
@@ -770,7 +978,14 @@ def closes(tickers, period="1y"):
         _closes_get(miss, period, ttl, have)
     if not have:
         return pd.DataFrame()
-    return pd.concat([have[t_].rename(t_) for t_ in tickers if t_ in have], axis=1).dropna(how="all")
+    df = pd.concat([have[t_].rename(t_) for t_ in tickers if t_ in have], axis=1).dropna(how="all")
+    df.attrs["was"] = tuple(was)  # their last bar is from before today: no "today" move until the new prices are here
+    return df
+
+
+def moved(px, t):
+    """Today's move of one stock in a list of closes, in %, or None while its prices are still from an earlier day."""
+    return None if t in px.attrs.get("was", ()) else ret(px[t].dropna(), 1)
 
 
 _CBG, _CBG_LOCK = {}, threading.Lock()
@@ -795,6 +1010,68 @@ def _closes_bg(tickers, period):
     _bg(("closes", period), go)
 
 
+_BQ = {"off": 0.0}
+
+
+def yahoo_quotes(tickers, size=180):
+    """The last price and today's move of many tickers in a few requests: {ticker: (price, move in %, when)}. It is the request our library makes
+    for one stock, with more names in it. Empty when Yahoo does not answer it: everything that uses this can also do without."""
+    tickers = list(dict.fromkeys(tickers))
+    if not tickers or time.time() < _BQ["off"] or os.environ.get("RT_MANY_QUOTES", "").strip().lower() == "off":
+        return {}
+    out = {}
+    try:
+        from yfinance.data import YfData
+        d = YfData()
+        for i in range(0, len(tickers), size):
+            j = d.get_raw_json("https://query1.finance.yahoo.com/v7/finance/quote",
+                               params={"symbols": ",".join(tickers[i:i + size]), "formatted": "false", "lang": "en-US", "region": "US"})
+            for q in ((j or {}).get("quoteResponse") or {}).get("result") or []:
+                px, prev, chg = num(q.get("regularMarketPrice")), num(q.get("regularMarketPreviousClose")), num(q.get("regularMarketChangePercent"))
+                if px and px > 0:
+                    out[str(q.get("symbol"))] = (px, chg if chg is not None else (px / prev - 1) * 100 if prev else None, num(q.get("regularMarketTime")))
+    except Exception as e:
+        _note_limit(e)
+        loop_log("many quotes at once", e)
+        _BQ["off"] = time.time() + 1800
+        return {}
+    if len(tickers) > 5 and len(out) < len(tickers) * 0.5:  # an answer with most of it missing: better the slow way for a while
+        _BQ["off"] = time.time() + 1800
+    return out
+
+
+def _closes_top_up(names, period, have):
+    """Stocks whose year of closes was already downloaded this trading day only need their last price: one request for all of them.
+    Returns the ones that still need the real download."""
+    day0, base = bars_from(), {}
+    for t_ in names:
+        if not re.fullmatch(r"\^?[A-Z][A-Z\-]{0,6}", t_) or t_.endswith("-USD"):
+            continue  # futures, currencies and coins count their days differently
+        h = S.CACHE.get(("c1", t_, period)) or _hot_get(("c1", t_, period))
+        if h and h[0] >= day0 and len(h[1]) > 1:
+            base[t_] = h[1]
+    Q = yahoo_quotes(list(base)) if len(base) > 1 else {}
+    if not Q:
+        return names
+    from zoneinfo import ZoneInfo
+    tz, got = ZoneInfo("America/New_York"), time.time()
+    for t_, s_ in base.items():
+        q = Q.get(t_)
+        if not q or not q[2]:
+            continue
+        day = pd.Timestamp(dt.datetime.fromtimestamp(q[2], tz).date())
+        last = s_.index[-1]
+        if day < last or abs(q[0] / float(s_.iloc[-1]) - 1) > 0.35:  # not the same day, or a jump that needs a second look (a split)
+            continue
+        s_ = s_.copy()
+        s_.loc[day] = q[0]
+        _mem_put(("c1", t_, period), (got, s_))
+        _hot_put(("c1", t_, period), got, s_)
+        have[t_] = s_
+        _note_age(got, 120)
+    return [t_ for t_ in names if t_ not in have]
+
+
 def _closes_get(miss, period, ttl, have):
     """Download these tickers into the cache and into have. If someone is already downloading one of them, wait for that instead."""
     import yfinance as yf
@@ -810,28 +1087,47 @@ def _closes_get(miss, period, ttl, have):
             else:
                 wait.append((t_, ev))
     err = None
+    theirs = [t_ for t_ in mine if not _claim(("c1", t_, period))]  # another worker is downloading these right now
+    own = [t_ for t_ in mine if t_ not in theirs]
+
+    def download(names):
+        px = yf.download(names, period=period, interval="1d", auto_adjust=True, progress=False, threads=True)["Close"]
+        if isinstance(px, pd.Series):
+            px = px.to_frame(names[0])
+        px.index = pd.to_datetime(px.index).tz_localize(None)
+        px = px.dropna(how="all")
+        got = time.time()
+        for t_ in names:
+            if t_ in px and px[t_].notna().any():
+                s_ = px[t_].dropna()
+                _mem_put(("c1", t_, period), (got, s_))
+                _hot_put(("c1", t_, period), got, s_)
+                have[t_] = s_
+                _note_age(got, ttl)
+            else:
+                _mem_put(("c0", t_, period), (got, 0))
     try:
-        if mine:
-            px = yf.download(mine, period=period, interval="1d", auto_adjust=True, progress=False, threads=True)["Close"]
-            if isinstance(px, pd.Series):
-                px = px.to_frame(mine[0])
-            px.index = pd.to_datetime(px.index).tz_localize(None)
-            px = px.dropna(how="all")
-            got = time.time()
-            for t_ in mine:
-                if t_ in px and px[t_].notna().any():
-                    s_ = px[t_].dropna()
-                    _mem_put(("c1", t_, period), (got, s_))
-                    _hot_put(("c1", t_, period), got, s_)
-                    have[t_] = s_
-                    _note_age(got, ttl)
+        rest = _closes_top_up(own, period, have) if len(own) > 1 else own
+        if rest:
+            download(rest)
+        if theirs:
+            until, late = time.time() + 10, []
+            for t_ in theirs:
+                h = _elsewhere(("c1", t_, period), now - ttl, until)
+                if h:
+                    have[t_] = _mem_put(("c1", t_, period), h)[1]
+                    _note_age(h[0], ttl)
                 else:
-                    _mem_put(("c0", t_, period), (got, 0))
+                    late.append(t_)
+            if late:
+                download(late)
     except Exception as e:
         err = e
         for t_ in mine:
             _mem_put(("c0", t_, period), (time.time() - ttl + FAIL_REST, 0))
     finally:
+        for t_ in own:
+            _unclaim(("c1", t_, period))
         with S.CFLY_LOCK:
             done = [S.CFLY.pop((t_, period), None) for t_ in mine]
         for ev in done:
@@ -1254,7 +1550,7 @@ def perf_rows(tickers, px):
         s = px[nm].dropna()
         if len(s) < 2:
             continue
-        rows.append({"t": nm, "name": NICE.get(nm, ""), "last": float(s.iloc[-1]), "d1": ret(s, 1), "w1": ret(s, 5), "m1": ret(s, 21),
+        rows.append({"t": nm, "name": NICE.get(nm, ""), "last": float(s.iloc[-1]), "d1": moved(px, nm), "w1": ret(s, 5), "m1": ret(s, 21),
                      "ytd": ytd(s), "y1": ret(s, 252) if len(s) > 252 else (s.iloc[-1] / s.iloc[0] - 1) * 100, "_cmd": f"{nm} GP"})
     return rows
 
@@ -1384,6 +1680,8 @@ def resolve(q):
         raise ValueError("Type a company name or ticker first")
     t = q.upper()
     if " " not in t and len(t) <= 12:
+        if _fast_on() and _store_quick(t, 0.3) is not None:  # we save its prices every night: a real ticker, no need to ask
+            return t
         try:
             i = info(t)
             if num(i.get("currentPrice")) or num(i.get("regularMarketPrice")) or num(i.get("previousClose")):
@@ -1431,7 +1729,42 @@ def quote(t="", **kw):
                 "close_ts": num(i.get("regularMarketTime")),
                 "post": num(i.get("postMarketPrice")), "post_ts": num(i.get("postMarketTime")),
                 "pre": num(i.get("preMarketPrice")), "pre_ts": num(i.get("preMarketTime"))}
-    return cached(("quote", t), 20, load)
+    key = ("quote", t)
+    if _fast_on():
+        h = _peek(key)
+        if not h or not (time.time() - h[0] < 20 or _fast_ok(h[0], 20)):
+            q = quote_last(t, h)
+            if q:
+                _refresh_bg(key, load, None, 20)
+                _note_old()
+                return q
+    return cached(key, 20, load)
+
+
+def quote_last(t, h=None):
+    """The last price we know, for the second it takes to get the real one: marked as old and without today's move, so nobody reads
+    an old move as today's. None when we know nothing about this one."""
+    blank = {"chg": None, "abs": None, "pre": None, "pre_ts": None, "post": None, "post_ts": None, "was": 1}
+    if h and time.time() - h[0] < 10 * 86400 and h[1].get("last"):
+        return {**h[1], **blank}
+    st = _store_quick(t, 0.3)
+    if st is None:
+        return None
+    d = _info_disk(t, days=60) or {}
+    return {"t": t, "name": d.get("longName") or d.get("shortName") or NICE.get(t) or _heat_name(t) or t, "last": float(st["close"].iloc[-1]), "type": d.get("quoteType") or "",
+            "cur": d.get("currency") or "", "exch": d.get("fullExchangeName") or d.get("exchange") or "", "close_ts": None, **blank}
+
+
+_HN = {"t": 0.0, "n": {}}
+
+
+def _heat_name(t):
+    """A big company's name from the market map's lists, without asking anybody."""
+    if time.time() - _HN["t"] > 900:
+        names = {k_: v.get("n") for k_, v in (heat_meta_read() or {}).items() if isinstance(v, dict) and v.get("n")}
+        names.update({k_: v.get("n") for k_, v in ((_saved_value(("heat_lists",)) or {}).get("sp") or {}).items() if v.get("n")})
+        _HN.update(t=time.time(), n=names)
+    return _HN["n"].get(t)
 
 
 # ------------------------------------------------------------------ DES: company snapshot
@@ -1543,7 +1876,7 @@ def since_moves(t, times):
             return out
         idx, px = [], []
         try:
-            h = cached(("hist", t, "5d", "30m"), 60, lambda: yft(t).history(period="5d", interval="30m", auto_adjust=False).rename(columns=str.lower)).dropna(subset=["close"])
+            h = now_or_next(("hist", t, "5d", "30m"), 60, lambda: yft(t).history(period="5d", interval="30m", auto_adjust=False).rename(columns=str.lower)).dropna(subset=["close"])
             idx, px = [x.timestamp() for x in h.index], list(zip(h["open"], h["close"]))
         except Exception:
             pass
@@ -1606,32 +1939,45 @@ def news(t="", a="", **kw):
 
 # ------------------------------------------------------------------ RV: peer comparison
 def auto_peers(t, n=6):
-    """Industry and sector leaders from Yahoo, ranked by how close they are in size to the target."""
+    """Industry and sector leaders from Yahoo, ranked by how close they are in size to the target.
+    Yahoo's list says how much of the industry each company is, so their sizes follow from that without looking up each one."""
     import yfinance as yf
     m = metrics(t)
-    cand = {}
+    cand, caps = {}, {}
     for cls, key in ((yf.Industry, m.get("ikey")), (yf.Sector, info(t).get("sectorKey"))):
         try:
             if key:
-                tc = cls(key).top_companies
+                d = cls(key)
+                tc, total = d.top_companies, num((d.overview or {}).get("market_cap"))
                 if tc is not None and len(tc):
                     for sym, row in tc.iterrows():
                         if sym != t:
                             cand.setdefault(sym, cls is yf.Industry)
+                            w = num(row.get("market weight"))
+                            if w and total:
+                                caps.setdefault(sym, w * total)
         except Exception:
             pass
     if not cand:
         return []
     names = list(cand)[:40]
-    from concurrent.futures import ThreadPoolExecutor
+    left = [x for x in names if x not in caps]
+    if left:  # no weight for these: what we already know about them, and a real lookup only when hardly anything is known
+        for x in left:
+            d = _info_disk(x, days=120)
+            if d and num(d.get("marketCap")):
+                caps[x] = num(d["marketCap"])
+        left = [x for x in left if x not in caps][:max(0, 12 - len(caps))]
+        if left:
+            from concurrent.futures import ThreadPoolExecutor
 
-    def cap(x):
-        try:
-            return x, num(info(x).get("marketCap"))
-        except Exception:
-            return x, None
-    with ThreadPoolExecutor(8) as ex:
-        caps = dict(ex.map(cap, names))
+            def cap(x):
+                try:
+                    return x, num(info(x).get("marketCap"))
+                except Exception:
+                    return x, None
+            with ThreadPoolExecutor(6) as ex:
+                caps.update({k_: v for k_, v in ex.map(cap, left) if v})
     mc = m.get("mcap") or 0
     scored = []
     for x in names:
@@ -1653,14 +1999,13 @@ def rv(t="", a="", peers="", **kw):
         names = cached(("peers2", t), 86400, lambda: auto_peers(t), disk=True)
     names = [t] + list(dict.fromkeys(names))[:9]
     ahead(("closes1y", tuple(names)), lambda: closes(names, "1y"))
-    from concurrent.futures import ThreadPoolExecutor
+
     def safe(x):
         try:
             return metrics(x)
         except Exception:
             return None
-    with ThreadPoolExecutor(6) as ex:
-        ms = [m for m in ex.map(safe, names) if m and (m["price"] or m["mcap"])]
+    ms = [m for m in pmap(safe, names) if m and (m["price"] or m["mcap"])]
     px = closes([m["t"] for m in ms], "1y").ffill()
     rows = []
     for m in ms:
@@ -2427,7 +2772,7 @@ def eco(t="", a="", win="", **kw):
 
     def S_(pts):
         return pd.Series([v for _, v in pts], index=pd.to_datetime([d for d, _ in pts]))
-    yoy = lambda s: (s.pct_change(12) * 100).dropna()
+    yoy = lambda s: ((s / s.shift(12, freq="MS") - 1) * 100).dropna()  # by date: October 2025 was never published, so "12 rows up" is a wrong month
 
     def add(title, unit, f, src, kind="line"):
         try:
@@ -2505,7 +2850,8 @@ def fed(t="", a="", **kw):
                 return sym, None
         with ThreadPoolExecutor(7) as ex:
             return dict(ex.map(one, list(syms)))
-    px = cached(("fedfut", today.isoformat()), 900, load)
+    ahead(("effr",), effr)
+    px = cached(("fedfut2",), 900, load)
     try:
         e = effr()
         cur = float(e[-1][1]) if e else None
@@ -2582,6 +2928,8 @@ def odds(t="", a="", topic="", **kw):
     ar = args(a) or args(topic)
     topic = next((k_ for k_ in ODDS_TOPICS if ar and k_.upper() == ar[0]), "Fed")
     events, seen, failed = [], set(), 0
+    for q, must in ODDS_TOPICS[topic][1:]:
+        ahead(("poly", q), lambda q=q, must=must: poly_events(q, must))
     for q, must in ODDS_TOPICS[topic]:
         try:
             for e in poly_events(q, must):
@@ -2592,23 +2940,42 @@ def odds(t="", a="", topic="", **kw):
             failed += 1
     today = dt.date.today().isoformat()
     settled = lambda e: max((m["yes"] or 0) for m in e["markets"]) >= 0.98  # already decided in all but name, not worth a card
-    events = sorted([e for e in events if (not e["end"] or e["end"] >= today) and not settled(e)], key=lambda e: e["vol"], reverse=True)[:5]
+    events = sorted([e for e in events if (not e["end"] or e["end"] >= today) and not settled(e)], key=lambda e: e["vol"], reverse=True)[:7]
     ku, kt = ODDS_KALSHI[topic]
     links = [{"title": kt, "url": ku, "meta": "Opens kalshi.com"}]
-    blocks, n = [], 0
+
+    def card(m, title):  # Polymarket's own widget twice: small, and the full one with its chart
+        base = f"https://embed.polymarket.com/market.html?market={m['slug']}&theme=dark"
+        return {"src": base + "&fit=true&chart=false&buttons=false&volume=false", "big": base, "title": title}
+
+    def when(e):
+        d_ = dt.date.fromisoformat(e["end"]) if re.fullmatch(r"\d{4}-\d{2}-\d{2}", e["end"] or "") else None
+        return f"settles {d_:%b} {d_.day}" + (f", {d_.year}" if d_.year != dt.date.today().year else "") if d_ else ""
+    many, single = [], []
     for e in events:
-        ms = sorted(e["markets"], key=lambda m: (m["yes"] is None, -(m["yes"] or 0)))[:(3 if len(e["markets"]) > 2 else 1)]
-        items = [{"src": f"https://embed.polymarket.com/market.html?market={m['slug']}&features=volume&theme=dark", "title": m["label"] or e["title"]} for m in ms]
-        n += len(items)
-        blocks.append({"type": "embed", "title": e["title"] + (f"  (resolves {e['end']})" if e["end"] else ""), "items": items})
+        ms = sorted(e["markets"], key=lambda m: (m["yes"] is None, -(m["yes"] or 0)))
+        if len(ms) > 2:
+            many.append({"type": "embed", "title": e["title"], "sub": when(e), "items": [card(m, odds_words(m["label"]) or e["title"]) for m in ms[:3]]})
+        else:
+            single.append(card(ms[0], (e["title"] if len(ms) == 1 or not ms[0]["label"] else ms[0]["label"]) + (f" ({when(e)})" if when(e) else "")))
         links.append({"title": e["title"] + " on Polymarket", "url": f"https://polymarket.com/event/{e['slug']}", "meta": "All outcomes, opens polymarket.com"})
+    blocks = many + ([{"type": "embed", "title": "Yes or no", "sub": "", "items": single}] if single else [])
     if not blocks:
         blocks.append({"type": "text", "text": "Live odds did not load right now. Use the links below." if failed else "No open markets found for this topic right now."})
     blocks.append({"type": "links", "items": links})
-    return {"title": "ODDS " + topic.upper(), "sub": "prediction markets", "tabs": [{"param": "topic", "options": list(ODDS_TOPICS), "current": topic}],
-            "notes": ["Each card is a live Polymarket widget: the price is the crowd's implied probability. For questions with several outcomes, the most likely ones are shown first. Compare with FED, which is what futures are pricing."],
+    return {"title": "ODDS " + topic.upper(), "sub": "what people betting real money expect", "tabs": [{"param": "topic", "options": list(ODDS_TOPICS), "current": topic}],
             "next": ["FED", "ECO", "COT"], "blocks": blocks,
-            "source": "Widgets are served by Polymarket (embed.polymarket.com). Prediction markets can be thin and wrong. Not available to trade in every country. Not financial advice."}
+            "source": "Each card is a live Polymarket widget (embed.polymarket.com): the percentage is what the bets imply. The most likely outcomes come first. "
+                      "Prediction markets can be thin and wrong. Not available to trade in every country. Not financial advice."}
+
+
+def odds_words(label):
+    """Rate steps in plain words: "25 bps increase" becomes "Up 0.25 points"."""
+    m = re.fullmatch(r"\s*(\d+)(\+?)\s*bps?\s+(increase|decrease|hike|cut)\s*", str(label or ""), re.I)
+    if not m:
+        return str(label or "").strip()
+    up = m.group(3).lower() in ("increase", "hike")
+    return f"{'Up' if up else 'Down'} {int(m.group(1)) / 100:.2f} points" + (" or more" if m.group(2) else "")
 
 
 # ------------------------------------------------------------------ COT: CFTC Commitments of Traders (futures positioning)
@@ -2940,6 +3307,60 @@ def port_card(pf, names, pr, spy, total, rets=None):
                         table(mrows, [("m", "Month", "text"), ("p", "You", "spct1"), ("s", "SPY", "spct1"), ("d", "Difference", "spct1")], "Last 12 months vs SPY")]
 
 
+def shrunk_cov(x):
+    """Covariance of daily returns, pulled toward an even spread (Ledoit and Wolf 2004), so a short history does not give wild weights."""
+    x = np.asarray(x, dtype=float)
+    n, p = x.shape
+    x = x - x.mean(axis=0)
+    emp = x.T @ x / n
+    mu = float(np.trace(emp)) / p
+    x2 = x ** 2
+    delta_ = float(((x.T @ x) ** 2).sum()) / n ** 2
+    beta = (float((x2.T @ x2).sum()) / n - delta_) / (p * n)
+    delta = (delta_ - 2 * mu * float(np.trace(emp)) + p * mu ** 2) / p
+    k_ = 0.0 if delta <= 0 or beta <= 0 else min(beta, delta) / delta
+    return (1 - k_) * emp + k_ * mu * np.eye(p)
+
+
+def port_models(rets):
+    """Three textbook mixes from past daily returns, long only, adding up to 100%: lowest swings, best return per unit of swing,
+    and equal risk from every position. Small exact solvers, so nobody waits for a big optimiser to load."""
+    names, cov, mu = list(rets.columns), shrunk_cov(rets.values), rets.values.mean(axis=0)
+    p, dg = len(names), np.diag(cov).copy()
+    # lowest swings: move weight from the worst to the best position until nothing can be gained
+    w = np.full(p, 1 / p)
+    g = cov @ w
+    for _ in range(20000):
+        i = int(np.argmin(g))
+        j = int(np.argmax(np.where(w > 1e-14, g, -np.inf)))
+        if g[j] - g[i] < 1e-10 * dg.mean():
+            break
+        d = min(w[j], (g[j] - g[i]) / max(cov[i, i] + cov[j, j] - 2 * cov[i, j], 1e-18))
+        w[i] += d
+        w[j] -= d
+        g += d * (cov[:, i] - cov[:, j])
+    # best return for the swings: same direction as the best mix without a budget, then scaled to 100%
+    y = np.zeros(p)
+    if mu.max() > 0:
+        for _ in range(5000):
+            old = y.copy()
+            for i in range(p):
+                y[i] = max(0.0, (mu[i] - cov[i] @ y + dg[i] * y[i]) / dg[i])
+            if np.abs(y - old).max() < 1e-9 * max(y.max(), 1e-12):
+                break
+    # equal risk from each position
+    x = 1 / np.sqrt(dg * p)
+    for _ in range(2000):
+        old = x.copy()
+        for i in range(p):
+            c_ = cov[i] @ x - dg[i] * x[i]
+            x[i] = (-c_ + math.sqrt(c_ * c_ + 4 * dg[i] / p)) / (2 * dg[i])
+        if np.abs(x - old).max() < 1e-10 * x.max():
+            break
+    pc = lambda v: {n_: round(float(a_) * 100, 4) for n_, a_ in zip(names, v / v.sum())} if v.sum() > 0 else {}
+    return {"mv": pc(w), "ms": pc(y), "rp": pc(x)}
+
+
 @fn("port", "Your portfolio: value, P&L, risk, model weights", "PORT · PORT ADD AAPL 10 250 · PORT DEL AAPL · PORT CLEAR", ticker=False, group="Portfolio")
 def port(t="", a="", view="", **kw):
     ar = args(a)
@@ -2987,10 +3408,13 @@ def port(t="", a="", view="", **kw):
             return {"title": "PORT", "sub": "my portfolio", "notes": ["No price data found for: " + ", ".join(bad) + ". Check the tickers."],
                     "blocks": [pform, {"type": "text", "text": "Remove a wrong ticker with: PORT DEL TICKER"}], "source": ""}
         px = px[names]
+    was = set(px.attrs.get("was", ())) & set(names)
     pf, split_notes = port_splits(pf)
     last, prev = px.iloc[-1], px.iloc[-2]
     pf["price"] = pf["ticker"].map(last)
     pf["d1"] = pf["ticker"].map((last / prev - 1) * 100)
+    if was:
+        pf.loc[pf["ticker"].isin(was), "d1"] = np.nan
     pf["value"] = pf["shares"] * pf["price"]
     total = float(pf["value"].sum())
     pf["weight"] = pf["value"] / total * 100
@@ -3002,18 +3426,11 @@ def port(t="", a="", view="", **kw):
     pr = pd.Series(rets.values @ w, index=rets.index)
     curve = (1 + pr).cumprod()
 
-    def optimize():
-        try:
-            import riskfolio as rp
-            p = rp.Portfolio(returns=rets)
-            p.assets_stats(method_mu="hist", method_cov="ledoit")
-            mv = p.optimization(model="Classic", rm="MV", obj="MinRisk", rf=0, l=0, hist=True)
-            ms = p.optimization(model="Classic", rm="MV", obj="Sharpe", rf=0, l=0, hist=True)
-            rpw = p.rp_optimization(model="Classic", rm="MV", rf=0, b=None, hist=True)
-            return {"mv": (mv["weights"] * 100).to_dict(), "ms": (ms["weights"] * 100).to_dict(), "rp": (rpw["weights"] * 100).to_dict()}, ""
-        except Exception as e:
-            return {}, f"Riskfolio: {type(e).__name__} {str(e)[:160]}"
-    opt, onote = cached(("portopt", uid(), port_file().stat().st_mtime, str(px.index[-1].date()), tuple(names)), 6 * 3600, optimize) if len(names) >= 2 else ({}, "")
+    try:
+        opt, onote = (port_models(rets), "") if len(names) >= 2 and len(rets) > 30 else ({}, "")
+    except Exception as e:
+        loop_log("port models", e)
+        opt, onote = {}, "The model weights could not be worked out for this mix."
     rows = pf.to_dict("records")
     for r in rows:
         for k_ in ("mv", "ms", "rp"):
@@ -3022,7 +3439,7 @@ def port(t="", a="", view="", **kw):
         r["del"] = f"remove|PORT DEL {r['ticker']}"
     spy = closes(["SPY"], "2y")["SPY"].pct_change().reindex(pr.index).dropna()
     beta = float(np.cov(pr.reindex(spy.index), spy)[0, 1] / spy.var()) if len(spy) > 30 else None
-    day = float((pf["value"] * pf["d1"] / 100).sum())
+    day = None if was else float((pf["value"] * pf["d1"] / 100).sum())
     k = [kpi("Total value", total, "money"), kpi("Today", day, "smoney"), kpi("Total P&L", float(pf["pnl"].sum()) if "pnl" in pf else None, "smoney"),
          kpi("Ann. return 2y", float((curve.iloc[-1] ** (252 / len(pr)) - 1) * 100), "spct1"), kpi("Ann. volatility", float(pr.std() * math.sqrt(252) * 100), "pct1"),
          kpi("Max drawdown", float((curve / curve.cummax() - 1).min() * 100), "spct1"), kpi("Beta vs SPY", beta)]
@@ -3047,7 +3464,7 @@ def port(t="", a="", view="", **kw):
     if onote:
         notes.append(onote)
     return {"title": "PORT", "sub": "my portfolio", "tabs": tabs, "kpis": k, "notes": split_notes + notes, "blocks": [pform, table(rows, cols), grid(c1, c2)],
-            "source": "Prices: yfinance. Min-variance, max-Sharpe and risk-parity columns are Riskfolio-Lib model outputs from 2 years of past returns, not recommendations."}
+            "source": "Prices: yfinance. Min-variance, max-Sharpe and risk-parity columns are textbook models worked out from 2 years of past returns, not recommendations."}
 
 
 # ------------------------------------------------------------------ TAPE: moving ticker and headline crawl
@@ -3584,75 +4001,245 @@ def earn_session(t):
 BIG_EARN = ["AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "AVGO", "TSLA", "BRK-B", "JPM", "LLY", "V", "WMT", "XOM", "UNH", "MA", "COST", "NFLX", "ORCL", "JNJ"]
 
 
+# our name for a report: (short name for a small space, what it is in one or two plain sentences)
+EV_INFO = {
+    "CPI inflation": ("CPI inflation", "How fast prices are rising. Hotter than expected usually hits stocks."),
+    "PCE inflation and spending": ("PCE inflation", "The inflation number the Fed itself watches, plus how much people spent."),
+    "Jobs report (payrolls, unemployment)": ("Jobs report", "How many jobs were added last month, and the unemployment rate."),
+    "GDP": ("GDP", "How fast the whole economy is growing."),
+    "Fed interest rate decision": ("Fed decision", "The Fed raises, cuts or holds interest rates. The press conference starts at 2:30 PM."),
+    "PPI inflation": ("PPI inflation", "What companies get paid for their goods. An early hint for consumer prices."),
+    "Retail sales": ("Retail sales", "How much people spent in stores and online last month."),
+    "Job openings (JOLTS)": ("Job openings", "How many jobs are open. Fewer means companies are slowing down hiring."),
+    "Weekly jobless claims": ("Jobless claims", "How many people filed for unemployment for the first time last week."),
+    "Industrial production": ("Factory output", "How much factories, mines and power plants made last month."),
+    "Housing starts": ("Housing starts", "How many new homes builders began last month."),
+    "Consumer sentiment (Michigan)": ("Consumer mood", "A survey of how people feel about their money and about prices."),
+    "Employment cost index": ("Pay growth", "How fast pay is rising. Fast pay growth can keep inflation high."),
+}
+
+
+def econ_last():
+    """The latest reading of each report on the calendar, in words. From FRED, so only with a key. One series that fails leaves the others."""
+    if not fred_key():
+        return {}
+
+    def load():
+        from concurrent.futures import ThreadPoolExecutor
+
+        def get(x):
+            try:
+                return x, dict(fred(x))
+            except Exception:
+                return x, {}
+        with ThreadPoolExecutor(4) as ex:
+            D = dict(ex.map(get, ["CPIAUCNS", "PCEPILFE", "UNRATE", "PAYEMS", "A191RL1Q225SBEA", "ICSA", "PPIFID", "JTSJOL", "RSAFS", "INDPRO", "HOUST"]))
+        out = {}
+        day = dt.date.fromisoformat
+        mon = lambda d_: f"{day(d_):%B}"
+        back = lambda d_, m_: f"{day(d_).year - (1 if m_ == 12 or day(d_).month == 1 else 0)}-{(day(d_).month - (m_ % 12) - 1) % 12 + 1:02d}-01"
+        for nm, ser, m_, words in (("CPI inflation", "CPIAUCNS", 12, "{v} over a year in {m}."),
+                                   ("PCE inflation and spending", "PCEPILFE", 12, "{v} over a year in {m}, without food and energy."),
+                                   ("PPI inflation", "PPIFID", 12, "{v} over a year in {m}."), ("Retail sales", "RSAFS", 1, "{s} in {m} from the month before."),
+                                   ("Industrial production", "INDPRO", 1, "{s} in {m} from the month before.")):
+            q = D.get(ser) or {}
+            if q:
+                d_ = max(q)
+                b_ = q.get(back(d_, m_))  # the same month a year before (or the month before), never just "12 rows up": some months were never published
+                if b_:
+                    v = (q[d_] / b_ - 1) * 100
+                    if m_ == 12 and v < 0:
+                        words = "{s} over a year in {m}."
+                    out[nm] = words.format(v=f"{v:.1f}%", s=f"{v:+.1f}%", m=mon(d_))
+        jobs, un = D.get("PAYEMS") or {}, D.get("UNRATE") or {}
+        if len(jobs) > 2:
+            a_, b_ = sorted(jobs)[-2:]
+            ch = (jobs[b_] - jobs[a_]) * 1000
+            out["Jobs report (payrolls, unemployment)"] = f"{ch:+,.0f} jobs in {mon(b_)}" + (f", {un[max(un)]:.1f}% unemployment." if un else ".")
+        g = D.get("A191RL1Q225SBEA") or {}
+        if g:
+            d_ = max(g)
+            out["GDP"] = f"{g[d_]:+.1f}% a year in the {('first', 'second', 'third', 'fourth')[(day(d_).month - 1) // 3]} quarter."
+        c_ = D.get("ICSA") or {}
+        if c_:
+            out["Weekly jobless claims"] = f"{c_[max(c_)]:,.0f} people in the week to {day(max(c_)):%b} {day(max(c_)).day}."
+        o_ = D.get("JTSJOL") or {}
+        if o_:
+            out["Job openings (JOLTS)"] = f"{o_[max(o_)] / 1000:.1f} million open jobs in {mon(max(o_))}."
+        h_ = D.get("HOUST") or {}
+        if h_:
+            out["Housing starts"] = f"A pace of {h_[max(h_)] / 1000:.2f} million homes a year in {mon(max(h_))}."
+        return out
+    return cached(("econlast",), 6 * 3600, load, disk=True, swr=5 * 86400)
+
+
+def _saved(key):
+    """True when any copy of a lookup is on this server already, however old."""
+    return bool(S.CACHE.get(key)) or _hot_path(key).exists() or (DATA / "cache" / (hashlib.sha1(repr(key).encode()).hexdigest() + ".json")).exists()
+
+
+def _saved_value(key):
+    h = S.CACHE.get(key)
+    if h:
+        return h[1]
+    try:
+        return json.loads((DATA / "cache" / (hashlib.sha1(repr(key).encode()).hexdigest() + ".json")).read_text(encoding="utf-8"))["v"]
+    except Exception:
+        return None
+
+
+def options_day(y, m):
+    """Monthly options run out on the third Friday, or the trading day before when the market is closed then."""
+    d = dt.date(y, m, 15)
+    d += dt.timedelta(days=(4 - d.weekday()) % 7)
+    while not _trading_day(d):
+        d -= dt.timedelta(days=1)
+    return d
+
+
+def cal_earnings(mine, today, end):
+    """Earnings dates of your stocks, the biggest companies and the ones people open most (those only from what the server already has)."""
+    names = mine + [n_ for n_ in BIG_EARN if n_ not in mine]
+    if _fast_on():  # stocks nobody asked about yet come with the second answer, a moment later
+        new = [n_ for n_ in names if not _saved(("earn", n_))]
+        if new:
+            _note_old()
+            _bg(("calearn", tuple(new)), lambda: [earnings_date(n_) for n_ in new])
+            names = [n_ for n_ in names if n_ not in new]
+
+    def one(n_):
+        d_ = earnings_date(n_)
+        if not d_ or not today <= d_ <= end:
+            return None
+        if _fast_on() and not _saved(("erndates", n_)):
+            _note_old()
+            return n_, d_, ""
+        return n_, d_, earn_session(n_)
+    got = [x for x in pmap(one, names) if x]
+
+    def others():
+        out = []
+        for n_ in night_list(260):
+            d_ = _saved_value(("earn", n_))
+            if d_ and _saved(("erndates", n_)):
+                out.append([n_, d_])
+        return out
+    have = set(names)
+    try:
+        for n_, d_ in cached(("calothers",), 1800, others, swr=86400):
+            if n_ not in have and today <= d_ <= end:
+                got.append((n_, d_, earn_session(n_)))
+    except Exception as e:
+        loop_log("calendar earnings", e)
+    return got
+
+
+def cal_events(days=60):
+    """Everything on the calendar for the next `days` days, Eastern time, and what could not be loaded. One event:
+    d day, tm time, ts the same as a clock (None for "before open"), w name, s short name, k kind, i 3 high to 1 low, me yours, t ticker, go page, x what it is, lt last reading."""
+    from zoneinfo import ZoneInfo
+    tz = ZoneInfo("America/New_York")
+    day0 = et_now().date()
+    end_ = day0 + dt.timedelta(days=days)
+    today, end = day0.isoformat(), end_.isoformat()
+    ev, missing = [], []
+    try:
+        last = soon(("econlast2",), 6 * 3600, econ_last, wait=0.8, swr=5 * 86400) or {}
+    except Exception:
+        last = {}
+
+    def add(d, tm, w, k, i, go, **kw):
+        if not today <= d <= end:
+            return
+        ts = None
+        m_ = re.fullmatch(r"(\d{1,2}):(\d{2}) ([AP])M", tm or "")
+        if m_:
+            h_ = int(m_.group(1)) % 12 + (12 if m_.group(3) == "P" else 0)
+            ts = int(dt.datetime.combine(dt.date.fromisoformat(d), dt.time(h_, int(m_.group(2))), tzinfo=tz).timestamp())
+        sh, x = EV_INFO.get(w, (w, ""))
+        e = {"d": d, "tm": tm, "ts": ts, "w": w, "s": sh, "k": k, "i": i, "go": go, "x": x, "lt": last.get(w, "")}
+        e.update(kw)
+        ev.append({a_: b_ for a_, b_ in e.items() if b_ not in ("", None)})
+    mine = [n_ for n_ in dict.fromkeys(port_tickers() + wl_all()) if not any(ch in n_ for ch in "^=") and not n_.endswith("-USD")][:40]
+    for n_, d_, tm in cal_earnings(mine, today, end):
+        nm = NICE.get(n_) or _heat_name(n_) or ""
+        add(d_, tm, f"{n_} earnings", "Earnings", 2, f"{n_} ERN", s=n_, t=n_, n=nm, me=1 if n_ in mine else None,
+            x={"Before open": "Reports before the market opens.", "After close": "Reports after the market closes."}.get(tm, "Reports that day, time not set yet."))
+    try:
+        for d_ in fomc_dates():
+            add(d_, "2:00 PM", "Fed interest rate decision", "Fed", 3, "FED")
+    except Exception:
+        missing.append("Fed meetings")
+    ed = None
+    try:
+        ed = econ_dates()
+    except Exception:
+        missing.append("economic release dates")
+    have = {(r_[0], r_[1]) for r_ in (ed or [])}
+    ed = (ed or []) + [r_ for r_ in bls_official() if (r_[0], r_[1]) not in have]  # FRED lacks BLS dates until BLS loads them
+    if not any(today <= r_[0] <= end for r_ in ed):
+        try:
+            ed = [[d_, w_, "Medium"] for d_, w_ in bls_dates()]
+        except Exception:
+            pass  # the BLS schedule blocks most servers; show it only when it loads
+    for d_, w_, imp in ed:
+        add(d_, ECON_TIME.get(w_, "8:30 AM"), w_, "Data", {"High": 3, "Medium": 2}.get(imp, 1), "ECO")
+    try:
+        up = next((b for b in auc()["blocks"] if b.get("title") == "Coming up"), None)
+        for r in (up or {}).get("rows", []):
+            m_ = re.match(r"(\d+)-Year(?: (\d+)-Month)?", str(r["term"]))
+            if r["type"] in ("Note", "Bond", "TIPS") and m_:
+                yr = int(m_.group(1)) + (1 if m_.group(2) else 0)  # "9-Year 10-Month" is the 10-year note sold a second time
+                add(r["date"], "1:00 PM", f"{yr}-year {'inflation-protected ' if r['type'] == 'TIPS' else ''}Treasury auction", "Auction", 2 if yr in (10, 20, 30) and r["type"] != "TIPS" else 1, "AUC",
+                    s=f"{yr}-year auction", y=yr, x=f"The government borrows money for {yr} years. Weak demand can push interest rates up.")
+    except Exception:
+        missing.append("Treasury auctions")
+    for h_ in sorted(PAPER_HOLIDAYS):
+        add(h_, "", f"Market closed, {_holiday_name(dt.date.fromisoformat(h_))}", "Closed", 2, "", s=_holiday_name(dt.date.fromisoformat(h_)).replace("Martin Luther King Jr. Day", "MLK Day"),
+            x="No stock trading this day.")
+    for h_ in sorted(PAPER_EARLY):
+        add(h_, "1:00 PM", "Market closes early", "Early", 2, "", s="Closes 1 PM", x="Stock trading stops at 1:00 PM Eastern.")
+    y, m = day0.year, day0.month
+    while dt.date(y, m, 1) <= end_:
+        big = m % 3 == 0
+        add(options_day(y, m).isoformat(), "4:00 PM", "Big options expiration day" if big else "Monthly options expire", "Options", 2 if big else 1, "", s="Big options day" if big else "Options expire",
+            x="Stock options, index options and index futures all expire at once. Often the busiest day of the quarter." if big
+            else "The month's stock options expire. Trading is often heavier into the close.")
+        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    hm = lambda e: (e.get("ts") or {"Before open": 1, "After close": 9e12}.get(e.get("tm"), 5e12 if e["k"] == "Earnings" else 0))
+    ev.sort(key=lambda e: (e["d"], hm(e), -e["i"], e["w"]))
+    return ev, missing, today
+
+
 @fn("cal", "Calendar: earnings for your stocks, Fed meetings, data releases, auctions", "CAL", ticker=False, group="Portfolio")
 def cal(t="", a="", show="", **kw):
     opts = ["Everything", "High impact + your earnings", "All earnings", "My earnings", "Economy"]
     show = show if show in opts else "Everything"
-    today = dt.date.today()
-    end = today + dt.timedelta(days=60)
-    rows, missing = [], []
-    if show != "Economy":
-        from concurrent.futures import ThreadPoolExecutor
-        mine = [n_ for n_ in dict.fromkeys(port_tickers() + wl_all()) if not any(ch in n_ for ch in "^=") and not n_.endswith("-USD")][:30]
-        names = mine + ([n_ for n_ in BIG_EARN if n_ not in mine] if show != "My earnings" else [])
-        with ThreadPoolExecutor(6) as ex:
-            for n_, d_ in zip(names, ex.map(earnings_date, names)):
-                if d_ and today.isoformat() <= d_ <= end.isoformat():
-                    rows.append({"date": d_, "what": f"{n_} earnings", "kind": "Earnings", "imp": "Your stock" if n_ in mine else "Medium",
-                                 "time": earn_session(n_), "go": f"open|{n_} ERN"})
-    if show not in ("My earnings", "All earnings"):
-        try:
-            rows += [{"date": d_, "what": "Fed interest rate decision", "kind": "Fed", "imp": "High", "time": "2:00 PM", "go": "rate path|FED"}
-                     for d_ in fomc_dates() if today.isoformat() <= d_ <= end.isoformat()]
-        except Exception:
-            missing.append("Fed meetings")
-        ed = None
-        try:
-            ed = econ_dates()
-        except Exception:
-            missing.append("economic release dates")
-        have = {(r_[0], r_[1]) for r_ in (ed or [])}
-        ed = (ed or []) + [r_ for r_ in bls_official() if (r_[0], r_[1]) not in have]  # FRED lacks BLS dates until BLS loads them
-        if ed:
-            rows += [{"date": d_, "what": w_, "kind": "Data", "imp": imp, "time": ECON_TIME.get(w_, "8:30 AM"), "go": "economy|ECO"}
-                     for d_, w_, imp in ed if today.isoformat() <= d_ <= end.isoformat()]
-        else:
-            try:
-                rows += [{"date": d_, "what": w_, "kind": "Data", "imp": "Medium", "time": "8:30 AM", "go": "economy|ECO"} for d_, w_ in bls_dates() if today.isoformat() <= d_ <= end.isoformat()]
-            except Exception:
-                pass  # the BLS schedule blocks most servers; show it only when it loads
-        try:
-            au = auc()
-            up = next((b for b in au["blocks"] if b.get("title") == "Coming up"), None)
-            for r in (up or {}).get("rows", []):
-                if r["type"] in ("Note", "Bond", "TIPS") and r["date"] <= end.isoformat():
-                    big = any(k_ in str(r["term"]) for k_ in ("10-Year", "30-Year", "9-Year", "29-Year", "19-Year"))
-                    rows.append({"date": r["date"], "what": f"{r['term']} Treasury {str(r['type']).lower()} auction", "kind": "Auction",
-                                 "imp": "Medium" if big else "Low", "time": "1:00 PM", "go": "auctions|AUC"})
-        except Exception:
-            missing.append("Treasury auctions")
-    rank = {"High": 0, "Medium": 1, "Your stock": 1, "Low": 2}
-    if show == "High impact + your earnings":
-        rows = [r for r in rows if r.get("imp") in ("High", "Your stock")]
-    rows = sorted(rows, key=lambda r: (r["date"], rank.get(r.get("imp"), 3), r.get("time", "")))
-    for r in rows:
-        if r.get("imp") == "High":
-            r["_cls"] = "hi"
-        d_ = dt.date.fromisoformat(r["date"])
-        r["day"] = f"{d_:%a}"
-        r["in"] = "today" if d_ == today else f"{(d_ - today).days}d"
+    ev, missing, today = cal_events()
+    keep = {"Everything": lambda e: e["k"] not in ("Closed", "Early", "Options"), "High impact + your earnings": lambda e: e["i"] == 3 or e.get("me"), "All earnings": lambda e: e["k"] == "Earnings",
+            "My earnings": lambda e: e.get("me"), "Economy": lambda e: e["k"] in ("Fed", "Data", "Auction")}[show]
+    rows = []
+    for e in ev:
+        if not keep(e):
+            continue
+        d_, away = dt.date.fromisoformat(e["d"]), (dt.date.fromisoformat(e["d"]) - dt.date.fromisoformat(today)).days
+        rows.append({"date": e["d"], "what": e["w"], "kind": e["k"], "imp": "Your stock" if e.get("me") else {3: "High", 2: "Medium"}.get(e["i"], "Low"), "time": e.get("tm", ""),
+                     "day": f"{d_:%a}", "in": "today" if not away else f"{away}d", "go": {"Earnings": f"open|{e['go']}", "Fed": "rate path|FED", "Auction": "auctions|AUC"}.get(e["k"], "economy|ECO"),
+                     **({"_cls": "hi"} if e["i"] == 3 else {})})
     notes = ["Next 60 days, US Eastern time. Red moves the whole market, orange can, yellow rarely does. "
-             "Earnings: the 20 biggest US companies plus your watchlist and portfolio."]
+             "Earnings: the biggest US companies, the stocks members open most, and your own."]
     if show not in ("My earnings", "All earnings") and not fred_key():
         notes.append("GDP, PCE, retail sales and other dates switch on once the site owner adds a free FRED key. CPI, jobs, PPI and JOLTS dates come from the BLS schedule.")
     if missing:
         notes.append("Could not load right now: " + ", ".join(missing) + ".")
-    return {"title": "CAL", "sub": "calendar", "tabs": [{"param": "show", "options": opts, "current": show}], "notes": notes, "next": ["WL", "PORT", "FED"],
+    return {"title": "CAL", "sub": "calendar", "ev": ev, "today": today, "missing": missing,
+            "tabs": [{"param": "show", "options": opts, "current": show}], "notes": notes, "next": ["WL", "PORT", "FED"],
             "blocks": [table(rows, [("date", "Date", "date"), ("what", "Event", "text"), ("imp", "Impact", "impact"), ("time", "Time ET", "text"), ("day", "", "text"),
                                     ("in", "In", "text"), ("go", "", "cmdbtn")])
                        if rows else {"type": "text", "text": "Nothing scheduled in the next 60 days for this view."}],
-            "source": "Earnings dates: Yahoo Finance (can shift, confirm with the company). Fed meetings: federalreserve.gov. Auctions: U.S. Treasury. "
-                      "Economic release dates: BLS published schedule and FRED, Federal Reserve Bank of St. Louis. This product uses the FRED API but is not endorsed or certified by the Federal Reserve Bank of St. Louis."}
+            "source": "Earnings dates: Yahoo Finance (can shift, confirm with the company). Fed meetings: federalreserve.gov. Auctions: U.S. Treasury. Market holidays: NYSE. "
+                      "Economic release dates and last readings: BLS published schedule and FRED, Federal Reserve Bank of St. Louis. This product uses the FRED API but is not endorsed or certified by the "
+                      "Federal Reserve Bank of St. Louis."}
 
 
 # ------------------------------------------------------------------ ERN: earnings reactions and the move options are pricing
@@ -3672,7 +4259,7 @@ def ern(t="", a="", **kw):
     t = T(t)
 
     try:
-        ed = cached(("erndates", t), 6 * 3600, lambda: earn_rows(t), disk=True)
+        ed = cached(("erndates", t), 6 * 3600, lambda: earn_rows(t), disk=True, swr=3 * 86400)
     except Exception:
         ed = []
     if not ed:
@@ -4686,36 +5273,39 @@ def fiscal(path, params):
         r = requests.get(FISCAL + path, params=params, timeout=40, headers=UA)
         r.raise_for_status()
         return r.json().get("data", [])
-    return cached(("fiscal", path, tuple(sorted(params.items()))), 6 * 3600, load, disk=True, swr=3 * 86400)
+    return cached(("fiscal2", path, undated(sorted(params.items()))), 6 * 3600, load, disk=True, swr=3 * 86400)
+
+
+def undated(x):
+    """The same question asked tomorrow should find today's copy: every date in it is written as the number of days ago."""
+    def days(m):
+        try:
+            return f"{(dt.date.today() - dt.date.fromisoformat(m.group(0))).days}d"
+        except ValueError:
+            return m.group(0)
+    return re.sub(r"\d{4}-\d{2}-\d{2}", days, repr(x))
 
 
 @fn("tsy", "Treasury and the national debt: total debt, the government's cash, what it pays in interest", "TSY", ticker=False, group="Macro")
 def tsy_debt(t="", a="", **kw):
-    missing, blocks = [], []
-    try:
-        debt = fiscal("v2/accounting/od/debt_to_penny", {"fields": "record_date,tot_pub_debt_out_amt,debt_held_public_amt",
-                                                         "filter": f"record_date:gte:{ago(3660)}", "sort": "record_date", "page[size]": "5000"})
-    except Exception:
-        debt = []
-        missing.append("total debt")
-    try:
-        tga = fiscal("v1/accounting/dts/operating_cash_balance", {"fields": "record_date,open_today_bal", "sort": "record_date", "page[size]": "1000",
-                                                                  "filter": f"account_type:eq:Treasury General Account (TGA) Closing Balance,record_date:gte:{ago(730)}"})
-    except Exception:
-        tga = []
-        missing.append("the cash balance")
-    try:
-        rates = fiscal("v2/accounting/od/avg_interest_rates", {"fields": "record_date,security_desc,avg_interest_rate_amt", "sort": "record_date", "page[size]": "2000",
-                                                               "filter": f"security_desc:in:(Total Interest-bearing Debt,Treasury Bills,Treasury Notes,Treasury Bonds),record_date:gte:{ago(3660)}"})
-    except Exception:
-        rates = []
-        missing.append("interest rates")
-    try:
-        intr = fiscal("v2/accounting/od/interest_expense", {"fields": "record_date,month_expense_amt", "sort": "record_date", "page[size]": "2000",
-                                                            "filter": f"expense_catg_desc:eq:INTEREST EXPENSE ON PUBLIC ISSUES,record_date:gte:{ago(1200)}"})
-    except Exception:
-        intr = []
-        missing.append("interest cost")
+    missing, blocks, got = [], [], []
+    ask = (("total debt", "v2/accounting/od/debt_to_penny", {"fields": "record_date,tot_pub_debt_out_amt,debt_held_public_amt",
+                                                             "filter": f"record_date:gte:{ago(3660)}", "sort": "record_date", "page[size]": "5000"}),
+           ("the cash balance", "v1/accounting/dts/operating_cash_balance", {"fields": "record_date,open_today_bal", "sort": "record_date", "page[size]": "1000",
+                                                                             "filter": f"account_type:eq:Treasury General Account (TGA) Closing Balance,record_date:gte:{ago(730)}"}),
+           ("interest rates", "v2/accounting/od/avg_interest_rates", {"fields": "record_date,security_desc,avg_interest_rate_amt", "sort": "record_date", "page[size]": "2000",
+                                                                      "filter": f"security_desc:in:(Total Interest-bearing Debt,Treasury Bills,Treasury Notes,Treasury Bonds),record_date:gte:{ago(3660)}"}),
+           ("interest cost", "v2/accounting/od/interest_expense", {"fields": "record_date,month_expense_amt", "sort": "record_date", "page[size]": "2000",
+                                                                   "filter": f"expense_catg_desc:eq:INTEREST EXPENSE ON PUBLIC ISSUES,record_date:gte:{ago(1200)}"}))
+    for nm, path_, par_ in ask[1:]:  # all four at once: the loop below then picks up each answer
+        ahead(("fiscal", path_), lambda path_=path_, par_=par_: fiscal(path_, par_))
+    for nm, path_, par_ in ask:
+        try:
+            got.append(fiscal(path_, par_))
+        except Exception:
+            got.append([])
+            missing.append(nm)
+    debt, tga, rates, intr = got
     k, notes = [], []
     if debt:
         last = debt[-1]
@@ -4781,7 +5371,7 @@ def frank(path, params):
         r = requests.get(FRANK + path, params=params, timeout=30, headers=UA)
         r.raise_for_status()
         return r.json()
-    return cached(("frank", path, tuple(sorted(params.items()))), 3600, load, disk=True, swr=86400)
+    return cached(("frank2", undated([path] + sorted(params.items()))), 3600, load, disk=True, swr=3 * 86400)
 
 
 @fn("fx", "Currencies: how the US dollar is doing against the world, plus a converter", "FX · FX 100 EUR JPY", ticker=False, group="Macro")
@@ -4876,7 +5466,7 @@ def energy(t="", a="", **kw):
         if c not in px or px[c].dropna().empty:
             continue
         s = px[c].dropna()
-        rows.append({"t": c, "name": nm, "unit": unit, "last": float(s.iloc[-1]), "d1": ret(s, 1), "m1": ret(s, 21), "y1": ret(s, 252), "_cmd": f"{c} GP 1Y"})
+        rows.append({"t": c, "name": nm, "unit": unit, "last": float(s.iloc[-1]), "d1": moved(px, c), "m1": ret(s, 21), "y1": ret(s, 252), "_cmd": f"{c} GP 1Y"})
     for r in rows[:3]:
         k.append(kpi(r["name"], r["last"], "num2"))
     blocks = [table(rows, [("t", "Future", "cmd"), ("name", "What", "text"), ("last", "Price", "num2"), ("unit", "Unit", "text"), ("d1", "1D", "spct2"),
@@ -7314,16 +7904,21 @@ def _heat_build(which, limit=None):
     have = [t_ for t_ in uni if meta.get(t_, {}).get("sh")]  # only download prices for companies whose value is known
     if not have:
         return {"title": title, "rows": [], "sect": [], "ready": 0, "of": len(uni)}
-    c = closes(have, "5d")
+    Q = yahoo_quotes(have) if len(have) > 20 else {}
+    left = [t_ for t_ in have if t_ not in Q or Q[t_][1] is None]
+    c = closes(left, "5d") if left else pd.DataFrame()
     rows = []
     for t_ in have:
         m_ = meta.get(t_, {})
-        if t_ not in c.columns or not m_.get("sh"):
-            continue
-        col = c[t_].dropna()
-        if len(col) < 2:
-            continue
-        last, prev = float(col.iloc[-1]), float(col.iloc[-2])
+        if t_ in Q and Q[t_][1] is not None:
+            last, prev = Q[t_][0], Q[t_][0] / (1 + Q[t_][1] / 100) if Q[t_][1] > -99.9 else None
+        else:
+            if t_ not in c.columns:
+                continue
+            col = c[t_].dropna()
+            if len(col) < 2:
+                continue
+            last, prev = float(col.iloc[-1]), float(col.iloc[-2])
         sp = L["sp"].get(t_, {})
         rows.append({"t": t_, "n": sp.get("n") or m_.get("n") or t_, "s": sp.get("s") or m_.get("s") or "Other",
                      "cap": m_["sh"] * last, "chg": (last / prev - 1) * 100 if prev else None, "px": last})
@@ -7693,19 +8288,23 @@ def _holiday_name(d):
 
 def next_events(n=5):
     """What is coming up: market holidays, the big economic reports, Fed days and earnings of your own stocks."""
-    today_ = et_now().date()
-    rows = []
-    for r in next((b["rows"] for b in cal(show="High impact + your earnings")["blocks"] if b.get("rows")), []):
-        rows.append({"d": r["date"], "tm": r.get("time") or "", "w": r["what"], "go": str(r.get("go") or "").split("|")[-1]})
-    for h_ in sorted(PAPER_HOLIDAYS):
-        d_ = dt.date.fromisoformat(h_)
-        if 0 <= (d_ - today_).days <= 21:
-            rows.append({"d": h_, "tm": "", "w": f"Market closed, {_holiday_name(d_)}", "go": "CAL"})
-    for h_ in sorted(PAPER_EARLY):
-        d_ = dt.date.fromisoformat(h_)
-        if 0 <= (d_ - today_).days <= 14:
-            rows.append({"d": h_, "tm": "1:00 PM", "w": "Market closes early", "go": "CAL"})
+    ev, _missing, today = cal_events()
+    near = (dt.date.fromisoformat(today) + dt.timedelta(days=21)).isoformat()
+    rows = [{"d": e["d"], "tm": e.get("tm", ""), "w": e["w"], "go": e.get("go") or "CAL"} for e in ev
+            if e["i"] == 3 or e.get("me") or (e["k"] in ("Closed", "Early") and e["d"] <= near)]
     return sorted(rows, key=lambda r: (r["d"], r["tm"] != "", r["tm"]))[:n]
+
+
+def now_or_next(key, ttl, f):
+    """cached(), except that a page which may show its last copy does not wait for this part: it raises LookupError, the part is fetched
+    behind the page and comes with the page's second answer."""
+    if _fast_on():
+        h = _peek(key)
+        if not h or not (time.time() - h[0] < ttl or _fast_ok(h[0], ttl, key)):
+            _refresh_bg(key, f, None, ttl)
+            _note_old()
+            raise LookupError("comes a moment later")
+    return cached(key, ttl, f)
 
 
 def soon(key, ttl, f, wait=1.5, swr=6 * 3600):
@@ -8148,6 +8747,11 @@ def filter_page(t="", a="", raw="", **kw):
 
 # ------------------------------------------------------------------ WHATSNEW: release notes shown once after an update
 CHANGELOG = [
+    ["0.20.0", "2026-12-22", [("Pages open faster", "Most pages now show their last numbers at once and swap in the new ones a moment later, also for the first person of the day. When you open a stock, its other tabs get ready while you read. The slowest pages (Portfolio, Stock screener and Peers) no longer make you wait."),
+                              ("A new calendar", "A real month view. Click a day to see what is due in plain words, with the last reading and the time where you live. On a phone it is a strip of days and one short list. Market holidays, early closes and options expiration days are on it too.", "CAL"),
+                              ("Prediction odds: three times as many on a screen", "Small live cards from Polymarket, three in a row on a computer. Show charts opens the big ones.", "ODDS"),
+                              ("The whole market map in one window", "It opens right away and keeps up with prices while you watch. Click a sector to zoom in.", "MAP"),
+                              ("Fixed", "The price line on a stock's Summary was boxy on short ranges, it is a straight line between prices again. Inflation over a year now compares with the right month: October 2025 was never published, and that shifted a year of the chart.")]],
     ["0.19.1", "2026-12-22", [("A new layout on computers", "Your watchlist stays on the left with live prices. A stock shows its price, chart, news and key numbers on one screen, and everything else sits in the menu on the far left. Fold the menu or the list when you want more room. Prefer the old one? Pick Classic in the Layout menu at the top right."),
                                ("Desk: build your own screen", "On a computer, open Desk to put a chart, your watchlist, news, options levels or any other page side by side. Drag a panel by its title to move it, and make as many desks as you like."),
                                ("A new look, on phones too", "Clear glass over slowly moving light that turns a little green or red with the market. Highlights slide to where you tap, and you can drag a finger along the bottom bar on a phone. More colors are in Settings.", "SETTINGS"),
@@ -8508,7 +9112,7 @@ def screen_base():
                         ni / eq * 100 if ni is not None and eq and eq > 0 else None, cash - (debt or 0) if cash is not None else None,
                         a_.get("end", ""), 1 if (ni is not None and ni > 0 and b_.get("ni") is not None and b_["ni"] < 0) else 0])
         return out
-    return cached(("screenbase2", y, dt.date.today().isoformat()), 86400, build, disk=True)
+    return cached(("screenbase3",), 20 * 3600, build, disk=True, swr=45 * 86400)
 
 
 SCR_VIEWS = {"Fast growers": ("Sales up 25% to 300%, at least $250M in sales (bigger jumps are usually a tiny base or a merger)", lambda r: r["rev"] >= 2.5e8 and 25 <= (r["g"] or -1) <= 300, "g"),
@@ -8618,7 +9222,7 @@ def srch(t="", a="", text="", forms="", range="", **kw):
         if not cik:
             raise ValueError(f"{t} was not found among SEC-registered tickers.")
         p["ciks"] = f"{cik:010d}"
-    j = cached(("srch", tuple(sorted(p.items()))), 900, lambda: sec_get("https://efts.sec.gov/LATEST/search-index", params=p))
+    j = cached(("srch2", undated(sorted(p.items()))), 900, lambda: sec_get("https://efts.sec.gov/LATEST/search-index", params=p))
     hits = (j.get("hits") or {}).get("hits") or []
     total = ((j.get("hits") or {}).get("total") or {}).get("value", len(hits))
     items = []
@@ -8658,15 +9262,13 @@ def feed(t="", a="", show="", **kw):
     if not mine:
         return {"title": "FEED", "sub": "latest filings", "blocks": [{"type": "text", "text": "Add stocks to your watchlist or portfolio and their new SEC filings show up here."}], "next": ["WL", "PORT"], "source": "SEC EDGAR"}
     since = (dt.date.today() - dt.timedelta(days=45)).isoformat()
-    from concurrent.futures import ThreadPoolExecutor
 
     def one(x):
         try:
             return x, sec_recent(x[1])
         except Exception:
             return x, []
-    with ThreadPoolExecutor(4) as ex:
-        res = list(ex.map(one, mine))
+    res = pmap(one, mine, 4)
     rows = []
     for (tk, cik), fl in res:
         for f in fl:
@@ -9024,6 +9626,231 @@ def active_list_tickers(cap=150):
             if TICKER_RE.fullmatch(t_):
                 n[t_] = n.get(t_, 0) + 1
     return sorted(n, key=lambda t_: -n[t_])[:cap]
+
+
+# ---------- ready before anyone asks: shared pages on a schedule, the other tabs of a stock somebody opened, popular stocks at night
+def yahoo_resting():
+    """True for half an hour after Yahoo told us to slow down: then only real visitors ask it for anything."""
+    try:
+        return time.time() - (DATA / "yahoo_rest").stat().st_mtime < 1800
+    except Exception:
+        return False
+
+
+def _note_limit(e):
+    if "RateLimit" in type(e).__name__ or "Too Many Requests" in str(e) or "429" in str(e)[:80]:
+        try:
+            (DATA / "yahoo_rest").touch()
+        except Exception:
+            pass
+        return True
+    return False
+
+
+# page (as its name and settings), how often it is prepared while people are here, how often when nobody is, in minutes
+WARM_PAGES = [("map", {}, 4, 60), ("map", {"a": "HOME"}, 4, 60), ("map", {"a": "NDX"}, 6, 60), ("wire", {}, 5, 60), ("cal", {}, 20, 120), ("fed", {}, 20, 180), ("odds", {}, 15, 120), ("odds", {"a": "ECONOMY"}, 15, 120), ("odds", {"a": "MARKETS"}, 15, 120), ("ycrv", {}, 30, 180),
+              ("fx", {}, 45, 240), ("eco", {}, 180, 360), ("energy", {}, 180, 360), ("cot", {}, 240, 480), ("auc", {}, 30, 240), ("tsy", {}, 240, 480), ("ipo", {}, 120, 360),
+              ("divcal", {}, 120, 360), ("funds", {}, 480, 720), ("ibuy", {}, 30, 240), ("screen", {}, 480, 720), ("sqz", {}, 60, 360), ("scr", {}, 10, 120), ("comp", {}, 15, 180),
+              ("corr", {}, 30, 240), ("world", {}, 20, 240)]
+_WPAGE = {"busy": False, "at": {}}
+
+
+def warm_pages():
+    """Prepare the pages that are the same for everybody, one after the other, so the first visitor of the day does not have to wait for them."""
+    if _WPAGE["busy"]:
+        return
+    busy, now, shut = quiet_for() < 900, time.time(), market_session() in ("closed", "overnight")
+
+    def every(n_, a_, b_):
+        if n_ == "map":  # 500 stocks: nothing changes while the market is shut, and without the many-at-once answer it is a big download
+            return 360 if shut else a_ * (4 if now < _BQ["off"] else 1) if busy else b_
+        return a_ if busy else b_
+    due = [(n_, k_) for n_, k_, a_, b_ in WARM_PAGES if n_ in FUNCS and now - _WPAGE["at"].get((n_, k_.get("a", "")), 0) > 60 * every(n_, a_, b_)]
+    if not due:
+        return
+    _WPAGE["busy"] = True
+
+    def go():
+        try:
+            for n_, k_ in due:
+                _WPAGE["at"][(n_, k_.get("a", ""))] = time.time()
+                try:
+                    FUNCS[n_]["fn"](**k_)
+                except Exception as e:
+                    _note_limit(e)
+                    loop_log(f"prepare {n_}", e)
+                time.sleep(0.5)
+        finally:
+            _WPAGE["busy"] = False
+    threading.Thread(target=go, daemon=True).start()
+
+
+# The tabs of one stock: what each one keeps, and for how long that copy is good enough to skip the work
+STOCK_TABS = (("ern", ("erndates",), 86400), ("fa", ("fa3",), 86400), ("ee", ("ee",), 86400), ("hds", ("hds",), 2 * 86400), ("ins", ("ins",), 86400), ("rv", ("peers2",), 5 * 86400),
+              ("gex", ("optchain",), 3600))
+
+
+def _tab_key(tab, t):
+    return {"ern": ("erndates", t), "fa": ("fa3", t, "IS", "ANNUAL", "SEC" if has_identity() else "YAHOO"), "ee": ("ee", t), "hds": ("hds", t), "ins": ("ins", t), "rv": ("peers2", t),
+            "gex": ("optchain", t, 6, 45)}[tab]
+
+
+def _tab_ready(tab, t, good):
+    key = _tab_key(tab, t)
+    h = _peek(key)
+    if h and time.time() - h[0] < good:
+        return True
+    try:  # kept on disk instead of in the shared folder
+        return time.time() - (DATA / "cache" / (hashlib.sha1(repr(key).encode()).hexdigest() + ".json")).stat().st_mtime < good
+    except OSError:
+        return False
+
+
+def warm_stock(t, pause=1.0, tabs=None, stop=lambda: False):
+    """Prepare the slow tabs of one stock, one at a time. Skips what is there already. Returns how many it had to fetch."""
+    n = 0
+    for tab, _k, good in STOCK_TABS:
+        if (tabs and tab not in tabs) or stop() or yahoo_resting():
+            continue
+        if _tab_ready(tab, t, good):
+            continue
+        try:
+            FUNCS[tab]["fn"](t=t)
+        except (ValueError, RuntimeError):
+            pass  # no options, no earnings: nothing to prepare
+        except Exception as e:
+            if _note_limit(e):
+                return n
+            loop_log(f"prepare {t} {tab}", e)
+        n += 1
+        time.sleep(pause)
+    return n
+
+
+# Somebody opened a stock: its other tabs get ready while they read the first one. The web workers only leave a note (an empty file with the
+# ticker as its name, nothing about who); the jobs process does the work, newest note first, so page loads never compete with it.
+NEXT_DIR = DATA / "next"
+STOCKISH = re.compile(r"[A-Z]{1,5}([.\-][A-Z]{1,2})?")  # NVDA, BRK-B, BF.B, but not BTC-USD
+_NEXT = {"on": False, "done": {}}
+_NEXT_LOCK = threading.Lock()
+
+
+def warm_next(t):
+    if not hosted() or os.environ.get("RT_WARM_TABS", "").strip().lower() == "off":
+        return
+    t = str(t or "").upper().strip()
+    if not STOCKISH.fullmatch(t):  # stocks and funds only: indexes, futures and coins have none of these tabs
+        return
+    p_ = NEXT_DIR / t
+    try:
+        if time.time() - p_.stat().st_mtime < 1800:
+            return
+    except OSError:
+        pass
+    try:
+        NEXT_DIR.mkdir(parents=True, exist_ok=True)
+        p_.touch()
+    except OSError:
+        pass
+
+
+def _next_note():
+    """The newest note nobody has worked on yet (at most ten minutes old), or None. Notes of yesterday are thrown away."""
+    now, best = time.time(), None
+    try:
+        with os.scandir(NEXT_DIR) as it:
+            for e in it:
+                m = e.stat().st_mtime
+                if now - m > 86400:
+                    os.unlink(e.path)
+                elif now - m < 600 and _NEXT["done"].get(e.name, 0) < m and (best is None or m > best[0]):
+                    best = (m, e.name)
+    except OSError:
+        return None
+    return best
+
+
+def start_next():
+    """Runs in the jobs process: two helpers that look for notes twice a second."""
+    if _NEXT["on"] or not hosted():
+        return
+    _NEXT["on"] = True
+
+    def go():
+        while True:
+            try:
+                with _NEXT_LOCK:
+                    n = _next_note()
+                    if n:
+                        if len(_NEXT["done"]) > 5000:
+                            _NEXT["done"].clear()
+                        _NEXT["done"][n[1]] = n[0]
+                if n:
+                    warm_stock(n[1], pause=0.2)
+                    continue
+            except Exception as e:
+                loop_log("prepare tabs", e)
+            time.sleep(0.5)
+    for _ in range(2):
+        threading.Thread(target=go, daemon=True).start()
+
+
+_NIGHT = {"busy": False, "day": "", "try": 0.0}
+NIGHT_FIRST = ["AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "TSLA", "AVGO", "AMD", "PLTR", "NFLX", "INTC", "MU", "COIN", "HOOD", "SOFI", "MSTR", "ASTS", "RKLB", "SMCI", "ORCL", "CRM", "UBER", "BA",
+               "DIS", "NKE", "WMT", "COST", "JPM", "BAC", "GS", "V", "MA", "UNH", "LLY", "PFE", "XOM", "CVX", "F", "GM", "T", "VZ", "KO", "PEP", "MCD", "SBUX", "HD", "LOW", "TGT", "PYPL", "SHOP", "SNOW", "CRWD",
+               "PANW", "NOW", "ADBE", "QCOM", "TXN", "ARM", "TSM", "ASML", "BABA", "RIVN", "LCID", "NIO", "GME", "AMC", "RDDT", "DKNG", "ABNB", "SPOT", "OKLO", "IONQ", "RGTI", "SPY", "QQQ", "IWM"]
+
+
+def night_list(cap=220):
+    """Whose tabs are prepared at night: what gets opened most, what is on active watchlists, a list of household names."""
+    names = popular_tickers(120) + active_list_tickers(120) + NIGHT_FIRST
+    return [x for x in dict.fromkeys(names) if STOCKISH.fullmatch(x)][:cap]
+
+
+def warm_night():
+    """Once a night (US stocks closed, 9 pm to 5 am Eastern): company profile, statements, estimates, earnings, owners and peers for the stocks
+    people open most, slowly, one request at a time. During the day those tabs then open at once."""
+    if _NIGHT["busy"] or time.time() - _NIGHT["try"] < 900 or os.environ.get("RT_WARM_NIGHT", "").strip().lower() == "off":
+        return
+    from zoneinfo import ZoneInfo
+    now = dt.datetime.now(ZoneInfo("America/New_York"))
+    if 5 <= now.hour < 21:
+        return
+    day = (now - dt.timedelta(hours=6)).date().isoformat()  # one night keeps one name on both sides of midnight
+    mark = DATA / "night.json"
+    try:
+        if json.loads(mark.read_text(encoding="utf-8")).get("day") == day:
+            return
+    except Exception:
+        pass
+    if yahoo_resting():
+        return
+    _NIGHT["busy"], _NIGHT["try"] = True, time.time()
+
+    def go():
+        done = got = 0
+        try:
+            for x in night_list():
+                h_ = dt.datetime.now(ZoneInfo("America/New_York")).hour
+                if 5 <= h_ < 21 or yahoo_resting():
+                    break
+                try:
+                    h = _peek(("info2", x))
+                    if not h or time.time() - h[0] > 12 * 3600:
+                        info(x)
+                        time.sleep(1.0)
+                    earnings_date(x)
+                    got += warm_stock(x, pause=1.5, tabs=("ern", "fa", "ee", "hds", "ins", "rv"))
+                    done += 1
+                except Exception as e:
+                    if _note_limit(e):
+                        break
+            else:
+                wjson(mark, {"day": day, "stocks": done, "pages": got, "at": int(time.time())})
+        finally:
+            _NIGHT["busy"] = False
+            loop_log("night preparation", RuntimeError(f"{done} stocks looked at, {got} pages prepared"))
+    threading.Thread(target=go, daemon=True).start()
 
 
 def warm():
@@ -9405,8 +10232,11 @@ def link_page(t="", a="", **kw):
 
 def check_alerts_once():
     if os.environ.get("RT_MODE", "").strip().lower() == "hosted":
+        start_next()
         warm()
+        warm_pages()
         store_maybe_run()
+        warm_night()
         ins_maybe_run()
         research_jobs()
     try:

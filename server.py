@@ -946,13 +946,15 @@ def _dispatch(name, params):
         return {"error": f"Unknown function {name.upper()}.{hint} Type HELP or press Ctrl+K for every page."}
     box = {}
     atok = S.ASOF.set(box) if hasattr(S, "ASOF") else None
-    ftok = S.FAST.set(True) if fast and hasattr(S, "FAST") and name in getattr(F, "FAST_OK", ()) and not (name == "wl" and params.get("a")) else None
+    ftok = S.FAST.set(True) if fast and hasattr(S, "FAST") and name in getattr(F, "FAST_OK", ()) and not (params.get("a") and name in ("wl", "port", "screen", "follow")) else None
     try:
         out = f["fn"](**params)
         if isinstance(out, dict):
             out = dict(out)  # it may be the shared cached copy: never write this request's labels into it
         if name in ("sheet", "gp", "des"):
             F.seen_ticker(params.get("t"))
+            if isinstance(out, dict) and not out.get("error"):
+                F.warm_next(out.get("ctx") or out.get("t") or params.get("t"))  # the other tabs of this stock, behind the page
         if name != "tape":  # the price strip also ticks in tabs nobody is looking at
             F.note_visit()
         try:
@@ -1144,7 +1146,12 @@ def _start():
     except Exception:
         pass
     threading.Thread(target=watcher, daemon=True).start()
-    threading.Thread(target=preload_openbb, daemon=True).start()
+    # OpenBB takes about 750 MB of memory per process and up to a minute of work to load. The hosted site gets the same prices from Yahoo
+    # directly, so it stays out there (RT_OPENBB=on in settings.txt brings it back).
+    if not HOSTED or os.environ.get("RT_OPENBB", "").strip().lower() == "on":
+        threading.Thread(target=preload_openbb, daemon=True).start()
+    else:
+        S.OBB["enabled"] = False
 
 
 @app.get("/manifest.json")

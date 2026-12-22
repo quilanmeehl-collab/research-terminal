@@ -378,7 +378,42 @@ body.paper .s-open{color:#1a7f45}body.paper .s-pre,body.paper .s-post{color:#8a5
 .hmapbody.chips{height:auto;display:grid;grid-template-columns:1fr 1fr;gap:6px;overflow:visible}
 .schip{display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border-radius:12px;color:#fff;font-size:13px;cursor:pointer}
 .schip b{font-weight:600}.schip span{font-variant-numeric:tabular-nums;font-weight:600}
-.js-plotly-plot .treemaplayer .slice{cursor:pointer}
+/* the calendar */
+.calw button{font:inherit;color:inherit;background:none;border:0;padding:0;margin:0;cursor:pointer;text-align:left;-webkit-tap-highlight-color:transparent}.calw{container-type:inline-size}.calf{margin-bottom:16px}.calb.in,.cals.in{animation:fadeUp 220ms var(--ease-out) both}
+.cal{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:28px;align-items:start}@container (max-width:760px){.cal{grid-template-columns:minmax(0,1fr)}}
+.cwd,.cwk{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px}.cwd{padding:0 0 7px;color:var(--dim);font-size:12.5px}.cwd span{padding:0 9px}.cwk{border-top:1px solid color-mix(in srgb,var(--text) 9%,transparent);padding:4px 0}
+.calw .cd{display:flex;flex-direction:column;justify-content:flex-start;align-items:stretch;min-height:84px;padding:6px 8px 8px;border-radius:11px;min-width:0;transition:background-color .14s}.cd .n{display:flex;align-items:center;gap:4px;height:22px;font-size:12.5px;color:var(--dim)}.cd .n b{font-weight:500}.cd.past{opacity:.4}
+.cd.now .n b{display:grid;place-items:center;min-width:22px;height:22px;padding:0 5px;margin-left:-4px;border-radius:11px;background:var(--text);color:var(--bg);font-weight:650}
+@media(hover:hover){.calw button.cd:hover{background:color-mix(in srgb,var(--text) 5%,transparent)}}.calw .cd.on{background:color-mix(in srgb,var(--text) 10%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--text) 22%,transparent)}
+.calw .cd.shut{background-image:repeating-linear-gradient(135deg,color-mix(in srgb,var(--text) 6%,transparent) 0 1px,transparent 1px 7px)}
+.cd i{display:block;font-style:normal;font-size:12.5px;line-height:18px;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cd .c3{padding:1px 7px;border-radius:6px;font-weight:600;background:color-mix(in srgb,var(--dn) 24%,transparent);color:color-mix(in srgb,var(--dn) 34%,var(--text))}
+.cd .c2{padding-left:9px;background:linear-gradient(#e59a55,#e59a55) 0 50%/3px 12px no-repeat}.cd .c1,.cd .cx{color:var(--dim)}.cd .cx{color:var(--text);font-weight:500}
+.cd .ce{display:flex;gap:4px;overflow:hidden}.cd .ce b{font-weight:600;font-size:11.5px;padding:0 6px;border-radius:5px;background:color-mix(in srgb,#8ea2ff 22%,transparent);color:color-mix(in srgb,#8ea2ff 30%,var(--text))}.cd .ce b.me{background:#7d92ff;color:#0b1030}.cd .ce u{text-decoration:none;color:var(--dim);font-size:11.5px}
+.cals{position:sticky;top:0;min-width:0}.cdh{display:flex;align-items:baseline;gap:9px;margin:0 0 6px;white-space:nowrap}.cdh h3{margin:0;font-size:19px;font-weight:650;letter-spacing:-.01em}.cdh span{color:var(--dim);font-size:13.5px}.cdh .cin{margin-left:auto;font-variant-numeric:tabular-nums}.cdh .cin[data-cts]{color:var(--text)}
+.calw .cev{display:grid;grid-template-columns:80px minmax(0,1fr);gap:12px;width:calc(100% + 20px);margin:0 -10px;padding:8px 10px;border-radius:11px;font-size:14px;line-height:1.4}@media(hover:hover){.calw button.cev:hover,.calw .cnx:hover{background:color-mix(in srgb,var(--text) 6%,transparent)}}
+.cev .ctm{color:var(--dim);font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap;padding-top:1px}.cev .ctm small{display:block;font-size:11px;letter-spacing:-.01em;opacity:.85}.cev .cbd{display:block;position:relative;padding-left:13px;min-width:0}.cev .cbd::before{content:'';position:absolute;left:0;top:3px;bottom:3px;width:3px;border-radius:2px;background:color-mix(in srgb,var(--text) 22%,transparent)}
+.cev.i3 .cbd::before{background:var(--dn)}.cev.i2 .cbd::before{background:#e59a55}.cev.ern .cbd::before{background:#8ea2ff}.cev .cbd>b{font-weight:600}
+.cev .csy{display:block;color:var(--dim);font-size:13px;margin-top:1px}.cev .cla{color:color-mix(in srgb,var(--text) 84%,transparent)}.cev .cks{margin-top:6px}.cev.gone{opacity:.5}
+.cks{display:flex;flex-wrap:wrap;gap:6px}.cks.few{flex-direction:column;align-items:flex-start;gap:5px}.calw .ctk{display:inline-flex;align-items:center;gap:8px;max-width:100%;padding:0;background:none;font-size:13.5px}.calw .ctk b{font-weight:600;font-size:12.5px;padding:3px 8px;border-radius:7px;background:color-mix(in srgb,#8ea2ff 22%,transparent);color:color-mix(in srgb,#8ea2ff 30%,var(--text))}.calw .ctk.me b{background:#7d92ff;color:#0b1030}.ctk span{color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}@media(hover:hover){.ctk:hover b{filter:brightness(1.2)}}
+.cnh{margin:16px 0 3px;padding-top:14px;border-top:1px solid color-mix(in srgb,var(--text) 10%,transparent)}.calw .cnx{display:flex;align-items:center;justify-content:space-between;gap:12px;width:calc(100% + 20px);margin:0 -10px;padding:6px 10px;border-radius:10px}.cnx b{display:block;font-weight:500;font-size:14px}.cnx small{color:var(--dim);font-size:12.5px}.cnx i{font-style:normal;color:var(--dim);font-size:13px;white-space:nowrap}
+.csr{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;margin:0 -14px 18px;padding:0 14px;scroll-snap-type:x proximity}.csr::-webkit-scrollbar{display:none}.calw .cst{flex:0 0 46px;display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 0 7px;border-radius:14px;scroll-snap-align:center}.cst small{font-size:11.5px;color:var(--dim)}.cst b{font-size:17px;font-weight:600}.cst.off b{color:var(--dim);font-weight:400;opacity:.6}.cst.off small{opacity:.6}
+.cst span{display:flex;gap:3px;height:5px}.cst i{width:5px;height:5px;border-radius:50%;background:color-mix(in srgb,var(--text) 45%,transparent)}.cst i.r{background:var(--dn)}.cst i.e{background:#8ea2ff}.calw .cst.on{background:color-mix(in srgb,var(--text) 13%,transparent)}
+.cgp{padding:14px 0 6px;border-top:1px solid color-mix(in srgb,var(--text) 9%,transparent);scroll-margin-top:84px}.cgp:first-of-type{border-top:0;padding-top:0}.calw .cal2{display:block;width:100%;padding:7px 0 9px;color:var(--dim);font-size:13.5px}
+.mph{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 20px;margin-bottom:12px}.mph .tabs{margin:0}.mpk{display:flex;flex-wrap:wrap;gap:2px 18px;font-size:13.5px;color:var(--dim)}.mpk b{color:var(--text);font-weight:600}.mpk b.up{color:var(--up)}.mpk b.dn{color:var(--dn)}.mpk i{font-style:normal}
+/* prediction cards: Polymarket's own widgets, small */
+.pmg{margin:0 0 20px}.pmh{display:flex;align-items:baseline;gap:4px 10px;margin:0 0 8px}.pmh h3{margin:0;font-size:16px;font-weight:600;letter-spacing:-.005em}.pmh span{color:var(--dim);font-size:13px;white-space:nowrap}.pmh .mini{margin-left:auto;white-space:nowrap;font:inherit;font-size:12.5px}
+.pmr{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:10px 12px}.pmc{margin:0;min-width:0}.pmc figcaption{font-size:13px;color:color-mix(in srgb,var(--text) 86%,transparent);margin:0 0 5px 2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pmc iframe{display:block;width:100%;border:0;border-radius:12px;background:#0e1016;color-scheme:light}body.paper .pmc iframe{background:#fff}
+/* the market map */
+.tmap{height:auto}.tmap button{font:inherit;color:inherit;background:none;border:0;padding:0;margin:0;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.tmb{position:relative;overflow:hidden}.tmb.in{animation:tmin 240ms var(--ease-out,ease-out)}@keyframes tmin{from{opacity:.25;transform:scale(.988)}}
+.tmt{position:absolute;padding:1.25px!important}.tmt>span{display:flex;flex-direction:column;align-items:center;justify-content:center;width:100%;height:100%;border-radius:5px;overflow:hidden;line-height:1.18;color:#fff;text-align:center;transition:filter .12s}
+.tmt b{font-weight:600;letter-spacing:-.01em}.tmt small{color:rgba(255,255,255,.86);font-variant-numeric:tabular-nums}@media(hover:hover){.tmt:hover>span{filter:brightness(1.24)}}.tmt:active>span{filter:brightness(1.12)}
+.lq .tmt>span,.lqm .tmt>span{border-radius:7px;box-shadow:inset 0 1px 0 rgba(255,255,255,.13)}
+.tms{position:absolute;height:20px;display:flex;align-items:center;gap:7px;padding:0 3px!important;font-size:12px!important;white-space:nowrap;overflow:hidden;text-align:left}.tms b{font-weight:600;overflow:hidden;text-overflow:ellipsis}.tms i{font-style:normal;font-variant-numeric:tabular-nums}@media(hover:hover){.tms:hover b{text-decoration:underline;text-underline-offset:3px}}
+.tmz{display:none;align-items:center;gap:10px;padding:0 2px 10px;font-size:15px}.tmz.on{display:flex}.tmz button{display:inline-flex;align-items:center;gap:4px;height:34px;padding:0 13px 0 8px;border-radius:10px;background:color-mix(in srgb,var(--text) 8%,transparent);font-size:13.5px}.tmz svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.tmtip{position:fixed;z-index:60;pointer-events:none;display:grid;gap:1px;max-width:260px;padding:9px 12px;border-radius:10px;background:#161a26;border:1px solid rgba(255,255,255,.12);box-shadow:0 12px 34px rgba(0,0,0,.45);color:#eef1f8;font-size:13px}.tmtip b{font-size:15px}.tmtip span,.tmtip i{font-style:normal;color:#a9b1c6}.tmtip em{font-style:normal;font-weight:600}
+.skn{margin:0;color:var(--dim);font-size:13.5px;animation:fadeUp 300ms both}
 
 /* ---------- Sidebar: pins and More */
 nav .i .nl{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -687,7 +722,8 @@ function renderBlock(b,charts){
   if(b.type==='grid')return `<div class="g">${b.blocks.map(x=>`<div>${renderBlock(x,charts)}</div>`).join('')}</div>`;
   if(b.type==='chart'){const id='c'+(++pid);charts.push([id,b]);if(b.kind==='price'&&!window.__lwFail)return `${title}<div class="lwwrap" style="position:relative"><div class="lwleg" id="${id}_l"></div><div id="${id}" style="height:${(b.h||320)+60}px"></div><div class="lwhint dim">${matchMedia('(pointer: coarse)').matches?'<span class="lwz"><span class="mini" data-lwz="in" aria-label="Zoom in">+</span><span class="mini" data-lwz="out" aria-label="Zoom out">&minus;</span><span class="mini" data-lwz="reset">Reset</span></span>Pinch or + to zoom, swipe sideways to move, drag the price axis to stretch it (then drag the chart any way). Reset or double tap to fit.':'Scroll to zoom, hold and drag to move in any direction, drag the price axis to stretch it, double-click to reset.'}</div></div>`;return `${title}<div id="${id}" style="height:${b.h||320}px"></div>`;}
   if(b.type==='text')return `${title}<div class="txt${b.mono?' mono':''}">${esc(b.text)}</div>`;
-  if(b.type==='embed')return `${title}<div style="display:flex;flex-wrap:wrap;gap:10px;margin:6px 0 14px">${b.items.filter(i=>String(i.src).startsWith('https://embed.polymarket.com/')).map(i=>`<iframe title="${esc(i.title||'')}" src="${esc(i.src)}" width="400" height="300" frameborder="0" scrolling="no" loading="lazy" referrerpolicy="no-referrer" style="max-width:100%;border-radius:10px"></iframe>`).join('')}</div>`;
+  if(b.type==='embed'){const lt=PAPER?'light':'dark',ok=(b.items||[]).filter(x=>String(x.src).startsWith('https://embed.polymarket.com/')),fr=(x,u,h)=>`<iframe title="${esc(x.title||'')}" src="${esc(String(u).replace('theme=dark','theme='+lt))}" height="${h}" scrolling="no" loading="lazy" referrerpolicy="no-referrer"></iframe>`;if(!ok.length)return '';
+    return `<div class="pmg"><div class="pmh"><h3>${esc(b.title||'')}</h3>${b.sub?`<span>${esc(b.sub)}</span>`:''}${ok.some(x=>x.big)?'<button class="mini" data-pmbig="1">Show charts</button>':''}</div><div class="pmr">${ok.map(x=>`<figure class="pmc" data-big="${esc(x.big||'')}" data-src="${esc(x.src)}"><figcaption title="${esc(x.title||'')}">${esc(x.title||'')}</figcaption>${fr(x,x.src,x.big?108:300)}</figure>`).join('')}</div></div>`;}
   if(b.type==='xembed'){if(!b.handles.length)return '<div class="note">You are not following anyone yet. Add an account below.</div>';
     setTimeout(xLoad,50);return `<div class="xgrid">${b.handles.map(h=>`<div class="xcol"><div class="xh"><b>@${esc(h)}</b><a href="https://x.com/${encodeURIComponent(h)}" target="_blank" rel="noopener">Open on X</a></div><a class="twitter-timeline" data-theme="${PAPER?'light':'dark'}" data-height="560" data-dnt="true" data-chrome="noheader nofooter transparent" href="https://twitter.com/${encodeURIComponent(h)}?ref_src=twsrc%5Etfw">Loading posts from @${esc(h)}...</a></div>`).join('')}</div>`;}
   if(b.type==='links')return title+b.items.map(i=>`<div class="lnk"><a href="${/^https?:\/\//i.test(i.url||'')?esc(i.url):'#'}" target="_blank" rel="noopener">${esc(i.title)}</a><div class="m">${esc(i.meta||'')}</div>${i.text?`<div class="x">${esc(i.text)}</div>`:''}</div>`).join('');
@@ -724,7 +760,7 @@ async function live(f,draw,fresh){const had=fresh?null:keepGet(f);if(had)draw(ha
   let d;try{d=await call(f,{fast:1});}catch(e){d={error:String(e)};}
   if(!d||d.error){if(!had)draw(d||{error:'busy'},false);return;}
   keepSet(f,d);draw(d,false);
-  if(d._old){await nap(1200);try{const z=await call(f,{});if(z&&!z.error){keepSet(f,z);draw(z,false);}}catch(e){}}}
+  if(d._old){await nap(AGAIN);try{const z=await call(f,{});if(z&&!z.error){keepSet(f,z);draw(z,false);}}catch(e){}}}
 // Two parts of the page asking the same thing at the same time share one request, and changing something drops the copies it makes wrong.
 function call(fn,body){body=body||{};const f=fn.toLowerCase();if(body.a)keepDrop(f);
   const P=window.RT_PRE,pre=P&&P[f];if(pre&&!body.a&&!body.t&&!body.raw&&!body.h){delete P[f];return pre.then(d=>d&&!d.error?d:callNet(f,body));}
@@ -741,7 +777,7 @@ async function callNet(fn,body){
   }}
 async function header(){if(!ctx){$('sec').style.display='none';return;}
   $('sec').style.display='block';const t=ctx;
-  try{const q=await call('quote',{t,fast:1});headerDraw(q);if(q._old){await nap(1200);if(ctx===t)headerDraw(await call('quote',{t}));}}catch(e){}
+  try{const q=await call('quote',{t,fast:1});headerDraw(q);if(q._old){await nap(AGAIN);if(ctx===t)headerDraw(await call('quote',{t}));}}catch(e){}
   tabsBar();}
 function headerDraw(q){if(!q||q.error||q.t!==ctx)return;const kind_=ctxType;
   try{ctxType=q.type||ctxType;
@@ -767,31 +803,112 @@ function mk(p){const el=document.createElement('div');el.className='panel';p.el=
 function closeView(p){p.el.remove();V=V.filter(x=>x!==p);if(V.length<2&&split){split=false;views.classList.remove('split');}if(!V.length)home();tabsBar();save();resize();}
 function resize(){setTimeout(()=>{if(window.Plotly)document.querySelectorAll('.js-plotly-plot').forEach(c=>Plotly.Plots.resize(c));},60);}
 function title(p,d){const n=NAME[p.fn]||p.fn;const tk=FN[p.fn]&&FN[p.fn].ticker?(d&&d.ctx||p.t):'';return (tk?tk+' · ':'')+n;}
-// Pages opened in the last few minutes come back at once; the numbers are then checked behind it.
-let FASTF=new Set();const PGC=new Map(),pgKey=p=>[p.fn,p.t,p.a||'',JSON.stringify(p.params||{})].join('|');
-function pgKeep(k,d){PGC.delete(k);PGC.set(k,{d,at:Date.now()});if(PGC.size>40)PGC.delete(PGC.keys().next().value);}
+// Pages opened before come back at once; the numbers are then checked behind it. Pages with live prices for half an hour, the rest for half a day.
+const AGAIN=350;   // the answer was the last copy: ask for the new one right away, it is already being fetched
+let FASTF=new Set();const PGC=new Map(),PRE=new Map(),pgKey=p=>[p.fn,p.t,p.a||'',JSON.stringify(p.params||{})].join('|');
+function pgKeep(k,d){PGC.delete(k);PGC.set(k,{d,at:Date.now()});if(PGC.size>80)PGC.delete(PGC.keys().next().value);}
+const pgUse=h=>!!h&&Date.now()-h.at<(h.d._asof?18e5:432e5);
+const DOES=/^(WL|PORT|FOLLOW|SCREEN)$/;   // here a word behind the page can add or remove something
+const pgAsk=p=>({t:p.t,a:p.a,raw:p.raw,...p.params,fast:1});
+const gpParams=(fn,a,params)=>{params=params||{};if(fn==='GP'&&PREFS.chart_add&&!params.add&&!/\b(AVERAGES|BANDS|VWAP|MACD|EARNINGS)\b/i.test(a||''))params.add=PREFS.chart_add;if(fn==='GP'&&PREFS.chart_ind&&!params.ind&&!params.add&&!/\b(AVERAGES|BANDS|VWAP|MACD|EARNINGS|SMA|EMA|RSI|STOCH|ATR|OBV|BB|VOL|EARN)\b/i.test(a||''))params.ind=PREFS.chart_ind;return params;};
+// You are about to open this page: fetch it now, so it is there when you do. Only pages that show market data, never anything you do.
+function soonP(p){if(!FASTF.has(p.fn)||document.hidden||(p.a||'').trim()&&DOES.test(p.fn))return;const k=pgKey(p),h=PGC.get(k);if(PRE.has(k)||h&&Date.now()-h.at<45000||PRE.size>2)return;
+  const q=callNet(p.fn.toLowerCase(),pgAsk(p)).then(d=>{if(d&&!d.error&&!d.redirect)pgKeep(k,d);return d;}).catch(()=>null).finally(()=>PRE.delete(k));PRE.set(k,q);}
+function soon(line){const w=parseCmd(line);if(!w||window.d2Soon&&d2Soon(w.f,w.t))return;soonP({fn:w.f,t:w.t||'',a:w.a||'',params:gpParams(w.f,w.a,{}),raw:w.raw||''});}
+{let at=null,tm=0;
+  // what a press here would open: a command, or this page with another tab
+  const goal=e=>{const t=e.target;if(!t||!t.closest||t.closest('a[href],input,textarea,select,.mini,[data-d2],[data-tm]'))return null;let x;
+    if((x=t.closest('.tab[data-p],[data-gp],[data-p2]'))&&!x.classList.contains('on')){const el=x.closest('.panel'),p=V.find(q=>q.el===el),k=x.dataset.p||x.dataset.gp||x.dataset.p2;return p?{at:x,go:()=>soonP({...p,a:/^(WL|SCREEN)$/.test(p.fn)?'':p.a,raw:'',params:{...p.params,[k]:x.dataset.v}})}:null;}
+    const own=window.d2Cmd&&d2Cmd(t);let c='';if(own!=null)c=own;else if((x=t.closest('[data-run]')))c=x.dataset.run;else if((x=t.closest('.stab[data-f]')))c=(ctx?ctx+' ':'')+x.dataset.f;else if((x=t.closest('nav .i')))c=x.dataset.f==='COMP'?'':x.dataset.f;else if((x=t.closest('tr.click[data-cmd]')))c=x.dataset.cmd;
+    return c?{at:c,go:()=>soon(c)}:null;};
+  addEventListener('pointerover',e=>{if(e.pointerType!=='mouse')return;const g=goal(e),k=g&&g.at;if(k===at)return;at=k;clearTimeout(tm);if(g)tm=setTimeout(g.go,110);},{passive:true});   // resting on it for a tenth of a second
+  addEventListener('pointerdown',e=>{if(e.button)return;const g=goal(e);if(g&&(e.pointerType==='mouse'||e.target.closest('.stab,nav,.tab,[data-pg]')))g.go();},{passive:true,capture:true});}   // a finger on a list is usually scrolling
 const pgSig=d=>JSON.stringify([d.kpis,d.blocks,d.notes,d.tabs]);
 const typingIn=el=>el.contains(document.activeElement)&&/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName);
 // Same page, new numbers: put them in place. True when nothing needs to be drawn again.
 function pagePatch(p,d){if(pgSig(d)===p.sig)return true;const bl=d.blocks||[];
+  {const m=p.el.querySelector('.tmap'),b=bl.length===1&&bl[0].kind==='heat'&&bl[0],k=p.el.querySelector('.mpk');if(m&&b&&k){heatPlot(m.id,b);k.innerHTML=mapSum(d);p.sig=pgSig(d);return true;}}
   if(!p.lw||!p.lw.length||bl.length!==p.lw.length||!bl.every(b=>b.type==='chart'&&b.kind==='price'))return false;
   const names=JSON.stringify(bl.map(b=>b.traces.map(x=>x.name+x.type)));if(names!==p.names)return false;
   if(!bl.every((b,i)=>lwPatch(p.lw[i],b)))return false;
   const v=p.el.querySelectorAll('.kpis .kpi .v');if(v.length===(d.kpis||[]).length)d.kpis.forEach((k,i)=>{v[i].innerHTML=fmt(k.v,k.fmt||'num2');});
   p.sig=pgSig(d);return true;}
+// Pages with a drawing of their own, the same in every layout
+const mapSum=d=>{const k=Object.fromEntries((d.kpis||[]).map(x=>[x.k,String(x.v)])),n=(k['Up / down']||'').split('/').map(x=>x.trim()),one=(l,v)=>{if(!v)return '';const m=v.match(/^(.*?)\s*([+\-\u2212][\d.,]+%)$/);return `<span>${l} <b>${esc(m?SECN[m[1]]||m[1]:v)}</b>${m?` <i class="${/^\+/.test(m[2])?'up':'dn'}">${esc(m[2])}</i>`:''}</span>`;};
+  return (n.length>1?`<span><b class="up">${esc(n[0])}</b> up, <b class="dn">${esc(n[1])}</b> down</span>`:'')+one('Best',k['Best sector'])+one('Worst',k['Worst sector'])+one('Biggest move',k['Biggest mover']);};
+const OWN={
+ MAP(p,d,ch){const b=(d.blocks||[]).find(x=>x.kind==='heat');if(!b)return '';const id='c'+(++pid),w=/NDX/.test(d.set_a)?'MAP NDX':/MY/.test(d.set_a)?'MAP MY':'MAP';ch.push([id,b]);
+   return `<div class="mph"><div class="tabs">${[['MAP','S&P 500'],['MAP NDX','Nasdaq 100'],['MAP MY','My stocks']].map(x=>`<span class="tab${x[0]===w?' on':''}" data-run="${x[0]}">${esc(x[1])}</span>`).join('')}</div><div class="mpk">${mapSum(d)}</div></div><div id="${id}"></div><div class="src">${(d.notes||[]).map(esc).join(' ')} ${esc(d.source||'')}</div>`;},
+ CAL(p,d){if(!d.ev)return '';p.calD=d;return `<div class="calw"><div class="tabs calf">${CALF.map(x=>`<span class="tab${x[0]===calF?' on':''}" data-calf="${x[0]}">${x[1]}</span>`).join('')}</div><div class="calb">${calBody(p)}</div></div><div class="src">${d.missing&&d.missing.length?'Could not load right now: '+esc(d.missing.join(', '))+'. ':''}${esc(d.source||'')}</div>`;}};
+/* ---------- Calendar: a month you can read at a glance with the chosen day spelled out beside it. On a phone: a strip of days and one list */
+const CALF=[['all','Everything'],['big','Big ones and my stocks'],['earn','Earnings'],['eco','Economy']];
+let calF='all';try{calF=localStorage.getItem('rt_calf')||'all';}catch(e){}if(!CALF.some(x=>x[0]===calF))calF='all';
+const calOk=e=>calF==='all'||(calF==='big'?e.i===3||e.me||e.k==='Closed'||e.k==='Early':calF==='earn'?e.k==='Earnings':/^(Fed|Data|Auction)$/.test(e.k));
+const dayD=s=>new Date(s+'T12:00:00'),dayIso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'),dayAway=(s,t)=>Math.round((dayD(s)-dayD(t))/864e5);
+const dayF=(s,o)=>dayD(s).toLocaleDateString('en-US',o),dayName=(s,t)=>{const n=dayAway(s,t);return n===0?'Today':n===1?'Tomorrow':dayF(s,{weekday:'long'});};
+const calClock=(ts,z)=>new Date(ts*1000).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit',...(z?{timeZone:z}:{})}),calLocal=ts=>{const l=calClock(ts);return l===calClock(ts,'America/New_York')?'':l;};
+const calGone=e=>!!e.ts&&e.ts*1000<Date.now();
+function calIn(d,ts,t){const n=dayAway(d,t);if(ts){const m=Math.round((ts*1000-Date.now())/6e4);if(m<=0&&n===0)return 'already out';if(m>0&&m<60)return `in ${m} min`;if(m>0&&m<2160)return `in ${Math.floor(m/60)} h${m%60?` ${m%60} min`:''}`;}return n===0?'today':n===1?'tomorrow':`in ${n} days`;}
+const calCap=x=>x.charAt(0).toUpperCase()+x.slice(1),calAnd=L=>L.length>1?L.slice(0,-1).join(', ')+' and '+L[L.length-1]:String(L[0]);
+// one line of a day: the time, a bar that says how much it can move things, the name, and in plain words what it is (only the first time on a page)
+const calRow=(e,say)=>{const loc=e.ts?calLocal(e.ts):'',T=e.go?'button':'div';return `<${T} class="cev i${e.i}${calGone(e)?' gone':''}"${e.go?` data-run="${esc(e.go)}"`:''}><span class="ctm">${esc(e.tm||'All day')}${loc?`<small>${loc} for you</small>`:''}</span><span class="cbd"><b>${esc(e.w)}</b>${say&&e.x?`<span class="csy">${esc(e.x)}</span>`:''}${say&&e.lt?`<span class="csy cla">Last: ${esc(e.lt)}</span>`:''}</span></${T}>`;};
+// a day spelled out in the order it happens. Companies that report share a line per session, auctions of one day share one line
+function calDay(L,seen){const A=[],say=e=>{if(!seen)return true;const n=!seen.has(e.w);seen.add(e.w);return n;},au=L.filter(e=>e.k==='Auction');
+  L.filter(e=>!/^(Earnings|Auction)$/.test(e.k)).forEach(e=>A.push([/^(Closed|Early)$/.test(e.k)?0:e.ts||5,calRow(e,say(e))]));
+  if(au.length){const e=au.length===1?au[0]:{...au[0],i:Math.max(...au.map(x=>x.i)),w:`${au.length} Treasury auctions`,x:`The government borrows money for ${calAnd([...new Set(au.map(x=>x.y))])} years. Weak demand can push interest rates up.`};A.push([e.ts||5,calRow(e,seen?say({w:'auction'}):true)]);}
+  [['Before open',1],['After close',9e12],['',9.1e12]].forEach(([k,o])=>{const g=L.filter(e=>e.k==='Earnings'&&(k?e.tm===k:!/^(Before open|After close)$/.test(e.tm||''))).sort((a,b)=>(b.me||0)-(a.me||0));if(!g.length)return;
+    A.push([o,`<div class="cev i2 ern"><span class="ctm">${k||'Time not set'}</span><span class="cbd"><b>${g.length>1?g.length+' companies report':'Reports earnings'}</b><span class="cks${g.length<4?' few':''}">${g.map(e=>`<button class="ctk${e.me?' me':''}" data-run="${esc(e.go)}" title="${esc((e.n||e.t)+(e.me?', on your list':''))}"><b>${esc(e.t)}</b>${g.length<4&&e.n&&e.n!==e.t?`<span>${esc(e.n)}</span>`:''}</button>`).join('')}</span></span></div>`]);});
+  return A.sort((a,b)=>a[0]-b[0]).map(x=>x[1]).join('');}
+function calCell(L){const o=[],k=(...a)=>L.filter(e=>a.includes(e.k)),er=k('Earnings').sort((a,b)=>(b.me||0)-(a.me||0)),au=k('Auction'),rest=L.filter(e=>!/^(Earnings|Auction|Closed|Early)$/.test(e.k)).sort((a,b)=>b.i-a.i);
+  k('Closed','Early').forEach(e=>o.push(`<i class="cx">${esc(e.s||e.w)}</i>`));rest.filter(e=>e.i===3).forEach(e=>o.push(`<i class="c3">${esc(e.s||e.w)}</i>`));
+  if(er.length){let n=0,w=0;while(n<er.length&&(w+=er[n].t.length*7.4+16)<=(calW||112)-(n<er.length-1?24:0))n++;n=Math.max(1,n);o.push(`<i class="ce">${er.slice(0,n).map(e=>`<b${e.me?' class="me"':''}>${esc(e.t)}</b>`).join('')}${er.length>n?`<u>+${er.length-n}</u>`:''}</i>`);}
+  rest.filter(e=>e.i<3).forEach(e=>o.push(`<i class="c${e.i}">${esc(e.s||e.w)}</i>`));if(au.length)o.push(`<i class="c${Math.max(...au.map(e=>e.i))}">${au.length>1?au.length+' auctions':esc(au[0].s||'Auction')}</i>`);
+  return o.length>4?o.slice(0,3).join('')+`<i class="c1">+${o.length-3} more</i>`:o.join('');}
+let calW=112;const calList=p=>p.calD.ev.filter(calOk);
+function calBody(p){const d=p.calD,t=d.today,ev=calList(p),by={};ev.forEach(e=>(by[e.d]=by[e.d]||[]).push(e));
+  if(!ev.length)return `<div class="note">${calF==='earn'?'No earnings dates in the next 60 days yet.':'Nothing here in the next 60 days.'}</div>`;
+  const live=ev.find(e=>!calGone(e))||ev[0];if(!p.calSel||!by[p.calSel]||p.calSel<t)p.calSel=live.d;
+  if(IW<=820)return calPhone(p,by,t);const w=(p.el.querySelector('.calb')||p.el.querySelector('.pbody')).clientWidth-(p.el.querySelector('.calb')?0:48);calW=((w>760?w-328:w)-16)/5-17;
+  return `<div class="cal"><div class="calg">${calGrid(p,by,t)}</div><aside class="cals">${calSide(p,ev,by,t)}</aside></div>`;}
+const calHead=(k,t,L)=>{const n=dayAway(k,t),f=L.find(e=>e.i===3&&e.ts&&!calGone(e))||L.find(e=>e.ts&&!calGone(e)),near=n<2;return `<div class="cdh"><h3>${near?dayName(k,t):dayF(k,{weekday:'long'})}</h3><span>${dayF(k,{...(near?{weekday:'short'}:{}),month:'short',day:'numeric'})}</span><span class="cin"${f&&near?` data-cts="${f.ts}" data-d="${k}"`:''}>${near?(f?calIn(k,f.ts,t):''):calIn(k,0,t)}</span></div>`;};
+function calGrid(p,by,t){const a=dayD(t),wd=a.getDay(),last=Object.keys(by).sort().pop();a.setDate(a.getDate()+(wd===6?2:wd===0?1:1-wd));let h=`<div class="cwd">${['Mon','Tue','Wed','Thu','Fri'].map(x=>`<span>${x}</span>`).join('')}</div>`;
+  for(let w=0;w<10;w++){const m=new Date(a);m.setDate(a.getDate()+w*7);if(w>3&&dayIso(m)>last)break;h+='<div class="cwk">';
+    for(let i=0;i<5;i++){const x=new Date(m);x.setDate(m.getDate()+i);const k=dayIso(x),L=by[k]||[],shut=L.some(e=>e.k==='Closed'),n=x.getDate(),mo=n===1||(w===0&&i===0)?x.toLocaleDateString('en-US',{month:'short'})+' ':'';
+      h+=`<${L.length?'button':'div'} class="cd${k===t?' now':''}${k<t?' past':''}${shut?' shut':''}${k===p.calSel?' on':''}"${L.length?` data-cald="${k}" aria-label="${dayF(k,{weekday:'long',month:'long',day:'numeric'})}, ${L.length} event${L.length>1?'s':''}"`:''}><span class="n">${mo}<b>${n}</b></span>${calCell(L)}</${L.length?'button':'div'}>`;}
+    h+='</div>';}return h;}
+function calSide(p,ev,by,t){const s=p.calSel,L=by[s]||[],up=ev.filter(e=>e.d!==s&&!calGone(e)),grp=(l,n)=>{const g={};l.forEach(e=>(g[e.d]=g[e.d]||[]).push(e));return Object.keys(g).sort().slice(0,n).map(k=>`<button class="cnx" data-cald="${k}"><span><b>${g[k].slice(0,3).map(e=>esc(e.k==='Earnings'?e.t:e.s||e.w)).join(', ')}${g[k].length>3?` +${g[k].length-3}`:''}</b><small>${dayF(k,{weekday:'short',month:'short',day:'numeric'})}</small></span><i>${calIn(k,0,t)}</i></button>`).join('');};
+  const big=grp(up.filter(e=>e.i===3),4),me=grp(up.filter(e=>e.me),3);
+  return `${calHead(s,t,L)}${calDay(L)}${big?`<h4 class="cnh">Next big ones</h4>${big}`:''}${me?`<h4 class="cnh">Your stocks report</h4>${me}`:''}`;}
+function calPhone(p,by,t){const K=Object.keys(by).sort(),end=K[K.length-1],strip=[];for(let x=dayD(t),i=0;i<70&&dayIso(x)<=end;i++,x.setDate(x.getDate()+1)){const k=dayIso(x),w=x.getDay(),L=by[k];if((w===0||w===6)&&!L)continue;
+    const dot=L?[L.some(e=>e.i===3)&&'r',L.some(e=>e.k==='Earnings')&&'e',L.some(e=>e.i<3&&e.k!=='Earnings')&&'g'].filter(Boolean).map(c=>`<i class="${c}"></i>`).join(''):'';
+    strip.push(`<${L?'button':'span'} class="cst${L?'':' off'}${k===p.calSel?' on':''}"${L?` data-cald="${k}"`:''}><small>${x.toLocaleDateString('en-US',{weekday:'short'})}</small><b>${x.getDate()}</b><span>${dot}</span></${L?'button':'span'}>`);}
+  const seen=new Set();
+  return `<div class="csr">${strip.join('')}</div>${K.map(k=>{const L=by[k],lo=L.filter(e=>e.i===1),top=L.filter(e=>e.i>1),au=lo.filter(e=>e.k==='Auction'),nm=[...lo.filter(e=>e.k!=='Auction').map(e=>(e.s||e.w).replace(/^([A-Z])(?=[a-z])/,m=>m.toLowerCase())),...(au.length>1?[au.length+' auctions']:au.map(e=>e.s))];
+    return `<section class="cgp" data-day="${k}">${calHead(k,t,L)}${top.length?calDay(top,seen)+(lo.length?`<button class="cal2" data-calx="1">Also ${esc(calAnd(nm))}</button><div hidden>${calDay(lo,seen)}</div>`:''):calDay(lo,seen)}</section>`;}).join('')}`;}
+// prediction cards: the small gauge or Polymarket's full card with its chart, per question
+document.addEventListener('click',e=>{const x=e.target.closest('[data-pmbig]');if(!x)return;e.stopPropagation();const g=x.closest('.pmg'),big=g.classList.toggle('big');x.textContent=big?'Hide charts':'Show charts';
+  g.querySelectorAll('.pmc').forEach(c=>{const f=c.querySelector('iframe'),n=f.cloneNode();n.src=(big?c.dataset.big+'&width='+Math.round(c.clientWidth):c.dataset.src).replace('theme=dark',PAPER?'theme=light':'theme=dark');n.height=big?300:108;n.loading='eager';f.replaceWith(n);});},true);
+document.addEventListener('click',e=>{const x=e.target.closest('[data-cald],[data-calf],[data-calx]');if(!x)return;const p=V.find(q=>q.el&&q.el.contains(x));if(!p||!p.calD)return;e.stopPropagation();const box=p.el.querySelector('.calb');
+  if(x.dataset.calx){x.nextElementSibling.hidden=false;x.remove();return;}
+  if(x.dataset.calf){calF=x.dataset.calf;try{localStorage.setItem('rt_calf',calF);}catch(_){}p.calSel='';p.el.querySelectorAll('.calf .tab').forEach(b=>b.classList.toggle('on',b===x));box.innerHTML=calBody(p);box.classList.remove('in');void box.offsetWidth;box.classList.add('in');return;}
+  const k=p.calSel=x.dataset.cald;if(IW<=820){box.querySelectorAll('.cst').forEach(b=>b.classList.toggle('on',b.dataset.cald===k));const s=box.querySelector(`[data-day="${k}"]`);if(s)s.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth',block:'start'});return;}
+  const t=p.calD.today,ev=calList(p),by={};ev.forEach(z=>(by[z.d]=by[z.d]||[]).push(z));box.querySelectorAll('.cd').forEach(b=>b.classList.toggle('on',b.dataset.cald===k));const a=box.querySelector('.cals');a.innerHTML=calSide(p,ev,by,t);a.classList.remove('in');void a.offsetWidth;a.classList.add('in');
+  const c=box.querySelector('.cd.on');if(c)c.scrollIntoView({block:'nearest',behavior:'smooth'});},true);
+setInterval(()=>document.querySelectorAll('[data-cts]').forEach(x=>{const p=V.find(q=>q.el&&q.el.contains(x));if(p&&p.calD)x.textContent=calIn(x.dataset.d,+x.dataset.cts,p.calD.today);}),30000);
 // how: nothing = opened by you, 'force' = the Refresh button, 'quiet' = behind your back (nothing fades, moves or jumps)
 async function load(p,how){if(window.d2Load&&d2Load(p,how))return;
   const quiet=how==='quiet',run_=p.run_=(p.run_||0)+1;clearTimeout(p.again);p.busy=true;setTimeout(()=>{p.busy=false;},20000);
-  const body=p.el.querySelector('.pbody'),canKeep=FASTF.has(p.fn)&&!p.raw,key=pgKey(p);if(!quiet)p.k0=key;
+  const body=p.el.querySelector('.pbody'),canKeep=FASTF.has(p.fn)&&(!p.raw||!DOES.test(p.fn)),key=pgKey(p);if(!quiet)p.k0=key;
   let d=null,again=0;const had=!how&&canKeep?PGC.get(key):null;
-  if(had&&Date.now()-had.at<300000){d=had.d;if(Date.now()-had.at>45000||d._old)again=80;}
+  if(pgUse(had)){d=had.d;if(Date.now()-had.at>45000||d._old)again=60;}
   if(!d){
     if(!quiet){p.el.querySelector('.t').textContent=title(p);
       if(!body.querySelector('table,.js-plotly-plot,.lwwrap,form'))body.innerHTML='<div class="skel" aria-label="Loading"><div class="row"><div class="sk"></div><div class="sk"></div><div class="sk"></div><div class="sk"></div></div><div class="sk big"></div><div class="sk ln"></div><div class="sk ln s"></div></div>';else p.el.style.opacity=.6;}
-    try{d=await call(p.fn,{t:p.t,a:p.a,raw:p.raw,...p.params,...(how||!canKeep?{}:{fast:1})});}catch(e){d={error:window.RT_HOSTED?'RuntimeError: Could not reach the server after 3 tries. It may be restarting or busy. Wait a few seconds and tap Refresh.':'Cannot reach the terminal. Is the black Research Terminal window still open?'};}
-    if(run_!==p.run_)return;   // something newer was opened in this panel meanwhile
+    const pre=!how&&canKeep&&PRE.get(key),slow=quiet?0:setTimeout(()=>{const k=run_===p.run_&&body.querySelector('.skel');if(k&&!k.querySelector('.skn'))k.insertAdjacentHTML('beforeend','<p class="skn">First time today, so this one comes straight from the source. A few more seconds.</p>');},2200);
+    try{d=pre&&await pre||await call(p.fn,how||!canKeep?{t:p.t,a:p.a,raw:p.raw,...p.params}:pgAsk(p));}catch(e){d={error:window.RT_HOSTED?'RuntimeError: Could not reach the server after 3 tries. It may be restarting or busy. Wait a few seconds and tap Refresh.':'Cannot reach the terminal. Is the black Research Terminal window still open?'};}
+    clearTimeout(slow);if(run_!==p.run_)return;   // something newer was opened in this panel meanwhile
     if(canKeep&&!d.error&&!d.redirect){pgKeep(key,d);if(quiet&&p.k0)pgKeep(p.k0,d);}
-    if(d._old&&!how)again=1200;}
+    if(d._old&&!how)again=AGAIN;}
   p.busy=false;p.el.style.opacity=1;
   if(quiet&&(!p.el.isConnected||d.error||d.redirect))return;
   p.lastInd=d.ind||null;p.asof=d._asof||0;p.stale=!!d._stale;p.old=again>0;if(d._mkt!=null)MKT_OPEN=!!d._mkt;if(d._sess)setSess(d._sess);fresh(p);
@@ -803,7 +920,7 @@ async function load(p,how){if(window.d2Load&&d2Load(p,how))return;
   try{if(p.t&&FN[p.fn]&&FN[p.fn].ticker)startMark('stock');if(p.fn==='PAPER'&&/^(BUY|SELL)\b/i.test(p.a||''))startMark('trade');if(p.fn==='LEARN'&&/^ANSWER\b/i.test(p.a||''))startMark('lesson');}catch(_){}   // phone start-here checklist
   if(d.ctx){p.t=d.ctx;setCtx(d.ctx);}if(d.params)Object.assign(p.params,d.params);
   p.el.querySelector('.t').textContent=title(p,d);{const n_=(NAME[p.fn]||'').toLowerCase(),s_=(d.sub||'');p.el.querySelector('.sub').textContent=(s_.toLowerCase()===n_||n_.includes(s_.toLowerCase()))?'':s_;}
-  const charts=[];let h=window.d2Page?d2Page(p,d,charts):'';const own=!!h;p.sig=pgSig(d);p.names=JSON.stringify((d.blocks||[]).map(b=>(b.traces||[]).map(x=>x.name+x.type)));
+  const charts=[];let h=window.d2Page?d2Page(p,d,charts):'';if(!h&&OWN[p.fn]&&!p.desk)try{h=OWN[p.fn](p,d,charts)||'';}catch(e){console.log('page',p.fn,e);h='';}const own=!!h;p.sig=pgSig(d);p.names=JSON.stringify((d.blocks||[]).map(b=>(b.traces||[]).map(x=>x.name+x.type)));
   if(!own){
   if(d.ind)h+=`<div class="indbar"><span class="indbtn" data-ind="open">${ICN['sliders']||''}Indicators</span>${d.ind.items.map((it,i)=>`<span class="indtag" data-ind="edit" data-i="${i}">${esc(indShort(it.name))}${it.n?' '+it.n:''}<b data-ind="del" data-i="${i}" aria-label="Remove" title="Remove">×</b></span>`).join('')}</div>`;
   if(d.tabs&&d.tabs.length)h+=`<div class="tabsrow">${d.tabs.map(t=>`<div class="tabs">${t.options.map(o=>`<span class="tab${o===t.current?' on':''}" data-p="${esc(t.param)}" data-v="${esc(o)}">${esc(LABEL[o]||o)}</span>`).join('')}</div>`).join('')}</div>`;
@@ -837,9 +954,9 @@ function softBars(T){if(LOOK!=='glass')return T;const a=css('--amber').toLowerCa
 async function drawChart(p,id,b,touch){const here=()=>document.getElementById(id);if(!here())return;   // the page was left before its charts were drawn
   if(b.kind==='price'&&!window.__lwFail){try{await lib('lw');}catch(e){window.__lwFail=1;console.log('lw failed',e);}
     if(!here())return;if(!window.__lwFail){try{p.lw.push(lwChart(id,b));return;}catch(e){console.log('lw failed',e);}}}
+  if(b.kind==='heat'){heatPlot(id,b);return;}
   try{await plotLib(b.traces);}catch(e){const el=here();if(el){el.style.height='auto';el.innerHTML='<div class="note warn">The chart did not load. Check your connection and tap Refresh.</div>';}return;}
   if(!here())return;
-  if(b.kind==='heat'){heatPlot(id,b);return;}
   let L=layout(recolor(b.layout),b.h||320);
   if(touch){L={...L,dragmode:false,xaxis:{...(L.xaxis||{}),fixedrange:true},yaxis:{...(L.yaxis||{}),fixedrange:true}};if(L.yaxis2)L.yaxis2={...L.yaxis2,fixedrange:true};if(L.yaxis3)L.yaxis3={...L.yaxis3,fixedrange:true};}
   fitLabels(L,b.traces,here().clientWidth||IW);
@@ -853,7 +970,7 @@ const RUNLABEL={'MAP NDX':'Nasdaq 100 map','MAP MY':'Map of my stocks','ALRT TES
 // Home is two blocks on a computer (the daily part and the cards), so take away both before another page opens.
 function clearHome(){views.querySelectorAll('.home,.htop').forEach(x=>x.remove());}
 function open(fn,t,a,params,raw){
-  params=params||{};if(fn==='GP'&&PREFS.chart_add&&!params.add&&!/\b(AVERAGES|BANDS|VWAP|MACD|EARNINGS)\b/i.test(a||''))params.add=PREFS.chart_add;if(fn==='GP'&&PREFS.chart_ind&&!params.ind&&!params.add&&!/\b(AVERAGES|BANDS|VWAP|MACD|EARNINGS|SMA|EMA|RSI|STOCH|ATR|OBV|BB|VOL|EARN)\b/i.test(a||''))params.ind=PREFS.chart_ind;
+  params=gpParams(fn,a,params);
   const p={fn,t:t||'',a:a||'',params,raw:raw||''};mk(p);
   clearHome();
   if(split&&V.length===2){const old=V[1];old.el.replaceWith(p.el);V[1]=p;}
@@ -866,7 +983,6 @@ function toggleSplit(){split=!split;views.classList.toggle('split',split);if(spl
   tabsBar();save();resize();}
 function home(){V.forEach(x=>x.el.remove());V=[];views.classList.remove('split');split=false;
   if(IW<=820){phoneHome();return;}
-  lib('plotall').catch(()=>{});   // this page has the market map, so its bar charts use the same full library instead of loading two
   const cards=[['MKT','Market overview','Indices, futures, rates, currencies, commodities and sectors on one page.'],['SCR','Find ideas','Ready-made screens: cheap large caps, growth at a fair price, most shorted.'],
     ['ECO','Economy','Fed funds, inflation, jobs. The numbers that move the Nasdaq.'],['YCRV','Interest rates','The Treasury yield curve and how it has shifted.'],
     ['PORT','My portfolio','Value, profit and loss, risk, and how concentrated you are.'],['ALRT','Price alerts','Get a push on your phone when a price level is hit.'],
@@ -1129,15 +1245,36 @@ function fxOpen(){const {wd,m}=etParts();if(wd==='Sat')return false;if(wd==='Sun
 function kindOf(p){const t=(p.t||'').toUpperCase();if(/=F$/.test(t))return 'fut';if(/-USD$/.test(t))return 'crypto';if(/=X$/.test(t))return 'fx';if(/^\^/.test(t))return 'index';return t?'stock':'page';}
 // ---------- Market map (0.17.15): treemap sized by company value, colored by the day's move. Tap a sector to zoom, tap a stock to open it.
 const mapTint=c=>{const t=Math.min(1,Math.abs(c||0)/2.6),a=[42,49,72],b=c>=0?[24,128,80]:[150,48,56];return 'rgb('+a.map((x,i)=>Math.round(x+(b[i]-x)*(.18+.82*t))).join(',')+')';};
-async function heatPlot(id,b,opt){try{await plotLib(b.traces);}catch(e){return;}const el=document.getElementById(id);if(!el)return;const narrow=IW<=820;
-  const tr=JSON.parse(JSON.stringify(b.traces));if(narrow||(opt&&opt.depth))tr[0].maxdepth=(opt&&opt.depth)||2;
-  if(document.body.classList.contains('lqm')||document.body.classList.contains('lq')){const T=tr[0];T.marker={...T.marker,colors:T.marker.colors.map((c,i)=>{if(!T.parents[i])return 'rgba(0,0,0,0)';const v=parseFloat(String((T.customdata[i]||[])[0]||'').replace(/[+%,]/g,'').replace('\u2212','-'));return isNaN(v)?'rgb(42,49,72)':mapTint(v);}),cornerradius:narrow?9:7,line:{width:0},pad:{t:24,l:3,r:3,b:3}};T.tiling={...T.tiling,pad:narrow?3:2};
-    if(!narrow)T.marker.colors=T.marker.colors.map((c,i)=>/^S:/.test(T.ids[i])?'rgba(255,255,255,.05)':c);}
-  const L={...(b.layout||{}),height:(opt&&opt.h)||(narrow?Math.min(560,Math.round(innerHeight*0.68)):b.h||640),font:{family:'Inter, Segoe UI, Arial',color:'#e8eaf0'}};
-  if(narrow)el.style.height=L.height+'px';
-  Plotly.newPlot(id,tr,L,{displayModeBar:false,responsive:true});
-  el.on('plotly_treemapclick',e=>{const pt=e&&e.points&&e.points[0];if(!pt)return;const idv=pt.id||'';
-    if(idv&&!idv.startsWith('S:')&&pt.parent){run(idv+' DES');return false;}});}
+// Boxes that share a space by size, as square as they can be
+function squar(L,W_,H){const tot=L.reduce((a,b)=>a+b.w,0)||1,A=L.map(q=>({i:q.i,a:q.w/tot*W_*H})),out={};let x=0,y=0,w=W_,h=H,row=[];const sum=r=>r.reduce((a,b)=>a+b.a,0),worst=(r,s)=>{const t=sum(r);return Math.max(...r.map(q=>Math.max(s*s*q.a/(t*t),t*t/(s*s*q.a))));};
+  const lay=r=>{const t=sum(r);if(!t)return;if(w>=h){const k=t/h;let z=y;r.forEach(q=>{out[q.i]={x,y:z,w:k,h:q.a/k};z+=q.a/k;});x+=k;w-=k;}else{const k=t/w;let z=x;r.forEach(q=>{out[q.i]={x:z,y,w:q.a/k,h:k};z+=q.a/k;});y+=k;h-=k;}};
+  A.forEach(q=>{const s=Math.min(w,h);if(!row.length||worst([...row,q],s)<=worst(row,s))row.push(q);else{lay(row);row=[q];}});if(row.length)lay(row);return out;}
+const SECN={'Consumer Cyclical':'Consumer','Consumer Defensive':'Staples','Basic Materials':'Materials','Financial':'Financials','Healthcare':'Health care'};
+const pcOf=t=>{const v=parseFloat(String(t||'').replace('\u2212','-').replace(/,/g,''));return isNaN(v)?null:v;},pcT=v=>v==null?'':(v>=0?'+':'\u2212')+nf(Math.abs(v),2)+'%';
+// The market map: sectors share the space, each sector's companies share its box. Plain boxes, so no chart library has to load for it.
+function heatPlot(id,b,opt){const el=document.getElementById(id);if(!el)return;const t=b.traces[0],R=[],S={},soft=/\blqm?\b/.test(document.body.className);
+  t.ids.forEach((k,i)=>{const par=t.parents[i],c=t.customdata[i]||[],v=pcOf(c[0]);if(!par)return;if(/^S:/.test(k)){S[k.slice(2)]=v;return;}if(t.values[i])R.push({id:k,t:t.labels[i],s:String(par).replace(/^S:/,''),w:t.values[i],c:v,n:c[1]||'',col:soft?mapTint(v):t.marker.colors[i]});});
+  const was=el._tm;if(was){was.set(R,S);return;}const st=el._tm={R,S,zoom:null,h:opt&&opt.h||0,w:0,b};el.classList.add('tmap');el.innerHTML='<div class="tmz"></div><div class="tmb"></div>';
+  const draw=still=>{const {R,S}=st,bx_=el.querySelector('.tmb'),narrow=IW<=820,W_=el.clientWidth;if(W_<60)return;st.w=W_;const zs=st.zoom,zh=el.querySelector('.tmz'),H=st.h||(narrow?Math.min(640,Math.round(innerHeight*.7)):Math.max(440,Math.min(760,innerHeight-Math.max(150,el.getBoundingClientRect().top+scrollY)-64)));
+    el.style.height='auto';bx_.style.height=H+'px';zh.innerHTML=zs?`<button data-tm="all"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>All sectors</button><b>${esc(SECN[zs]||zs)}</b><span class="${(S[zs]||0)>=0?'up':'dn'}">${pcT(S[zs])}</span>`:'';zh.classList.toggle('on',!!zs);
+    const min=narrow?1050:1250,L=(zs?R.filter(r=>r.s===zs):R).slice().sort((x,y)=>y.w-x.w).slice(0,zs?999:Math.max(40,Math.round(W_*H/min))),g={};L.forEach(r=>{r.a=Math.pow(r.w,zs?.66:.72);(g[r.s]=g[r.s]||[]).push(r);});
+    const bx=squar(Object.keys(g).map(k=>({i:k,w:g[k].reduce((a,r)=>a+r.a,0)})).sort((x,y)=>y.w-x.w),W_,H),pos={};let h='';
+    for(const k in bx){const q=bx[k],top=q.h>44&&q.w>52&&!zs?21:0,r=squar(g[k].map(z=>({i:z.id,w:z.a})),Math.max(1,q.w-4),Math.max(1,q.h-top-4));
+      if(top)h+=`<button class="tms" data-tm="S:${esc(k)}" style="left:${q.x.toFixed(1)}px;top:${q.y.toFixed(1)}px;width:${(q.w-4).toFixed(1)}px"><b>${esc(SECN[k]||k)}</b>${q.w>118&&S[k]!=null?`<i class="${S[k]>=0?'up':'dn'}">${pcT(S[k])}</i>`:''}</button>`;
+      for(const z in r)pos[z]=[q.x+r[z].x,q.y+top+r[z].y,r[z].w,r[z].h];}
+    L.forEach(r=>{const p=pos[r.id];if(!p)return;const [x,y,w,hh]=p,f=Math.min(30,Math.max(9.5,Math.sqrt(w*hh)/5.6),(w-6)/(r.t.length*.66)),vis=f>=8.5&&hh>16,sm=vis&&hh>f*2.1+4&&w>42;
+      h+=`<button class="tmt" tabindex="-1" data-tm="${esc(r.id)}" style="left:${x.toFixed(1)}px;top:${y.toFixed(1)}px;width:${w.toFixed(1)}px;height:${hh.toFixed(1)}px" aria-label="${esc(r.n||r.t)} ${pcT(r.c)}"><span style="background:${r.col}">${vis?`<b style="font-size:${f.toFixed(1)}px">${esc(r.t)}</b>`:''}${sm?`<small style="font-size:${Math.max(9.5,Math.min(f*.68,(w-6)/3.7)).toFixed(1)}px">${pcT(r.c)}</small>`:''}</span></button>`;});
+    st.pos=pos;st.H=H;bx_.innerHTML=h;if(!still){bx_.classList.remove('in');void bx_.offsetWidth;bx_.classList.add('in');}};
+  st.set=(r,s_)=>{st.R=r;st.S=s_;draw(true);};
+  el.onclick=e=>{const z=e.target.closest('[data-tm]');if(!z)return;e.stopPropagation();const k=z.dataset.tm;tipOff();if(k==='all'){st.zoom=null;return draw();}if(/^S:/.test(k)){st.zoom=k.slice(2);return draw();}run(k+' DES');};
+  let tip=null;const tipOff=()=>{if(tip){tip.remove();tip=null;}};
+  el.onpointermove=e=>{if(e.pointerType!=='mouse')return;const z=e.target.closest('.tmt'),r=z&&st.R.find(q=>q.id===z.dataset.tm);if(!r)return tipOff();if(!tip){tip=document.createElement('div');tip.className='tmtip';document.body.appendChild(tip);}
+    if(tip._k!==r.id){tip._k=r.id;tip.innerHTML=`<b>${esc(r.t)}</b><span>${esc(r.n)}</span><em class="${(r.c||0)>=0?'up':'dn'}">${pcT(r.c)}</em><i>Worth ${big(r.w)}</i>`;}tip.style.left=Math.min(IW-tip.offsetWidth-10,e.clientX+14)+'px';tip.style.top=Math.min(innerHeight-tip.offsetHeight-10,e.clientY+16)+'px';};
+  el.onpointerleave=tipOff;draw();if(window.ResizeObserver){let z=0;const ro=new ResizeObserver(()=>{if(!el.isConnected){ro.disconnect();tipOff();return;}if(Math.abs(el.clientWidth-st.w)>2){clearTimeout(z);z=setTimeout(()=>draw(true),70);}});ro.observe(el);}}
+function heatImage(st){const c=document.createElement('canvas'),k=2,x=c.getContext('2d');c.width=st.w*k;c.height=st.H*k;x.scale(k,k);x.fillStyle='#0e111a';x.fillRect(0,0,st.w,st.H);x.textAlign='center';x.textBaseline='middle';
+  st.R.forEach(r=>{const p=st.pos[r.id];if(!p)return;const [a,b,w,h]=p;x.fillStyle=r.col;x.beginPath();(x.roundRect?x.roundRect(a+1,b+1,Math.max(1,w-2),Math.max(1,h-2),4):x.rect(a+1,b+1,w-2,h-2));x.fill();
+    const f=Math.min(30,Math.max(9.5,Math.sqrt(w*h)/5.6),(w-6)/(r.t.length*.66));if(f<8.5||h<17)return;const two=h>f*2.1+4&&w>42;x.fillStyle='#fff';x.font=`600 ${f}px Inter,Arial,sans-serif`;x.fillText(r.t,a+w/2,b+h/2-(two?f*.45:0));if(two){x.font=`${f*.66}px Inter,Arial,sans-serif`;x.fillText(pcT(r.c),a+w/2,b+h/2+f*.62);}});
+  return c.toDataURL('image/png');}
 // ---------- Market session pill (0.17.13): Open, Pre-market, After hours, Overnight, Closed, from the server's clock and holiday list.
 const SESS_I={open:'',pre:'<path d="M12 2v4"/><path d="m4.93 10.93 1.41 1.41"/><path d="M2 18h2"/><path d="M20 18h2"/><path d="m19.07 10.93-1.41 1.41"/><path d="M22 22H2"/><path d="m8 6 4-4 4 4"/><path d="M16 18a4 4 0 0 0-8 0"/>',
  post:'<path d="M12 10V2"/><path d="m4.93 10.93 1.41 1.41"/><path d="M2 18h2"/><path d="M20 18h2"/><path d="m19.07 10.93-1.41 1.41"/><path d="M22 22H2"/><path d="m16 6-4 4-4-4"/><path d="M16 18a4 4 0 0 0-8 0"/>',
@@ -1180,7 +1317,7 @@ function fresh(p){const el=p.el&&p.el.querySelector('.fresh');if(!el)return;if(!
   el.title=(tip?tip+' ':'')+'Shows how fresh this page is. US stock prices from Yahoo are close to real time during the session. Pages with charts and quotes refresh on their own every minute while the market is open (Settings to turn off).';}
 // Auto-refresh: chart, quote and market pages reload every 60 s while their market is open and the tab is visible.
 // New prices are put into the chart in place, so a chart you have zoomed, moved or stretched keeps its view.
-const AUTO_FN=new Set(['GP','DES','MKT','WL','TAPE','QUOTE','GEX','FLOW','UVOL','SCR','BREADTH']);
+const AUTO_FN=new Set(['GP','DES','MKT','MAP','WL','TAPE','QUOTE','GEX','FLOW','UVOL','SCR','BREADTH']);
 // An open page nobody has touched for five minutes asks every five minutes instead of every minute. The first touch brings it up to date.
 let ACT=Date.now();const idle=()=>Date.now()-ACT>300000;
 ['pointerdown','keydown','wheel','touchstart','mousemove'].forEach(ev=>addEventListener(ev,()=>{const was=idle();ACT=Date.now();if(was)catchUp();},{passive:true,capture:true}));
@@ -1191,6 +1328,7 @@ function autoPages(){if(document.hidden||PREFS.autorefresh==='off')return;
   if(window.m2Refresh)window.m2Refresh();if(window.d2Beat)d2Beat();(typeof V!=='undefined'?V:[]).forEach(p=>{if(!p.el||!p.el.isConnected||!(AUTO_FN.has(p.fn)||p.fn==='PAPER'&&!(p.a||'').trim()&&!p.raw&&![...p.el.querySelectorAll('.form input')].some(i=>i.value))||p.busy||typingIn(p.el))return;
     if(!tradesNow(p)||Date.now()/1000-(p.asof||0)<55)return;try{load(p,'quiet');}catch(e){}});}
 async function panelImage(p){try{if(p.lw&&p.lw[0])return p.lw[0].takeScreenshot().toDataURL('image/png');
+  const m=p.el.querySelector('.tmap');if(m&&m._tm&&m._tm.pos)return heatImage(m._tm);
   const g=p.el.querySelector('.js-plotly-plot');if(g&&window.Plotly)return await Plotly.toImage(g,{format:'png',width:1100,height:Math.max(360,g.offsetHeight)});}catch(e){}return '';}
 async function shareDiscord(p,btn){const note=prompt('Post this to the Discord server. Add a short comment (optional):','');if(note===null)return;
   btn.textContent='Posting...';const cmd=p.fn==='HELP'?'HELP':safeCmd((p.t?p.t+' ':'')+p.fn+(p.a?' '+p.a:''));
@@ -1309,16 +1447,14 @@ function tour(i=0){document.querySelector('.tourx')?.remove();closeMenus();const
     if(r.height>innerHeight*.5&&r.right+20+tc.offsetWidth<IW){tc.style.left=r.right+20+'px';tc.style.top=Math.max(14,Math.min(r.top+60,innerHeight-tc.offsetHeight-14))+'px';}else{const below=r.bottom+14+tc.offsetHeight<innerHeight;tc.style.top=(below?r.bottom+14:Math.max(12,r.top-14-tc.offsetHeight))+'px';tc.style.left=Math.max(14,Math.min(r.left,IW-tc.offsetWidth-14))+'px';}}
   else{hole.style.display='none';m.style.background='rgba(0,0,0,.62)';tc.style.left=Math.max(14,(IW-tc.offsetWidth)/2)+'px';tc.style.top=Math.max(14,(innerHeight-tc.offsetHeight)/3)+'px';}
   m.addEventListener('click',e=>{const k=e.target.closest('[data-k]')?.dataset.k;if(!k)return;try{localStorage.setItem('rt_tour','1');}catch(_){}m.remove();if(k==='next')tour(i+1);if(k==='try')run('NVDA DES');});}
+function parseCmd(line){const raw=String(line||'').trim().replace(/^\//,'');if(!raw)return null;const tk=raw.toUpperCase().split(/\s+/);
+  let fi=tk.findIndex(x=>FN[x]);if(fi===0&&tk.length>1&&FN[tk[1]]&&(FN[tk[1]].ticker||FN[tk[0]].ticker))fi=1;if(fi===-1)return null;
+  const f=FN[tk[fi]].name||tk[fi],before=tk.slice(0,fi),rest=tk.slice(fi+1),t=before[0]||(FN[f].ticker?ctx:'');let a=rest.join(' ');
+  if(f==='COMP'||f==='CORR')a=before.slice(1).concat(rest).join(' ');return {f,t,a,raw:raw.split(/\s+/).slice(fi+1).join(' ')};}
 function run(line){
   const raw=line.trim().replace(/^\//,'');if(!raw)return;const tk=raw.toUpperCase().split(/\s+/);
   if(tk[0]==='HELP'||tk[0]==='?'||tk[0]==='MANUAL'||tk[0]==='GUIDE')return help();if(tk[0]==='TOUR')return tour();if(tk[0]==='PAGES')return palette();if(tk[0]==='HOME'||tk[0]==='CLS')return home();if(tk[0]==='SETTINGS'||tk[0]==='SET'||tk[0]==='PREFS')return (V.length===1&&V[0].fn==='SETTINGS')?doneSettings():settings();
-  let fi=tk.findIndex(x=>FN[x]);
-  if(fi===0&&tk.length>1&&FN[tk[1]]&&(FN[tk[1]].ticker||FN[tk[0]].ticker))fi=1;
-  if(fi===-1)return open('DES',raw);
-  const f=FN[tk[fi]].name||tk[fi],before=tk.slice(0,fi),rest=tk.slice(fi+1);
-  let t=before[0]||(FN[f].ticker?ctx:'');let a=rest.join(' ');
-  if(f==='COMP'||f==='CORR')a=before.slice(1).concat(rest).join(' ');
-  open(f,t,a,{},raw.split(/\s+/).slice(fi+1).join(' '));}
+  const w=parseCmd(raw);if(!w)return open('DES',raw);open(w.f,w.t,w.a,{},w.raw);}
 let tapeKey='',newsKey='';
 function roll(el,html,pxPerSec){el.innerHTML=`<div class="track">${html}${html}</div>`;const tr=el.firstChild;requestAnimationFrame(()=>{tr.style.animationDuration=Math.max(20,tr.scrollWidth/2/pxPerSec)+'s';});}
 const qHTML=x=>`<span class="s${x.mine?' mine':''}">${esc(x.name||x.t)}</span><span class="v">${nf(x.last,2)}</span> ${x.chg==null?'':col(x.chg,nf(x.chg,2)+'%')}`;
@@ -1343,7 +1479,7 @@ function alsoGot(A){for(const k in A){const d=A[k];if(!d||d.error||!/^(today|hom
   if(window.d2Got)d2Got(A);if(window.m2Got)m2Got(A);}
 async function tick(how){const quick=how==='open'||how==='back',head=how==='open'?'':(window.m2Head&&m2Head())||(ctx&&$('sec').offsetParent?ctx:''),also=how==='open'?'':alsoWant();
   try{const d=await call('tape',{...(quick?{fast:1}:{}),...(head?{h:head}:{}),...(also?{also}:{})});if(d.error)throw new Error(d.error);const A=d.also;delete d.also;keepSet('tape',d);tapeDraw(d);if(A)alsoGot(A);
-    if(quick&&d._old)setTimeout(()=>{if(!document.hidden)tick('beat');},1300);}
+    if(quick&&d._old)setTimeout(()=>{if(!document.hidden)tick('beat');},AGAIN);}
   catch(e){if(!tapeKey)$('strip').innerHTML='<div class="q dim">prices unavailable, retrying</div>';if(!window._tickRetry)window._tickRetry=setTimeout(()=>{window._tickRetry=null;tick();},8000);}}
 document.addEventListener('click',e=>{
   const gq=e.target.closest('.gl');const pop=$('glpop')||(()=>{const d=document.createElement('div');d.id='glpop';document.body.appendChild(d);return d;})();
@@ -1463,7 +1599,8 @@ function bootNews(b){window.RT_NOW=b;if(window.RT_HOSTED)try{localStorage.setIte
   document.addEventListener('visibilitychange',()=>{if(!document.hidden){ACT=Date.now();setTimeout(catchUp,250);}});setInterval(()=>V.forEach(fresh),30000);
   if(!window.RT_HOSTED)call('version',{}).then(v=>{$('ver').textContent='Version '+v.local;if(v.update){$('upd').style.display='';$('upd').textContent='Update available: '+v.latest;}}).catch(()=>{});
   // Fetch the chart library while nothing else is going on, so the first chart is quick too (not on a slow or metered connection).
-  setTimeout(()=>{const c=navigator.connection||{};if(c.saveData||/2g|3g/.test(c.effectiveType||''))return;lib('lw').catch(()=>{});},3500);
+  setTimeout(()=>{const c=navigator.connection||{};if(c.saveData||/2g|3g/.test(c.effectiveType||''))return;lib('lw').catch(()=>{});
+    const l=document.createElement('link');l.rel='prefetch';l.as='script';l.crossOrigin='anonymous';l.href=LIBS.plot[0];document.head.appendChild(l);},3500);   // the other chart library: only fetched now, started when a page needs it
 })();
 </script>
 <script>
@@ -2157,7 +2294,7 @@ async function sheetLoad(t,again){let d;try{d=await call('sheet',again?{t}:{t,fa
   if(!d||d.error){if(!had&&!again){M2.drawn=null;sheetEl.querySelector('#sh_body').innerHTML=`<div class="m2card" style="margin:18px"><div class="d">${esc((d&&d.error||'').replace(/^\w+Error:\s*/,'')||'This did not load.')}</div></div>`;}return;}
   SHEETS.delete(t);SHEETS.set(t,{d,at:Date.now()});if(d.t&&d.t!==t)SHEETS.set(d.t,{d,at:Date.now()});if(SHEETS.size>40)SHEETS.delete(SHEETS.keys().next().value);
   const moved=d.t&&d.t!==t;if(moved)M2.t=t=d.t;   // you typed a name, this is its ticker
-  sheetDraw(t,d,false);if(moved)chartLoad();if(d._old&&!again)setTimeout(()=>{if(M2.t===t&&sheetEl.classList.contains('open'))sheetLoad(t,true);},1200);}
+  sheetDraw(t,d,false);if(moved)chartLoad();if(d._old&&!again)setTimeout(()=>{if(M2.t===t&&sheetEl.classList.contains('open'))sheetLoad(t,true);},AGAIN);}
 function sheetDraw(t,d,old){const body=sheetEl.querySelector('#sh_body');
   const q=d.q||{};M2.q=q;const stock=['EQUITY','ETF'].includes(d.type);
   sheetEl.querySelector('#sh_nm').textContent=d.name||t;
@@ -2192,7 +2329,7 @@ function sheetPatch(body,h){const n=document.createElement('div');n.innerHTML=h;
 const LINES={};const lineKey=r=>r==='1D'||r==='5D'?r:'D';
 async function chartLoad(){const t=M2.t,k=lineKey(M2.rng),L=(LINES[t]||{})[k];chartDraw();if(L&&!L.old&&Date.now()-L.at<55000)return;
   for(let i=0;i<2;i++){let d;try{d=await call('line',{t,period:k==='D'?'':k,...(i?{}:{fast:1})});}catch(e){return;}if(!d||d.error||!d.x){if(M2.t===t&&!L){const b=sheetEl.querySelector('#sh_chart');if(b)b.classList.remove('wait');}return;}
-    (LINES[t]=LINES[t]||{})[k]={x:d.x,y:d.y,cut:d.cut||{},at:Date.now(),old:!!d._old};if(M2.t===t&&lineKey(M2.rng)===k)chartDraw();if(!d._old)return;await nap(1200);if(M2.t!==t)return;}}
+    (LINES[t]=LINES[t]||{})[k]={x:d.x,y:d.y,cut:d.cut||{},at:Date.now(),old:!!d._old};if(M2.t===t&&lineKey(M2.rng)===k)chartDraw();if(!d._old)return;await nap(AGAIN);if(M2.t!==t)return;}}
 // The line on screen bends into the next one (another range, a newer price) instead of blinking. A stock you just opened draws in from the left.
 const CHN=140,CHW=390,CHH=240,CHR=376;let CH=null,chR=0;
 const bendTo=(a,n)=>Array.from({length:n},(_,i)=>{const p=i/(n-1)*(a.length-1),k=Math.floor(p),f=p-k;return a[k]+(k+1<a.length?(a[k+1]-a[k])*f:0);});
