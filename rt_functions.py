@@ -60,7 +60,22 @@ def topic_file():
 UA = {"User-Agent": "research-terminal/1.0 (personal research use)"}
 AMBER, WHITE, GREY, UP, DN = "#ffb000", "#e8e6e1", "#8f8a80", "#3ddc84", "#ff5f56"
 PALETTE = [AMBER, WHITE, "#3ddc84", "#ff5f56", "#c586ff", "#ff8c42", "#8f8a80", "#f5e663"]
-FUNCS = {}
+
+
+class _Pages(dict):
+    """Looking a page up also asks whether it exists for this person (a "gate"). For everyone else it is an unknown page like any other."""
+
+    def get(self, k, default=None):
+        v = super().get(k, default)
+        if isinstance(v, dict) and v.get("gate"):
+            try:
+                return v if v["gate"]() else default
+            except Exception:
+                return default
+        return v
+
+
+FUNCS = _Pages()
 # Pages that only show market data. They may answer at once with the last copy while the new one is fetched (the page then asks again).
 # Never add anything that trades, posts or saves: PAPER, PTAB, IDEAS and friends must always wait for the real price.
 FAST_OK = {"quote", "tape", "today", "home2", "wl", "mhub", "cfeed", "sheet", "line", "gp", "comp", "des", "mkt", "map", "n", "rv", "dcf", "ee", "ins", "hds", "omon", "scr", "fa", "cf",
