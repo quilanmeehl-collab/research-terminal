@@ -682,7 +682,7 @@ async def share_discord(request: Request):
     return {"ok": True}
 
 
-PREF_KEYS = {"look", "layout", "start", "chart_add", "compact", "strip", "news", "tz", "beginner", "autorefresh", "chart_ind", "pins", "phone2", "desk2", "desks"}
+PREF_KEYS = {"look", "layout", "start", "chart_add", "compact", "strip", "news", "tz", "beginner", "autorefresh", "chart_ind", "pins", "phone2", "desk2", "desks", "ai18"}
 PREF_LONG = {"desks": 3000, "pins": 80, "chart_ind": 120}  # the rest are short words
 
 
@@ -1032,6 +1032,9 @@ def boot(request: Request, h: str = ""):
     out = {"v": F.app_version(), "h": hv, "prefs": prefs_get(request), "name": sess.get("n", ""),
            "me": hmac.new(_key(), b"me:" + sess["u"].encode(), hashlib.sha256).hexdigest()[:10] if sess.get("u") else "local",
            "news": (getattr(F, "CHANGELOG", None) or [[""]])[0][0]}
+    ai = F.ai_boot(sess.get("u")) if getattr(F, "ai_boot", None) else None  # nothing for people who may not see the AI reader
+    if ai:
+        out["ai"] = ai
     if h != hv:
         out["help"] = {**help_, "fast": sorted(x.upper() for x in getattr(F, "FAST_OK", ()))}
     raw, hd = _packed(out, _zip_ok(request))

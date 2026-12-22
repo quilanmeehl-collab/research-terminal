@@ -3,6 +3,11 @@
 EDGAR_IDENTITY=Your Name you@example.com
 # Optional, free key from fredaccount.stlouisfed.org (adds more economy charts):
 FRED_API_KEY=
+# Optional: Claude reads filings and earnings (the AI reader). Leave the key empty and the feature does not exist.
+# The key is from console.anthropic.com. Limits are in US dollars. Turn it on for members on the hidden owner page AIDESK.
+ANTHROPIC_API_KEY=
+RT_AI_BUDGET=75
+RT_AI_DAY=6
 # Optional: your own ntfy topic for price alerts. Leave empty and the terminal makes one for you.
 NTFY_TOPIC=
 
