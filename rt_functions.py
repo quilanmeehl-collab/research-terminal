@@ -1046,9 +1046,14 @@ def _closes_bg(tickers, period):
 _BQ = {"off": 0.0}
 
 
-def yahoo_quotes(tickers, size=180):
+QUOTE_MORE = ("shortName", "longName", "quoteType", "marketCap", "regularMarketPrice", "regularMarketPreviousClose", "regularMarketOpen", "regularMarketTime",
+              "preMarketPrice", "preMarketChangePercent", "preMarketTime", "postMarketPrice", "postMarketChangePercent", "postMarketTime")
+
+
+def yahoo_quotes(tickers, size=180, full=False):
     """The last price and today's move of many tickers in a few requests: {ticker: (price, move in %, when)}. It is the request our library makes
-    for one stock, with more names in it. Empty when Yahoo does not answer it: everything that uses this can also do without."""
+    for one stock, with more names in it. Empty when Yahoo does not answer it: everything that uses this can also do without.
+    full=True gives {ticker: the fields in QUOTE_MORE} instead, with the pre-market and after-hours prices."""
     tickers = list(dict.fromkeys(tickers))
     if not tickers or time.time() < _BQ["off"] or os.environ.get("RT_MANY_QUOTES", "").strip().lower() == "off":
         return {}
@@ -1061,6 +1066,9 @@ def yahoo_quotes(tickers, size=180):
             j = d.get_raw_json("https://query1.finance.yahoo.com/v7/finance/quote",
                                params={"symbols": ",".join(tickers[i:i + size]), "formatted": "false", "lang": "en-US", "region": "US"})
             for q in ((j or {}).get("quoteResponse") or {}).get("result") or []:
+                if full:
+                    out[str(q.get("symbol"))] = {k_: q[k_] for k_ in QUOTE_MORE if q.get(k_) is not None}
+                    continue
                 px, prev, chg = num(q.get("regularMarketPrice")), num(q.get("regularMarketPreviousClose")), num(q.get("regularMarketChangePercent"))
                 if px and px > 0:
                     out[str(q.get("symbol"))] = (px, chg if chg is not None else (px / prev - 1) * 100 if prev else None, num(q.get("regularMarketTime")))
