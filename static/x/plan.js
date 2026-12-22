@@ -13,7 +13,6 @@ body.paper .gpl{--gpl-average:#1668c4;--gpl-options:#7b46c4}
 .gpl-stage{position:relative}
 .gpl-stage svg{position:absolute;left:0;top:0;overflow:visible;pointer-events:none}
 .gpl-band{fill:color-mix(in srgb,var(--gpl-options) 13%,transparent)}
-.gpl-edge{stroke:color-mix(in srgb,var(--gpl-options) 45%,transparent);stroke-dasharray:3 4}
 .gpl-rail{stroke:var(--line);stroke-width:2}.gpl-lead{stroke:color-mix(in srgb,var(--text) 24%,transparent);fill:none}
 .gpl-brk{stroke:var(--dim);stroke-width:1.5}
 .gpl-row{position:absolute;left:38px;right:0;height:30px;display:grid;grid-template-columns:minmax(0,1fr) auto 54px;align-items:center;gap:10px;padding:0 8px;border:0;border-radius:9px;background:none;color:var(--body,var(--text));font:inherit;font-size:13px;text-align:left;cursor:pointer;transition:top .3s ease,background-color .15s}
@@ -125,7 +124,7 @@ function ladder(S){
   const items=[...L.map(x=>({x,v:x.v})),{now:true,v:b.last}].sort((p,q)=>q.v-p.v||(p.now?1:-1));
   const ys=spread(items.map(i=>sc.y(i.v)),items.map(i=>i.now?(phone?44:36):row+1),0,H);
   let svg='';
-  if(b.move){const a=sc.y(b.move.hi),z=sc.y(b.move.lo);svg+=`<rect class="gpl-band" x="0" y="${a}" width="${W}" height="${z-a}" rx="10"/><line class="gpl-edge" x1="0" x2="${W}" y1="${a}" y2="${a}"/><line class="gpl-edge" x1="0" x2="${W}" y1="${z}" y2="${z}"/>`;}
+  if(b.move){const a=sc.y(b.move.hi),z=sc.y(b.move.lo);svg+=`<rect class="gpl-band" x="0" y="${a}" width="${W}" height="${z-a}" rx="10"/>`;}
   // the rail stops where a stretch of prices was shortened
   let from=4;sc.breaks.forEach(y=>{svg+=`<line class="gpl-rail" x1="12" x2="12" y1="${from}" y2="${y-7}"/><path class="gpl-brk" d="M6 ${y-4}l12 -5M6 ${y+9}l12 -5"/>`;from=y+7;});
   svg+=`<line class="gpl-rail" x1="12" x2="12" y1="${from}" y2="${H-4}"/>`;
