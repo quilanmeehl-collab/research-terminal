@@ -602,7 +602,7 @@ def release_words(ev, clk, now, again=False):
     """again: the day was just named in the same sentence."""
     big = [e for e in ev if e["k"] in ("Data", "Fed", "Auction")]
     if not any(e["i"] >= 2 for e in big):
-        return "there is no major data release" + ("" if again else f" {_day_word(clk['day'], clk['today'])}")
+        return "nothing major is on the data calendar" + ("" if again else f" {_day_word(clk['day'], clk['today'])}")
     e = sorted(big, key=lambda e: (-e["i"], e.get("ts") or 0))[0]
     past = bool(e.get("ts") and e["ts"] <= now.timestamp())
     at = f" at {_clock_word(e['tm'])}" if e.get("tm") else ""

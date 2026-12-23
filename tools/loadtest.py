@@ -14,7 +14,9 @@ PAGES = [("mkt", {}), ("tape", {}), ("quote", {"t": "NVDA"}), ("gp", {"t": "NVDA
          ("wl", {}), ("gp", {"t": "TSLA", "a": "6M MACD"}), ("fa", {"t": "MSFT"}), ("fed", {}), ("quote", {"t": "AAPL"}), ("gex", {"t": "SPY"}),
          # 0.17 pages: paper trading, community and learning (read-only views, nothing is bought or posted)
          ("paper", {}), ("leaders", {}), ("ideas", {}), ("lists", {}), ("learn", {}), ("learn", {"a": "A1"}), ("cal", {}), ("score", {"t": "AAPL"}),
-         ("dcf", {"t": "MSFT"})]
+         ("dcf", {"t": "MSFT"}),
+         # 0.21 pages
+         ("prep", {}), ("plan", {"t": "NVDA"}), ("plan", {"t": "NQ=F"}), ("setup", {}), ("journal", {"a": "home"})]
 times, errs, lock, PER = [], [], threading.Lock(), []
 
 
