@@ -72,6 +72,8 @@ body.paper .gpl{--gpl-average:#1668c4;--gpl-options:#7b46c4}
  .gpl-say{font-size:17px}.gpl-row,.gpl-now{height:44px;left:32px}.gpl-row{grid-template-columns:minmax(0,1fr) auto 50px;gap:8px}
  .gpl-now{height:40px}.gpl-chip,.gpl-info .mini{min-height:44px;font-size:13px}.gpl-top .tab{min-height:44px;min-width:96px}
 }
+.gpl.sm .gpl-grid{row-gap:14px}.gpl.sm .gpl-top{margin-bottom:-4px}.gpl.sm .gpl-say{font-size:14px;line-height:1.45}.gpl.sm .gpl-row{height:26px;font-size:12.5px}.gpl.sm .gpl-row b{font-size:13px}.gpl.sm .gpl-now{height:27px}.gpl.sm .gpl-now b{font-size:14.5px}.gpl.sm .gpl-info{min-height:52px}
+@container (max-width:300px){.gpl.sm .gpl-row,.gpl.sm .gpl-now{grid-template-columns:minmax(0,1fr) auto}.gpl.sm .gpl-row i,.gpl.sm .gpl-now>span:last-child{display:none}.gpl.sm .gpl-nm{-webkit-line-clamp:1}.gpl.sm .gpl-now>span{white-space:nowrap}}
 @media (prefers-reduced-motion:reduce){.gpl-row,.gpl-now{transition:none}}`;
 
 const POS=k=>k==='WEEK'?'week':'day';
@@ -119,10 +121,10 @@ function scale(values,H,pad,real,most=.2){
 }
 
 function ladder(S){
-  const b=S.b,L=b.levels,phone=IW<=820,row=phone?44:30,H=Math.max(phone?380:440,(L.length+1)*(row+2)+20),W=S.stage.clientWidth||320,left=phone?32:38;
+  const b=S.b,L=b.levels,phone=IW<=820,sm=S.sm,row=phone?44:sm?26:30,H=Math.max(phone?380:sm?0:440,(L.length+1)*(row+2)+(sm?10:20)),W=S.stage.clientWidth||320,left=phone?32:38;
   const vals=[b.last,...L.map(x=>x.v),...(b.move?[b.move.lo,b.move.hi]:[])],sc=scale(vals,H,row/2+2,new Set([b.last,...L.map(x=>x.v)]),phone?.13:.2);  // a phone has less room for nothing. The break mark only between two real prices, not at the band's edge
   const items=[...L.map(x=>({x,v:x.v})),{now:true,v:b.last}].sort((p,q)=>q.v-p.v||(p.now?1:-1));
-  const ys=spread(items.map(i=>sc.y(i.v)),items.map(i=>i.now?(phone?44:36):row+1),0,H);
+  const ys=spread(items.map(i=>sc.y(i.v)),items.map(i=>i.now?(phone?44:sm?31:36):row+1),0,H);
   let svg='';
   if(b.move){const a=sc.y(b.move.hi),z=sc.y(b.move.lo);svg+=`<rect class="gpl-band" x="0" y="${a}" width="${W}" height="${z-a}" rx="10"/>`;}
   // the rail stops where a stretch of prices was shortened
@@ -131,10 +133,10 @@ function ladder(S){
   let h='';
   items.forEach((it,i)=>{const t=sc.y(it.v),y=ys[i],c=it.now?'var(--text)':`var(--gpl-${it.x.grp})`;
     svg+=`<path class="gpl-lead" d="M12 ${t}C${left-12} ${t} ${left-16} ${y} ${left} ${y}"/><circle cx="12" cy="${t}" r="${it.now?6:4}" fill="${c}"/>`;
-    if(it.now)h+=`<div class="gpl-now" style="top:${y-(phone?20:15)}px"><span>Price now</span><b>${px(b.last,b.dp)}</b><span></span></div>`;
+    if(it.now)h+=`<div class="gpl-now" style="top:${y-(phone?20:sm?13.5:15)}px"><span>Price now</span><b>${px(b.last,b.dp)}</b><span></span></div>`;
     else{const x=it.x;h+=`<button type="button" class="gpl-row" data-k="${esc(x.k)}" style="top:${y-row/2}px" title="${esc(x.name+': '+x.why)}" aria-label="${esc(x.name)}, ${px(x.v,b.dp)}, ${signed(x.dist)} from the price"><span class="gpl-nm">${esc(x.name)}</span><b>${px(x.v,b.dp)}</b><i>${signed(x.dist)}</i></button>`;}});
   S.stage.style.height=H+'px';S.stage.innerHTML=`<svg width="${W}" height="${H}" aria-hidden="true">${svg}</svg>${h}`;
-  S.root.style.setProperty('--plh',Math.max(420,H-28)+'px');S.W=W;
+  S.root.style.setProperty('--plh',Math.max(sm?230:420,H-28)+'px');S.W=W;
   const grp=new Set(L.map(x=>x.grp));
   S.key.innerHTML=[['price','Price'],['average','Average'],['options','Options']].filter(g=>grp.has(g[0])).map(g=>`<span><u style="background:var(--gpl-${g[0]})"></u>${g[1]}</span>`).join('')+(b.move?`<span><u class="band"></u>Range options are pricing</span>`:'');
 }
@@ -195,6 +197,7 @@ async function chart(S){
   ch.subscribeClick(par=>{const k=near(par);if(k){S.sel=k;mark(S);}});
   ['pointerdown','touchstart'].forEach(e=>S.cv.addEventListener(e,()=>{S.touched=true;},{passive:true}));
   S.cv.addEventListener('dblclick',()=>{S.touched=false;ch.timeScale().fitContent();});
+  let w=S.cv.clientWidth;new ResizeObserver(()=>{const n=S.cv.clientWidth;if(Math.abs(n-w)<3||!n)return;w=n;if(!S.touched)requestAnimationFrame(()=>ch.timeScale().fitContent());}).observe(S.cv);   // a panel of the desk can change its width
 }
 
 function far(S){
@@ -263,7 +266,7 @@ window.RTX.plan=(el,b,p)=>{
   RTX.css('plan',CSS);el.style.width='100%';
   if(b.asked)store.set('rt_plan_span',b.span);
   else if(b.span==='DAY'&&store.get('rt_plan_span')==='WEEK'){p.params.span='WEEK';setTimeout(()=>load(p),0);el.innerHTML='<div class="sk big"></div>';return {update(){}};}
-  el.innerHTML=`<div class="gpl"><div class="gpl-grid">
+  el.innerHTML=`<div class="gpl${p.desk?' sm':''}"><div class="gpl-grid">
   <div class="gpl-top"><div class="tabs">${['DAY','WEEK'].map(s=>`<span class="tab${s===b.span?' on':''}" role="button" tabindex="0" data-span="${s}">${s==='DAY'?'Day':'Week'}</span>`).join('')}</div><div class="gpl-when"></div></div>
   <p class="gpl-say"></p>
   <section class="gpl-lad" aria-label="Price levels"><div class="gpl-stage"></div><div class="gpl-key"></div><div class="gpl-info" aria-live="polite"></div></section>
@@ -273,7 +276,7 @@ window.RTX.plan=(el,b,p)=>{
   <section class="gpl-size"><h3>Size it</h3><div class="gpl-in"><label>Dollars you are fine losing<input data-f="risk" inputmode="decimal" autocomplete="off" placeholder="100"></label><label>Stop, the price where you get out<input data-f="stop" inputmode="decimal" autocomplete="off"></label></div><div class="gpl-chips"></div><div class="gpl-out" aria-live="polite"></div></section>
   <div class="gpl-foot"></div></div></div>`;
   const q=s=>el.querySelector(s);
-  const S={b,sel:'',hover:'',root:q('.gpl'),stage:q('.gpl-stage'),key:q('.gpl-key'),info:q('.gpl-info'),cv:q('.gpl-cv'),chartBox:q('.gpl-chart'),hint:q('.gpl-hint'),far:q('.gpl-far'),farBody:q('.gpl-far>div'),
+  const S={b,sm:!!p.desk,sel:'',hover:'',root:q('.gpl'),stage:q('.gpl-stage'),key:q('.gpl-key'),info:q('.gpl-info'),cv:q('.gpl-cv'),chartBox:q('.gpl-chart'),hint:q('.gpl-hint'),far:q('.gpl-far'),farBody:q('.gpl-far>div'),
     upHead:q('.gpl-up h3'),upBody:q('.gpl-up>div'),when:q('.gpl-when'),say:q('.gpl-say'),foot:q('.gpl-foot'),risk:q('[data-f=risk]'),stop:q('[data-f=stop]'),chips:q('.gpl-chips'),out:q('.gpl-out'),lines:[]};
   S.risk.value=store.get('rt_plan_risk');
   const draw=()=>{head(S);ladder(S);far(S);coming(S);chips(S);result(S);mark(S);S.hint.textContent=chartNote(S.b);chart(S);};

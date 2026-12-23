@@ -800,7 +800,7 @@ async def share_discord(request: Request):
 
 
 PREF_KEYS = {"look", "layout", "start", "chart_add", "compact", "strip", "news", "tz", "beginner", "autorefresh", "chart_ind", "pins", "phone2", "desk2", "desks", "ai18"}
-PREF_LONG = {"desks": 3000, "pins": 80, "chart_ind": 120}  # the rest are short words
+PREF_LONG = {"desks": 6000, "pins": 80, "chart_ind": 120}  # the rest are short words
 
 
 def _prefs_file(request):
