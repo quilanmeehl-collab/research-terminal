@@ -1,5 +1,5 @@
 """Trade journal: storage, fills into trades, the person's rules and the numbers."""
-import contextlib, datetime as dt, json, sqlite3, threading, time, pathlib
+import contextlib, datetime as dt, json, math, sqlite3, threading, time, pathlib
 from zoneinfo import ZoneInfo
 import rt_functions as F
 import rt_journal_read as R
@@ -10,13 +10,18 @@ EPS = 1e-7
 SETUPS = ["Breakout", "Pullback", "Reversal", "Trend", "Range"]
 MISTAKES = ["Moved the stop", "Too big", "Chased", "No plan", "Cut the winner early", "Let the loser run", "Revenge trade", "No stop"]
 GRADES = ["A+", "A", "B", "C"]
+FEELINGS = ["Calm", "Confident", "Unsure", "Nervous", "FOMO", "Frustrated", "Bored", "Tired"]
+PLANS = {"plan": "The plan", "call": "My discretion", "impulse": "Impulse"}  # how the trade was decided
+MAX_STORY = 4000  # letters in "why" and in "what I learned"
+MAX_FILE = 80 * 1024 * 1024
+STORY = ("plan", "feel", "why", "note", "target", "down", "up", "link")  # what a person writes about a trade, next to setup, grade, mistakes, stop and risk
 WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 TODS = ["First 30 min", "Morning", "Midday", "Afternoon", "Last hour", "Evening", "Overnight", "Time unknown"]
 DTES = ["Same day", "1 to 7 days", "8 to 30 days", "Over 30 days"]
 CPS = ["Calls bought", "Puts bought", "Calls written", "Puts written", "Spreads"]
 ENDS = ["Sold", "Bought back", "Expired worthless", "Assigned or exercised"]
 # files where one row is a whole trade, or typed by hand: their closing half is never "a sale with no purchase"
-PAIRED = {"manual", "paper", "tradovate_perf", "ninja_trades", "topstep_trades", "mt4", "mt5_positions"}
+PAIRED = {"manual", "mapped_trades", "paper", "tradovate_perf", "ninja_trades", "topstep_trades", "mt4", "mt5_positions"}
 HELD = ["Under 1 min", "1 to 5 min", "5 to 15 min", "15 to 60 min", "1 to 4 hours", "Over 4 hours", "Held overnight", "Time unknown"]
 
 SCHEMA = """
@@ -261,10 +266,10 @@ def session(t):
 
 
 def held_bucket(t):
-    if t["date_only"]:
-        return HELD[6] if t["day_in"] != t["day"] else HELD[7]
     if t["day_in"] != t["day"]:
         return HELD[6]
+    if t["date_only"] or t["held_min"] is None:
+        return HELD[7]
     m = t["held_min"]
     return HELD[0] if m < 1 else HELD[1] if m < 5 else HELD[2] if m < 15 else HELD[3] if m < 60 else HELD[4] if m <= 240 else HELD[5]
 
@@ -638,6 +643,7 @@ def load(con, news=None):
     accounts = {r["id"]: r["name"] for r in con.execute("SELECT id,name FROM accounts")}
     tags = {r["key"]: json.loads(r["data"]) for r in con.execute("SELECT key,data FROM tags")}
     fps = {r["id"]: f"{r['account']}:{r['fp']}" for r in con.execute("SELECT id,account,fp FROM fills")} if tags else {}
+    typed = {r["id"]: r["fmt"] for r in con.execute("SELECT id,fmt FROM fills WHERE fmt IN ('manual','mapped_trades')")}
     trades = [json.loads(r["data"]) for r in con.execute("SELECT data FROM trades")]
     openers = {t["id"] for t in trades}
     today = ny(time.time()).date().isoformat()
@@ -653,6 +659,10 @@ def load(con, news=None):
         t["setup"], t["grade"], t["mistakes"] = g.get("setup"), g.get("grade"), g.get("mistakes") or []
         t["stop"], t["risk"], t["note"], t["explain"] = g.get("stop"), g.get("risk"), g.get("note", ""), g.get("explain")
         t["changed_later"] = g.get("late") or []
+        t["plan"], t["feel"], t["why"], t["link"] = g.get("plan"), g.get("feel") or [], g.get("why") or "", g.get("link")
+        t["target"], t["down"], t["up"] = g.get("target"), g.get("down"), g.get("up")
+        kinds = {typed.get(x[0]) for x in t["fills"]}
+        t["manual"] = kinds == {"manual"}
         t["account"] = accounts.get(t["account_id"], "?")
         a = ny(t["entry_ts"])
         b = ny(t["exit_ts"]) if t["exit_ts"] is not None else None
@@ -666,6 +676,8 @@ def load(con, news=None):
         t["time_of_day"] = time_of_day(a) if dated else TODS[7]
         t["session"] = session(a) if dated and t["kind"] == "fut" else None
         t["held_min"] = round((t["exit_ts"] - t["entry_ts"]) / 60, 1) if b and dated else None
+        if t["held_min"] == 0 and None not in kinds:  # written down with one time only: how long it lasted is not known
+            t["held_min"] = None
         t["news"] = news(t["day_in"])
         t["expired_open"] = bool(t["open"] and t["kind"] == "opt" and t["expiry"] and t["expiry"] < today)
         t["under"] = t["exp"] = t["strike"] = t["cp"] = t["dte"] = t["premium"] = t["ended"] = None
@@ -734,11 +746,14 @@ def cp_bucket(t):
     return CPS[(0 if t["cp"] == "call" else 1) + (0 if t["dir"] > 0 else 2)]
 
 
-def shown(t):
+def shown(t, brief=False):
+    """A trade as the page gets it. brief: for lists, where the first words of what was written are enough."""
     out = {k: t[k] for k in ("id", "account_id", "account", "symbol", "root", "kind", "side", "qty", "entry", "exit", "entry_time", "exit_time", "day", "open",
                              "gross", "fees", "net", "points", "held_min", "fees_known", "date_only", "expired_open", "weekday", "time_of_day", "session",
                              "news", "nth", "since_last_min", "last_lost", "r", "risk_dollars", "setup", "grade", "mistakes", "stop", "risk", "note",
-                             "changed_later", "verdict", "broken", "unchecked", "under", "exp", "strike", "cp", "dte", "ended")}
+                             "changed_later", "verdict", "broken", "unchecked", "under", "exp", "strike", "cp", "dte", "ended", "manual") + STORY}
+    if brief:
+        out["why"], out["note"] = out["why"][:200], out["note"][:200]
     for k in ("gross", "fees", "net"):
         out[k] = round(out[k], 2)
     for k in ("entry", "exit", "points"):
@@ -787,6 +802,10 @@ def keep(trades, f):
                 continue
         if f.get("mistake") and f["mistake"] not in t["mistakes"]:
             continue
+        if f.get("plan") and t["plan"] != f["plan"]:
+            continue
+        if f.get("feel") and f["feel"] not in t["feel"]:
+            continue
         out.append(t)
     return out
 
@@ -806,6 +825,8 @@ def units(trades):
              "r": sum(t["net"] for t in g if t["r"] is not None) / risk if risk else None, "first": first, "members": g,
              "fees_unknown": sum(not t["fees_known"] for t in g), "day": max(t["day"] for t in g),
              "setup": next((t["setup"] for t in g if t["setup"]), None), "grade": next((t["grade"] for t in g if t["grade"]), None),
+             "plan": next((t["plan"] for t in g if t["plan"]), None), "feel": sorted({m for t in g for m in t["feel"]}),
+             "down": next((t["down"] for t in g if t["down"] is not None), None), "up": next((t["up"] for t in g if t["up"] is not None), None),
              "mistakes": sorted({m for t in g for m in t["mistakes"]}), "broke": {b["rule"] for t in g for b in t["broken"]},
              "verdict": next((v for v in ("broke", "unchecked", "clean", "none") if any(t["verdict"] == v for t in g)))}
         out.append(u)
@@ -855,6 +876,16 @@ def _group(name, us):
     return {"name": name, **{k: s[k] for k in ("trades", "net", "win_rate", "avg", "avg_r", "profit_factor", "too_few")}}
 
 
+NOT_SAID = "Not written down"
+
+
+def sat(us):
+    """How far trades were down at their worst point before they ended, from what was written down."""
+    at = lambda g: round(sum(g) / len(g), 2) if g else None
+    won, lost = (sorted(u["down"] for u in us if u["down"] is not None and side(u["net"])) for side in (lambda n: n > 0.005, lambda n: n < -0.005))
+    return {"won_n": len(won), "won": at(won), "lost_n": len(lost), "lost": at(lost), "nine": won[math.ceil(len(won) * 0.9) - 1] if len(won) >= MIN_GROUP else None}
+
+
 def splits(us, trades):
     def by(key, order=None):
         g = {}
@@ -882,6 +913,8 @@ def splits(us, trades):
         "rules": by(lambda u: [{"clean": "Clean", "broke": "Broke a rule", "unchecked": "Not fully checked", "none": "No rules on"}[u["verdict"]]]),
         "broken_rule": by(lambda u: [RULES[r][0] for r in u["broke"]]),
         "mistake": by(lambda u: u["mistakes"] or ["No mistake marked"]),
+        "feel": by(lambda u: u["feel"] or [NOT_SAID]),
+        "plan": by(lambda u: [PLANS.get(u["plan"], NOT_SAID)], [*PLANS.values(), NOT_SAID]),
     }
     accounts = {}
     for t in trades:
@@ -973,6 +1006,12 @@ def standouts(us):
     for name, g in group(lambda u: u["mistakes"]).items():
         if total(g) < 0:
             add(g, f"Trades marked {name} {lost(g)}{rest(g, 'The others')}", total(g))
+    for name, g in group(lambda u: u["feel"]).items():
+        if total(g) < 0:
+            add(g, f"Trades where you wrote {name} {lost(g)}{rest(g, 'The others')}", total(g))
+    for name, g in group(lambda u: [u["plan"]] if u["plan"] in ("call", "impulse") else []).items():
+        if total(g) < 0:
+            add(g, f"{'Trades taken on impulse' if name == 'impulse' else 'Trades taken at your own discretion'} {lost(g)}{rest(g, 'The others')}", total(g))
     for name, g in group(lambda u: [u["setup"]] if u["setup"] else []).items():
         add(g, f"{name} trades {'made' if total(g) >= 0 else 'lost'} {whole(total(g))} over {len(g)} trades.{rest(g, 'The others')}", total(g))
     days = {"Mon": "Mondays", "Tue": "Tuesdays", "Wed": "Wednesdays", "Thu": "Thursdays", "Fri": "Fridays", "Sat": "Saturdays", "Sun": "Sundays"}

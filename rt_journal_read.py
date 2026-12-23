@@ -306,7 +306,7 @@ class Out:
 
     def fill(self, line, symbol, side, qty, price, time, fee=None, bid=None, hint=None, mult=None, oc=None, pair=None, how=None):
         self.fills.append(dict(line=line, symbol=symbol, side=side, qty=qty, price=price, time=time, fee=fee, bid=bid or None,
-                               hint=hint, mult=mult, oc=oc, pair=pair, how=how))
+                               hint=hint, mult=mult, oc=oc, pair=pair, how=how, say=None))
 
 
 def pair(out, line, symbol, direction, qty, entry_t, entry_px, exit_t, exit_px, fee=None, ids=(None, None), hint=None):
@@ -693,8 +693,9 @@ FORMATS = [
     ("mt5_deals", "MetaTrader 5 deals", r_mt5_deals, "time deal symbol type direction volume price", "",
      "Guessing. Set the point value of each symbol once."),
 ]
-LABEL = {f[0]: f[1] for f in FORMATS} | {"mapped": "Your own columns", "ibkr_activity": "Interactive Brokers activity statement", "manual": "Added by hand", "paper": "Paper trades"}
-MAP_FIELDS = ["time", "date", "symbol", "side", "qty", "price", "fee"]
+LABEL = {f[0]: f[1] for f in FORMATS} | {"mapped": "Your own columns", "mapped_trades": "Your own list of trades", "ibkr_activity": "Interactive Brokers activity statement", "manual": "Added by hand", "paper": "Paper trades"}
+# exit and what follows only make sense where one row is a whole trade, as in most people's own spreadsheets and other journals
+MAP_FIELDS = ["date", "time", "symbol", "side", "qty", "price", "exit", "exit_date", "exit_time", "fee", "setup", "note"]
 
 
 def _match(cols, need, no):
@@ -738,13 +739,59 @@ def _comma_decimals(table, delim):
     return False
 
 
-def guess_columns(header):
-    want = {"time": ("time", "datetime", "filltime", "timestamp", "executedat", "exectime"), "date": ("date", "tradedate"),
-            "symbol": ("symbol", "instrument", "contract", "ticker"), "side": ("side", "action", "bs", "buysell", "type"),
-            "qty": ("qty", "quantity", "size", "filledqty", "shares"), "price": ("price", "fillprice", "avgprice", "avgfillprice"),
-            "fee": ("fee", "fees", "commission", "commissions")}
-    by = {norm(h): h for h in header if h}
-    return {k: next((by[a] for a in al if a in by), "") for k, al in want.items()}
+GUESS = {"time": "time datetime entrytime entrydatetime opentime openedat enteredat timein filltime timestamp executedat exectime opendatetime entrytimestamp",
+         "date": "date tradedate entrydate opendate datein dateopened openeddate day opened",
+         "symbol": "symbol instrument contract ticker market asset stock pair underlying product",
+         "side": "side action bs buysell direction longshort position type tradetype marketpos",
+         "qty": "qty quantity size contracts shares filledqty volume lots amount units positionsize",
+         "price": "entryprice entry pricein avgentry avgentryprice averageentry averageentryprice openprice buyprice price fillprice avgprice avgfillprice executionprice",
+         "exit": "exitprice exit priceout avgexit avgexitprice averageexit averageexitprice closeprice sellprice",
+         "exit_time": "exittime exitdatetime closetime closedat exitedat timeout closedatetime exittimestamp",
+         "exit_date": "exitdate closedate dateout dateclosed closeddate closed",
+         "fee": "fee fees commission commissions totalfees charges cost",
+         "setup": "setup strategy playbook pattern setups strategies tag tags",
+         "note": "note notes comment comments journal reason thoughts remarks description"}
+
+
+def guess_columns(header, rows=()):
+    """The likely column for each field, by its name. Without headings: by what stands in the first rows."""
+    by = {}
+    for h in header:
+        if h:
+            by.setdefault(norm(h), h)
+    out = {k: next((by[a] for a in words.split() if a in by), "") for k, words in GUESS.items()}
+    if out["exit"] and not out["price"]:
+        out["exit"] = ""
+    if not out["exit"]:
+        out["exit_time"] = out["exit_date"] = ""
+    if out["time"] and not any(v for k, v in out.items() if k in ("symbol", "side", "qty", "price")):
+        for i, h in enumerate(header):
+            cells = [r[i] for r in rows if i < len(r) and r[i]]
+            if cells and all(side_of(x) for x in cells) and not out["side"]:
+                out["side"] = h
+    return out
+
+
+def no_heading(cells):
+    """The first row is a trade already: somebody pasted the rows without the line above them."""
+    full = [c for c in cells if c]
+    return len(full) >= 3 and any(parse_time(c) for c in full) and sum(num(c) is not None for c in full) >= 2
+
+
+def by_content(names, rows):
+    """Columns without names: a time, a symbol and a side give themselves away, the numbers do not."""
+    out = {k: "" for k in MAP_FIELDS}
+    for i, h in enumerate(names):
+        cells = [r[i] for r in rows if i < len(r) and r[i]][:20]
+        if not cells:
+            continue
+        if not out["time"] and all(parse_time(c) for c in cells):
+            out["time"] = h
+        elif not out["side"] and all(side_of(c) for c in cells):
+            out["side"] = h
+        elif not out["symbol"] and all(re.search("[A-Za-z]", c) and parse_symbol(c) for c in cells):
+            out["symbol"] = h
+    return out
 
 
 def signature(header):
@@ -773,27 +820,51 @@ def read(text, answers=None, remembered=None):
     fmt, delim, table, hi = detect(text)
     out = Out()
     out.comma = _comma_decimals(table, delim)
-    header = table[hi][1] if table and fmt != "ibkr_activity" else []
+    header, guess = table[hi][1] if table and fmt != "ibkr_activity" else [], None
+    if header and not fmt:
+        if no_heading(header):
+            names = [f"Column {i}" for i in range(1, max(len(c) for _, c in table[hi:hi + 50]) + 1)]
+            table = table[:hi] + [(table[hi][0], names)] + table[hi:]
+            header, guess = names, by_content(names, [c for _, c in table[hi + 1:hi + 21]])
+        else:
+            guess = guess_columns(header)
     mapping = answers.get("mapping") if isinstance(answers.get("mapping"), dict) else None
     if not mapping and not fmt and remembered:
         mapping = remembered.get(signature(header))
-    res = {"format": fmt, "out": out, "columns": [h for h in header if h][:60], "signature": signature(header), "mapping": None, "delim": delim}
+    res = {"format": fmt, "out": out, "columns": [h for h in header if h][:60], "signature": signature(header), "mapping": None, "delim": delim, "guess": guess}
     if mapping and header:
         cols = {h: i for i, h in enumerate(header)}
         mapping = {k: str(v) for k, v in mapping.items() if k in MAP_FIELDS and str(v) in cols}
         if all(mapping.get(k) for k in ("symbol", "qty", "price")) and (mapping.get("time") or mapping.get("date")):
-            res.update(format="mapped", mapping=mapping)
+            whole = bool(mapping.get("exit"))  # one row is a finished trade, not one buy or sell
+            res.update(format="mapped_trades" if whole else "mapped", mapping=mapping)
             for ln, c in table[hi + 1:]:
                 g = lambda k: c[cols[mapping[k]]] if mapping.get(k) and cols[mapping[k]] < len(c) else ""
                 q = _n(out, g("qty"))
                 side = side_of(g("side")) if mapping.get("side") else (0 if not q else (1 if q > 0 else -1))
-                when = " ".join(x for x in (g("date"), g("time")) if x)
+                when = g("time") if parse_time(g("time")) else " ".join(x for x in (g("date"), g("time")) if x)
                 if not any(c) or not g("symbol"):
                     continue
                 if not side:
                     out.problem(ln, "cannot tell if this was a buy or a sell")
                     continue
-                out.fill(ln, g("symbol"), side, None if q is None else abs(q), _n(out, g("price")), when, _cost(out, g("fee")), oc=oc_of(g("side")))
+                q, fee, px = None if q is None else abs(q), _cost(out, g("fee")), _n(out, g("price"))
+                if not whole:
+                    out.fill(ln, g("symbol"), side, q, px, when, fee, oc=oc_of(g("side")))
+                    continue
+                n, left = len(out.fills), _n(out, g("exit"))
+                if left is None:
+                    out.fill(ln, g("symbol"), side, q, px, when, fee, oc="O")
+                else:
+                    day = g("exit_date") or when.split(" ")[0]
+                    end = g("exit_time") if parse_time(g("exit_time")) else f"{day} {g('exit_time')}" if g("exit_time") else g("exit_date") or when
+                    a, b = parse_time(when), parse_time(end)
+                    if a and b and a[2] != b[2]:  # a time for one half only: the days count
+                        when, end = a[0].date().isoformat(), b[0].date().isoformat()
+                    pair(out, ln, g("symbol"), side, q, when, px, end, left, fee)
+                said = {k: v for k, v in (("setup", " ".join(g("setup").split())[:40]), ("note", g("note")[:4000])) if v}
+                if said:
+                    out.fills[n]["say"] = said
             mark_accounts(out, table, lambda ln, c: ln == table[hi][0])
         return res
     if fmt == "ibkr_activity":
@@ -869,4 +940,4 @@ def _check(out, f, order, mults, fills):
         fee = None
     bid = str(f["bid"])[:60] if f["bid"] else None
     fills.append(dict(sym, naive=t[0], zone=t[1], date_only=t[2], side=f["side"], qty=round(float(q), 8), price=float(p), fee=fee, bid=bid, oc=f["oc"],
-                      symbol=sym["label"], pair=f["pair"], how=f["how"], acct=f.get("acct", "")))
+                      symbol=sym["label"], pair=f["pair"], how=f["how"], acct=f.get("acct", ""), say=f["say"]))

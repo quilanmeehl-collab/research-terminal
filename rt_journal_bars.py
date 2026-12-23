@@ -51,6 +51,24 @@ def fetch(sym, step, start, end):
     return F.cached(("journalbars", sym, step, start, end), 120 if fresh else 86400, load)
 
 
+def reach(t, rows, step):
+    """About how many dollars the price went against this trade, and for it, while all of it was on. Only bars that lie wholly inside that
+    time count, so a quick trade says nothing rather than something wrong."""
+    opened = max(x[5] for x in t["fills"] if x[1] == t["dir"])
+    closed = min((x[5] for x in t["fills"] if x[1] != t["dir"]), default=time.time())
+    if step == "1d":
+        a, b = (int(dt.datetime.combine(C.ny(x).date(), dt.time(), dt.timezone.utc).timestamp()) for x in (opened, closed))
+        inside = [r for r in rows if a < r[0] < b]
+    else:
+        inside = [r for r in rows if r[0] >= opened and r[0] + SECONDS[step] <= closed]
+    if len(inside) < 3:
+        return {}
+    ends = [t["entry"]] + ([t["exit"]] if t["exit"] is not None else [])
+    low, high, size = min(ends + [r[3] for r in inside]), max(ends + [r[2] for r in inside]), t["mult"] * t["qty"]
+    worst, best = (t["entry"] - low, high - t["entry"]) if t["dir"] > 0 else (high - t["entry"], t["entry"] - low)
+    return {"down": round(worst * size), "up": round(best * size)}
+
+
 def bars(t):
     sym = yahoo_symbol(t)
     empty = {"step": None, "bars": [], "sym": sym, "note": "There are no free price bars for this symbol."}
@@ -58,11 +76,11 @@ def bars(t):
         return empty
     now = time.time()
     step = pick_step(t, now)
-    before, after, reach = PAD[step]
+    before, after, back = PAD[step]
     first = C.ny(t["entry_ts"]).date()
     last = C.ny(t["exit_ts"] if t["exit_ts"] else now).date()
     today = C.ny(now).date()
-    start = max(first - dt.timedelta(days=before), today - dt.timedelta(days=reach))
+    start = max(first - dt.timedelta(days=before), today - dt.timedelta(days=back))
     end = min(last + dt.timedelta(days=after), today + dt.timedelta(days=1))
     if start >= end:
         return {**empty, "step": step, "note": "Price bars do not reach back that far."}
@@ -88,4 +106,5 @@ def bars(t):
             lo, hi = min(r[3] for r in during), max(r[2] for r in during)
             if not lo - abs(lo) * 0.005 <= t["entry"] <= hi + abs(hi) * 0.005:
                 note = "Prices of another contract month"
-    return {"step": step, "bars": shown, "sym": sym, "note": note}
+    far = reach(t, rows, step) if not note and not t.get("legs") else {}
+    return {"step": step, "bars": shown, "sym": sym, "note": note, **far}

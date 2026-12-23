@@ -12,7 +12,7 @@ import rt_journal_bars as B
 SOURCE = "Your own trade files and what you add. News days: federalreserve.gov and bls.gov release calendars."
 TIMEZONES = ["America/New_York", "America/Chicago", "America/Denver", "America/Los_Angeles", "UTC", "Europe/London", "Europe/Berlin", "Europe/Athens",
              "Asia/Kolkata", "Asia/Singapore", "Asia/Tokyo", "Australia/Sydney"]
-VIEWS = {"home", "days", "day", "trades", "trade", "stats", "rules", "accounts", "settings", "export", "bars"}
+VIEWS = {"home", "days", "day", "trades", "trade", "stats", "rules", "accounts", "settings", "export", "bars", "new"}
 # the words the page is opened with
 PAGES = {"review": ("trades", {"setup": "", "status": "closed", "fold": True}), "import": ("accounts", {}), "overview": ("home", {})}
 SIDES = {1: "buy", -1: "sell", 0: "expired or assigned"}
@@ -76,7 +76,7 @@ def new_account(con, name, tz=None, fees=None, paper=0):
 
 
 def lists(con):
-    return {"setups": C.kv(con, "setups", C.SETUPS), "mistakes": C.kv(con, "mistakes", C.MISTAKES), "grades": C.GRADES}
+    return {"setups": C.kv(con, "setups", C.SETUPS), "mistakes": C.kv(con, "mistakes", C.MISTAKES), "feelings": C.kv(con, "feelings", C.FEELINGS), "grades": C.GRADES}
 
 
 # ------------------------------------------------------------------ import
@@ -232,7 +232,9 @@ def check(a):
     base = {"view": "import_check", "format": fmt, "label": R.LABEL.get(fmt), "account": None, "ready": False, "fills": 0, "new": 0, "repeats": 0,
             "skipped": out.skipped, "first": None, "last": None, "sample": [], "problems": out.problems, "questions": [], "columns": res["columns"],
             "notes": [], "unmatched": 0, "file_accounts": [],
-            "sure": next((x[5] for x in R.FORMATS if x[0] == fmt), "You named the columns, so check the sample rows." if fmt == "mapped" else "")}
+            "sure": next((x[5] for x in R.FORMATS if x[0] == fmt), "You named the columns, so check the sample rows." if fmt in ("mapped", "mapped_trades") else ""), "mapping": res["mapping"], "guess": None}
+    if fmt in ("mapped", "mapped_trades"):
+        base["guess"] = {"fields": R.MAP_FIELDS, "columns": res["columns"]}
     if fmt == "robinhood":
         base["notes"].append("Futures and crypto are not in Robinhood's report.")
     if not fmt:
@@ -240,8 +242,8 @@ def check(a):
             base["problems"] = ["This does not look like a table of trades. Export as CSV from your broker. " + HOW]
         else:
             base["notes"].append(HOW)
-            base["questions"] = [{"id": "mapping", "text": "This file was not recognised. Say which column is which. It will be remembered.",
-                                  "fields": R.MAP_FIELDS, "columns": res["columns"], "default": R.guess_columns(res["columns"])}]
+            base["questions"] = [{"id": "mapping", "text": "Which column is which? You say it once, then it is remembered.",
+                                  "fields": R.MAP_FIELDS, "columns": res["columns"], "default": res["guess"]}]
         return base, None
     given = dict(answers.get("mult") or {}) if isinstance(answers.get("mult"), dict) else {}
     fills, extra = R.finish(res, dict(answers, mult={**points, **given}))
@@ -258,7 +260,7 @@ def check(a):
     if fills and fmt != "robinhood" and all(f["fee"] is None for f in fills):
         base["notes"].append("This file has no charges. Set a fee per contract on the account to see results after costs.")
     names = sorted({f["acct"] for f in fills if f["acct"]})
-    where = targets(a, answers, names, R.LABEL[fmt] if fmt != "mapped" else "My account", known, accounts)
+    where = targets(a, answers, names, R.LABEL[fmt] if fmt not in ("mapped", "mapped_trades") else "My account", known, accounts)
     split = None not in where
     parts = {}
     for f in fills:
@@ -328,6 +330,8 @@ def add_fills(con, account, import_id, fills, fmt, tz):
         key = (f"b|{f['bid']}" if f["bid"] else f"t|{f['wall'][:19]}") + f"|{f['sym']}|{f['side']}|{f['price']:g}"
         have[key] = have.get(key, 0) + 1
         zone = None if f["zone"] is None else str(f["zone"])
+        if f.get("say"):  # what another journal or spreadsheet already had to say about this trade
+            con.execute("INSERT OR IGNORE INTO tags VALUES(?,?,?)", (f"{account}:{key}|#{have[key]}", account, json.dumps(f["say"])))
         con.execute("INSERT INTO fills(account,import,fp,bid,ts,wall,zone,date_only,sym,root,kind,label,expiry,mult,side,qty,price,fee,oc,grp,fmt,added,how) "
                     "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (account, import_id, f"{key}|#{have[key]}", f["bid"], stamp(f, zone, tz), f["wall"], zone, int(f["date_only"]), f["sym"], f["root"], f["kind"],
@@ -481,11 +485,16 @@ def now_ny():
     return C.ny(time.time()).replace(tzinfo=None, microsecond=0).isoformat()
 
 
-def trade_add(a):
+def typed_trade(a, was=None):
+    """What was typed in for one trade, checked: symbol, side, size, prices, times and charges. was: the trade as it stands, when one is changed."""
+    now = now_ny()
     raw = text_(a.get("symbol"), 40).upper()
-    sym = R.parse_symbol(raw, "fut" if raw in R.POINT else None, C.ny(time.time()).year)
-    if not sym:
-        bad("Type a symbol, for example MNQ, ESH7, AAPL or SPY 3/19/2027 Call $500.")
+    if was and not raw:
+        sym = {k: was["in"][k] for k in ("sym", "root", "kind", "label", "expiry", "mult")}
+    else:
+        sym = R.parse_symbol(raw, "fut" if raw in R.POINT else None, C.ny(time.time()).year)
+        if not sym:
+            bad("Type a symbol, for example MNQ, ESH7, AAPL or SPY 3/19/2027 Call $500.")
     side = {"long": 1, "short": -1}.get(str(a.get("side", "")).lower())
     if not side:
         bad("Was it long (bought first) or short (sold first)?")
@@ -495,17 +504,31 @@ def trade_add(a):
     exit_ = None if a.get("exit") in (None, "") else number(a.get("exit"), "Exit price", None if fut else -1)
     fee = None if a.get("fee") in (None, "") else number(a.get("fee"), "Fee")
     given = a.get("time") or a.get("date")
-    now = now_ny()
     w1, d1 = when_(given, now)
     w2, d2 = when_(a.get("exit_time"), w1 if given else now)
     d2 = d2 if a.get("exit_time") else d1
+    if exit_ is not None and d1 != d2:  # a time for one half only
+        if d2 and w2[:10] == w1[:10]:
+            w2, d2 = w1, d1  # in at 9:41, out some time that day: the way in keeps its time, how long it lasted stays unknown
+        else:
+            d1 = d2 = 1
     if exit_ is not None and w2 < w1:
         bad("The exit is before the entry.")
+    return {"sym": sym, "side": side, "qty": qty, "entry": entry, "exit": exit_, "fee": fee, "in": (w1, d1), "out": (w2, d2), "given": given}
+
+
+def point_value(con, sym):
+    own = C.kv(con, "point_values", {}).get(sym["root"])
+    sym["mult"] = own if sym["kind"] == "fut" and own else sym["mult"]
+    if not sym["mult"]:
+        bad(f"Set the point value of {sym['root']} in settings first.")
+
+
+def trade_add(a):
+    x, new = typed_trade(a), written(a)
     with C.writing() as con:
-        own = C.kv(con, "point_values", {}).get(sym["root"])
-        sym["mult"] = own if fut and own else sym["mult"]
-        if not sym["mult"]:
-            bad(f"Set the point value of {sym['root']} in settings first.")
+        sym = x["sym"]
+        point_value(con, sym)
         if a.get("account") is None:
             r = con.execute("SELECT * FROM accounts WHERE paper=0 ORDER BY id").fetchone()
             account = r["id"] if r else new_account(con, "My account", C.NY.key)
@@ -514,21 +537,54 @@ def trade_add(a):
             if acc["paper"]:
                 bad("The paper account fills itself. Pick another account.")
             account = acc["id"]
-        sig = json.dumps([account, sym["sym"], side, qty, entry, exit_, given])
+        sig = json.dumps([account, sym["sym"], x["side"], x["qty"], x["entry"], x["exit"], x["given"]])
         last = C.kv(con, "last_add", {})
         if not a.get("key") and last.get("sig") == sig and time.time() - last.get("at", 0) < 10:
             return {"msg": "That trade was already added.", "id": last["id"]}
         room(con, 2)
         grp = "hand-" + secrets.token_hex(8)
-        half = None if fee is None else (fee if exit_ is None else fee / 2)
-        rows = [hand_fill(sym, side, qty, entry, w1, d1, half, "O", grp)]
-        if exit_ is not None:
-            rows.append(hand_fill(sym, -side, qty, exit_, w2, d2, half, "C", grp))
-        add_fills(con, account, None, rows, "manual", C.NY.key)
+        add_fills(con, account, None, typed_fills(x, grp), "manual", C.NY.key)
         C.rebuild(con, account)
         tid = con.execute("SELECT MIN(id) i FROM fills WHERE account=? AND grp=?", (account, grp)).fetchone()["i"]
+        if new:
+            put(con, tid, new)
         C.kv_set(con, "last_add", {"sig": sig, "at": time.time(), "id": tid})
     return {"msg": "Trade added.", "id": tid}
+
+
+def typed_fills(x, grp):
+    half = None if x["fee"] is None else (x["fee"] if x["exit"] is None else x["fee"] / 2)
+    rows = [hand_fill(x["sym"], x["side"], x["qty"], x["entry"], *x["in"], half, "O", grp)]
+    if x["exit"] is not None:
+        rows.append(hand_fill(x["sym"], -x["side"], x["qty"], x["exit"], *x["out"], half, "C", grp))
+    return rows
+
+
+def trade_edit(a):
+    """Put a typo right in a trade that was typed in. What was written about it stays: the first fill keeps its name."""
+    new = written(a)
+    with C.writing() as con:
+        t = one_trade(con, a.get("id"))
+        old = [dict(con.execute("SELECT * FROM fills WHERE id=?", (x[0],)).fetchone()) for x in t["fills"]]
+        if len(old) > 2 or any(r["fmt"] != "manual" for r in old):
+            bad("Only trades written down by hand can be changed.")
+        x = typed_trade(a, {"in": old[0]})
+        point_value(con, x["sym"])
+        rows = typed_fills(x, old[0]["grp"])
+        if len(rows) > len(old):
+            room(con, 1)
+        for r, f in zip(old, rows):
+            con.execute("UPDATE fills SET ts=?,wall=?,zone=?,date_only=?,sym=?,root=?,kind=?,label=?,expiry=?,mult=?,side=?,qty=?,price=?,fee=? WHERE id=?",
+                        (stamp(f, C.NY.key, C.NY.key), f["wall"], C.NY.key, int(f["date_only"]), f["sym"], f["root"], f["kind"], f["label"], f.get("expiry"), f["mult"],
+                         f["side"], f["qty"], f["price"], f["fee"], r["id"]))
+        if len(rows) > len(old):
+            add_fills(con, t["account_id"], None, rows[1:], "manual", C.NY.key)
+        elif len(rows) < len(old):
+            con.execute("DELETE FROM fills WHERE id=?", (old[1]["id"],))
+        C.rebuild(con, t["account_id"])
+        if new:
+            put(con, t["id"], new)
+    return {"msg": "Changed.", "id": t["id"]}
 
 
 def one_trade(con, tid):
@@ -663,51 +719,73 @@ def paper_command(a):
 
 
 # ------------------------------------------------------------------ what the person adds
+def written(a):
+    """The words and taps that belong to a trade, checked. Only what was sent is in the answer."""
+    new = {}
+    if "setup" in a:
+        new["setup"] = text_(a["setup"], 40) or None
+    if "grade" in a:
+        new["grade"] = text_(a["grade"], 2).upper() or None
+        if new["grade"] and new["grade"] not in C.GRADES:
+            bad("A grade is A+, A, B or C.")
+    for k, n, words in (("mistakes", 12, "mistakes"), ("feel", 8, "feelings")):
+        if k in a:
+            if not isinstance(a[k], list) or len(a[k]) > n:
+                bad(f"Pick up to {n} {words}.")
+            new[k] = [m for m in dict.fromkeys(text_(m, 40) for m in a[k]) if m]
+    if "plan" in a:
+        new["plan"] = text_(a["plan"], 10) or None
+        if new["plan"] and new["plan"] not in C.PLANS:
+            bad("A trade is the plan, your discretion or impulse.")
+    for k, what, low in (("stop", "Stop price", None), ("risk", "Risk in dollars", 0), ("target", "Target price", None)):
+        if k in a:
+            new[k] = None if a[k] in (None, "") else number(a[k], what, low)
+    for k, what in (("down", "How far down you were"), ("up", "How far up you were")):
+        if k in a:  # dollars; somebody may well type the minus
+            new[k] = None if a[k] in (None, "") else abs(number(a[k], what))
+    for k in ("why", "note"):
+        if k in a:
+            new[k] = str(a[k] or "").strip()[:C.MAX_STORY]
+    if "link" in a:
+        new["link"] = str(a["link"] or "").strip() or None
+        if new["link"] and not re.fullmatch(r"https?://[A-Za-z0-9.-]+\.[A-Za-z]{2,}(?::\d+)?(?:[/?#][^\s\"'<>\\]*)?", new["link"][:401]):
+            bad("Paste the whole link to your picture. It starts with https://")
+    return new
+
+
+def put(con, tid, new, explain=None):
+    """Write it on the trade, and on the same trade in other accounts. Returns the trades it went on."""
+    if C.path().stat().st_size > C.MAX_FILE:
+        bad("Your journal is full. Delete an account you do not need any more.")
+    now, t = time.time(), find(C.load(con, no_news), tid)
+    for x in t["_g"]:
+        r = con.execute("SELECT account,fp FROM fills WHERE id=?", (x["id"],)).fetchone()
+        data = {k: x[k] for k in ("setup", "grade", "mistakes", "stop", "risk", "explain") + C.STORY}
+        late = set(x["changed_later"])
+        done = x["exit_ts"]
+        for k in ("setup", "grade", "stop", "risk"):
+            if k in new and new[k] != x[k] and done is not None:
+                had = x[k] not in (None, "")
+                # changing an old answer a day after the trade, or first giving one a day after it came in
+                if now - (done if had else max(done, x["added"])) > 86400:
+                    late.add(k)
+        data.update(new)
+        if explain:
+            data["explain"] = {**(x["explain"] or {}), **{k: str(v).strip()[:C.MAX_NOTE] for k, v in explain.items() if k in C.RULES}}
+        data["late"] = sorted(late)
+        con.execute("INSERT OR REPLACE INTO tags VALUES(?,?,?)", (f"{r['account']}:{r['fp']}", x["account_id"], json.dumps(data)))
+    used = {k: new[k] for k in ("setup", "grade", "mistakes") if k in new}
+    if used:
+        C.kv_set(con, "last_used", {**C.kv(con, "last_used", {}), **used})
+
+
 def tag(a):
+    new = written(a)
     with C.writing() as con:
         tid = ident(a.get("id"))
-        t = find(C.load(con, no_news), tid)
         if a.get("last"):
-            last = C.kv(con, "last_used") or bad("Nothing to repeat yet. Tag one trade first.")
-            a = dict(a, **last)
-        new = {}
-        if "setup" in a:
-            new["setup"] = text_(a["setup"], 40) or None
-        if "grade" in a:
-            new["grade"] = text_(a["grade"], 2).upper() or None
-            if new["grade"] and new["grade"] not in C.GRADES:
-                bad("A grade is A+, A, B or C.")
-        if "mistakes" in a:
-            if not isinstance(a["mistakes"], list) or len(a["mistakes"]) > 12:
-                bad("Pick up to 12 mistakes.")
-            new["mistakes"] = [m for m in dict.fromkeys(text_(m, 40) for m in a["mistakes"]) if m]
-        if "stop" in a:
-            new["stop"] = None if a["stop"] in (None, "") else number(a["stop"], "Stop price")
-        if "risk" in a:
-            new["risk"] = None if a["risk"] in (None, "") else number(a["risk"], "Risk in dollars", 0)
-        if "note" in a:
-            new["note"] = str(a["note"] or "").strip()[:C.MAX_NOTE]
-        explain = a.get("explain") if isinstance(a.get("explain"), dict) else {}
-        now = time.time()
-        for x in t["_g"]:
-            r = con.execute("SELECT account,fp FROM fills WHERE id=?", (x["id"],)).fetchone()
-            data = {k: x[k] for k in ("setup", "grade", "mistakes", "stop", "risk", "note", "explain")}
-            late = set(x["changed_later"])
-            done = x["exit_ts"]
-            for k in ("setup", "grade", "stop", "risk"):
-                if k in new and new[k] != x[k] and done is not None:
-                    had = x[k] not in (None, "")
-                    # changing an old answer a day after the trade, or first giving one a day after it came in
-                    if now - (done if had else max(done, x["added"])) > 86400:
-                        late.add(k)
-            data.update(new)
-            if explain:
-                data["explain"] = {**(x["explain"] or {}), **{k: str(v).strip()[:C.MAX_NOTE] for k, v in explain.items() if k in C.RULES}}
-            data["late"] = sorted(late)
-            con.execute("INSERT OR REPLACE INTO tags VALUES(?,?,?)", (f"{r['account']}:{r['fp']}", x["account_id"], json.dumps(data)))
-        used = {k: new[k] for k in ("setup", "grade", "mistakes") if k in new}
-        if used and not a.get("last"):
-            C.kv_set(con, "last_used", {**C.kv(con, "last_used", {}), **used})
+            new = {**new, **(C.kv(con, "last_used") or bad("Nothing to repeat yet. Tag one trade first."))}
+        put(con, tid, new, a.get("explain") if isinstance(a.get("explain"), dict) else None)
         return {"msg": "Saved.", "trade": C.shown(find(C.load(con), tid))}
 
 
@@ -773,8 +851,10 @@ def rule_save(a):
 
 
 def day_note(a):
-    day, text = day_(a.get("day")), str(a.get("text") or "").strip()[:C.MAX_NOTE]
+    day, text = day_(a.get("day")), str(a.get("text") or "").strip()[:C.MAX_STORY]
     with C.writing() as con:
+        if text and C.path().stat().st_size > C.MAX_FILE:
+            bad("Your journal is full. Delete an account you do not need any more.")
         if not text:
             con.execute("DELETE FROM notes WHERE day=?", (day,))
         else:
@@ -786,7 +866,7 @@ def day_note(a):
 
 def lists_save(a):
     with C.writing() as con:
-        for k in ("setups", "mistakes"):
+        for k in ("setups", "mistakes", "feelings"):
             if k in a:
                 if not isinstance(a[k], list):
                     bad("That list did not arrive.")
@@ -844,12 +924,12 @@ def to_csv(head, rows):
 def export(con, trades):
     names = {r["id"]: r["name"] for r in con.execute("SELECT id,name FROM accounts")}
     cols = ["id", "account", "symbol", "kind", "side", "qty", "entry_time", "exit_time", "day", "entry", "exit", "points", "gross", "fees", "net", "open",
-            "held_min", "under", "exp", "strike", "cp", "dte", "ended", "legs", "setup", "grade", "mistakes", "stop", "risk_dollars", "r", "note", "verdict",
-            "broken_rules", "explanations", "changed_later"]
+            "held_min", "under", "exp", "strike", "cp", "dte", "ended", "legs", "setup", "decided", "feelings", "grade", "mistakes", "why", "note", "stop", "target", "risk_dollars", "r",
+            "down_at_worst", "up_at_best", "link", "verdict", "broken_rules", "explanations", "changed_later"]
     rows = []
     for t in trades:
         s = C.shown(t)
-        s.update(mistakes="; ".join(t["mistakes"]), changed_later="; ".join(t["changed_later"]), broken_rules="; ".join(b["text"] for b in t["broken"]),
+        s.update(decided=C.PLANS.get(t["plan"]), feelings="; ".join(t["feel"]), down_at_worst=t["down"], up_at_best=t["up"], mistakes="; ".join(t["mistakes"]), changed_later="; ".join(t["changed_later"]), broken_rules="; ".join(b["text"] for b in t["broken"]),
                  explanations="; ".join(b["explain"] for b in t["broken"] if b["explain"]),
                  legs="; ".join(f"{x['side']} {x['qty']:g} {x['symbol']} net {x['net']}" for x in s["legs"] or []))
         rows.append([s[c] for c in cols])
@@ -911,7 +991,7 @@ def view(name, a):
                  "skipped": r["skipped"], "undone": bool(r["undone"])} for r in con.execute("SELECT * FROM imports ORDER BY id DESC LIMIT 100")]}
         if name == "settings":
             return {"link_copies": C.kv(con, "link_copies", True), **lists(con), "point_values": C.kv(con, "point_values", {}), "timezones": TIMEZONES,
-                    "limits": {"fills": C.MAX_FILLS, "accounts": C.MAX_ACCOUNTS, "note": C.MAX_NOTE, "file": R.MAX_TEXT}}
+                    "limits": {"fills": C.MAX_FILLS, "accounts": C.MAX_ACCOUNTS, "note": C.MAX_NOTE, "story": C.MAX_STORY, "file": R.MAX_TEXT}}
         news = C.news_book()
         everything = C.load(con, news)
         if name == "rules":
@@ -919,7 +999,7 @@ def view(name, a):
             return {"rules": [{"id": k, "label": C.rule_label(k, json.loads(on[k]["params"]) if k in on else None), "hint": v[1], "on": k in on,
                                "params": json.loads(on[k]["params"]) if k in on else {},
                                "since": C.ny(on[k]["start"]).strftime("%Y-%m-%d") if k in on else None} for k, v in C.RULES.items()],
-                    "recent": [C.shown(t) for t in everything[::-1] if t["verdict"] == "broke"][:20], **lists(con)}
+                    "recent": [C.shown(t, True) for t in [t for t in everything[::-1] if t["verdict"] == "broke"][:20]], **lists(con)}
         if name == "trade":
             t = find(everything, ident(a.get("id")))
             label = {x[0]: C.leg_label(leg) for leg in t.get("legs") or [] for x in leg["fills"]}
@@ -933,8 +1013,11 @@ def view(name, a):
             net = round(sum(t["net"] for t in mine if not t["open"]), 2)
             if a.get("fold"):
                 mine = fold(mine)
-            return {"day": day, "note": r["text"] if r else "", "net": net, "total": len(mine), "trades": [C.shown(t) for t in mine[:300]],
+            return {"day": day, "note": r["text"] if r else "", "net": net, "total": len(mine), "trades": [C.shown(t, True) for t in mine[:300]],
                     "news": news(day), "lists": lists(con), "last_used": C.kv(con, "last_used")}
+        if name == "new":
+            seen = dict.fromkeys(t["root"] if t["kind"] == "fut" else t["sym"] for t in everything[::-1][:400] if t["kind"] != "opt")
+            return {"accounts": accounts_list(con, everything), "lists": lists(con), "recent": list(seen)[:6], "points": {**R.POINT, **C.kv(con, "point_values", {})}}
         trades = C.keep(everything, a)
         if name == "export":
             return {"files": export(con, trades)}
@@ -948,7 +1031,7 @@ def view(name, a):
             pages = max(1, math.ceil(len(trades) / per))
             page = max(1, min(pages, int(F.num(a.get("page")) or 1)))
             newest = trades[::-1]
-            return {"page": page, "pages": pages, "total": len(trades), "trades": [C.shown(t) for t in newest[(page - 1) * per:page * per]],
+            return {"page": page, "pages": pages, "total": len(trades), "trades": [C.shown(t, True) for t in newest[(page - 1) * per:page * per]],
                     "lists": lists(con), "last_used": C.kv(con, "last_used"), "symbols": sorted({t["root"] for t in everything})}
         us = C.units(trades)
         months = sorted({u["day"][:7] for u in us}, reverse=True)
@@ -989,12 +1072,13 @@ def view(name, a):
         return {"empty": not everything, "accounts": accounts_list(con, everything), "lists": lists(con), "last_used": C.kv(con, "last_used"),
                 "months": months, "from": lo or None, "to": hi or None, "period": period, "stats": numbers(con, us), "curve": C.curve(us)[-500:],
                 "costs": C.costs(us), "grid": C.grid(us), "setups": sorted(split["setup"], key=lambda g: -g["net"]), "weekday": split["weekday"],
-                "standouts": C.standouts(us), "recent": [C.shown(t) for t in every[::-1][:10]], "open": [C.shown(t) for t in every if t["open"]][-50:],
+                "feel": sorted((g for g in split["feel"] if g["name"] != C.NOT_SAID), key=lambda g: -g["net"]), "plan": [g for g in split["plan"] if g["name"] != C.NOT_SAID], "sat": C.sat(us),
+                "standouts": C.standouts(us), "recent": [C.shown(t, True) for t in every[::-1][:10]], "open": [C.shown(t, True) for t in [t for t in every if t["open"]][-50:]],
                 "to_tag": sum(1 for u in C.units(every) if not u["setup"])}
 
 
 COMMANDS = {"import_check": lambda a: check(a)[0], "import_confirm": import_confirm, "import_undo": import_undo, "account_save": account_save,
-            "account_delete": account_delete, "trade_add": trade_add, "trade_close": trade_close, "trade_delete": trade_delete, "legs": legs, "tag": tag,
+            "account_delete": account_delete, "trade_add": trade_add, "trade_edit": trade_edit, "trade_close": trade_close, "trade_delete": trade_delete, "legs": legs, "tag": tag,
             "rule_save": rule_save, "day_note": day_note, "lists_save": lists_save, "settings_save": settings_save, "delete_all": delete_all,
             "paper_sync": paper_command}
 
