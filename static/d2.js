@@ -43,7 +43,7 @@ const wait=h=>`<div class="waitx" style="height:${h}px"></div>`;
 const G={};{let g='';NAV.forEach(x=>{if(x.length===1){g=x[0];G[g]=[];}else G[g].push([x[0],x[1]]);});}
 G.Community=[['IDEAS','Ideas'],['LEADERS','Leaderboard'],['LEARN','Learning paths'],['LISTS','Shared watchlists']];
 G.Trade=[['PREP','Before the bell'],['SETUP','What happened next'],['PAPER','Paper account'],['RISK','Position size'],['OPT','Option calculator']];
-G.Journal=[['JOURNAL','Overview'],['JOURNAL DAYS','Days'],['JOURNAL REVIEW','Review'],['JOURNAL TRADES','All trades'],['JOURNAL RULES','My rules'],['JOURNAL IMPORT','Bring in trades']];   // one page with several views: the second word says which
+G.Journal=[['JOURNAL','Overview'],['JOURNAL NEW','New trade'],['JOURNAL DAYS','Days'],['JOURNAL REVIEW','Review'],['JOURNAL TRADES','All trades'],['JOURNAL RULES','My rules'],['JOURNAL IMPORT','Bring in trades']];   // one page with several views: the second word says which
 G.Portfolio=[['PORT','My portfolio'],['WL','Watchlists'],['ALRT','Alerts'],['BOND','Bond calculator']];
 const RAIL=['Home','Desk','Markets','Research','Trade','Journal','Macro','Community','Portfolio'],GOF={};Object.keys(G).forEach(g=>G[g].forEach(x=>GOF[x[0]]=g));
 const pageKey=p=>{if(!p)return '';const k=p.fn+' '+(p.a||'').trim().toUpperCase().split(/\s+/)[0];return GOF[k]?k:p.fn;};

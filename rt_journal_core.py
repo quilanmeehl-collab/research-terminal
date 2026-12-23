@@ -748,7 +748,7 @@ def cp_bucket(t):
 
 def shown(t, brief=False):
     """A trade as the page gets it. brief: for lists, where the first words of what was written are enough."""
-    out = {k: t[k] for k in ("id", "account_id", "account", "symbol", "root", "kind", "side", "qty", "entry", "exit", "entry_time", "exit_time", "day", "open",
+    out = {k: t[k] for k in ("id", "account_id", "account", "symbol", "root", "kind", "mult", "side", "qty", "entry", "exit", "entry_time", "exit_time", "day", "open",
                              "gross", "fees", "net", "points", "held_min", "fees_known", "date_only", "expired_open", "weekday", "time_of_day", "session",
                              "news", "nth", "since_last_min", "last_lost", "r", "risk_dollars", "setup", "grade", "mistakes", "stop", "risk", "note",
                              "changed_later", "verdict", "broken", "unchecked", "under", "exp", "strike", "cp", "dte", "ended", "manual") + STORY}

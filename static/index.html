@@ -799,7 +799,7 @@ function call(fn,body){body=body||{};const f=fn.toLowerCase();if(body.a)keepDrop
 const WAY={u:'',k:'',h:'',end:0,soon:0,ok:0,rest:0},LOST='RuntimeError: The connection was lost before the answer came, so this may or may not have gone through. Check before you try again.';
 let passP=null,knockP=null,leaving=false;
 // Pages on the server's own list of "only shows market data" change nothing, except the four where a word adds or removes something. All others might, as soon as there are words with it.
-const JSEES=/^(home|overview|days?|review|trades?|stats|rules|accounts|settings|import|import_check|export|bars)$/i;   // the journal's views: they only show
+const JSEES=/^(home|overview|new|days?|review|trades?|stats|rules|accounts|settings|import|import_check|export|bars)$/i;   // the journal's views: they only show
 const mayChange=(fn,b)=>{const f=fn.toUpperCase();if(f==='JOURNAL'&&JSEES.test(String(b.a||'').trim().split(/\s+/)[0]))return false;return !!(b.a||b.raw||b.text||b.do)&&(!FASTF.has(f)||DOES.test(f));};
 function wayTake(b){const d=b.direct,now=Date.now();delete b.direct;if(!d||d.u===location.origin){WAY.u=WAY.k='';return false;}
   Object.assign(WAY,{u:d.u,k:d.k,h:b.h,end:now+d.e*1000-60000,soon:now+d.e*900});return true;}

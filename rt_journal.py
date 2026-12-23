@@ -786,7 +786,9 @@ def tag(a):
         if a.get("last"):
             new = {**new, **(C.kv(con, "last_used") or bad("Nothing to repeat yet. Tag one trade first."))}
         put(con, tid, new, a.get("explain") if isinstance(a.get("explain"), dict) else None)
-        return {"msg": "Saved.", "trade": C.shown(find(C.load(con), tid))}
+        everything = C.load(con)
+        t = find(everything, tid)
+        return {"msg": "Saved.", "trade": C.shown(t), "checks": C.checks(t, everything)}
 
 
 def rule_save(a):
@@ -954,6 +956,11 @@ def accounts_list(con, everything):
             for r in con.execute("SELECT * FROM accounts ORDER BY id")]
 
 
+def points(con):
+    """Dollars a point for each future: what is known, and what the person said."""
+    return {**R.POINT, **C.kv(con, "point_values", {})}
+
+
 def fold(trades):
     """One row per decision: copies stand behind the first of them."""
     seen, out = set(), []
@@ -1003,7 +1010,7 @@ def view(name, a):
         if name == "trade":
             t = find(everything, ident(a.get("id")))
             label = {x[0]: C.leg_label(leg) for leg in t.get("legs") or [] for x in leg["fills"]}
-            return {"trade": C.shown(t), "lists": lists(con), "last_used": C.kv(con, "last_used"), "checks": C.checks(t, everything),
+            return {"trade": C.shown(t), "lists": lists(con), "last_used": C.kv(con, "last_used"), "checks": C.checks(t, everything), "points": points(con),
                     "fills": [{"time": C.ny(x[5]).strftime("%Y-%m-%d" if x[6] else "%Y-%m-%d %H:%M:%S"), "symbol": label.get(x[0], t["symbol"]),
                                "side": "buy" if x[1] > 0 else "sell", "qty": x[2], "price": x[3], "fee": x[4] if x[7] else None} for x in t["fills"]]}
         if name == "day":
@@ -1017,7 +1024,7 @@ def view(name, a):
                     "news": news(day), "lists": lists(con), "last_used": C.kv(con, "last_used")}
         if name == "new":
             seen = dict.fromkeys(t["root"] if t["kind"] == "fut" else t["sym"] for t in everything[::-1][:400] if t["kind"] != "opt")
-            return {"accounts": accounts_list(con, everything), "lists": lists(con), "recent": list(seen)[:6], "points": {**R.POINT, **C.kv(con, "point_values", {})}}
+            return {"accounts": accounts_list(con, everything), "lists": lists(con), "recent": list(seen)[:6], "points": points(con)}
         trades = C.keep(everything, a)
         if name == "export":
             return {"files": export(con, trades)}
@@ -1032,7 +1039,8 @@ def view(name, a):
             page = max(1, min(pages, int(F.num(a.get("page")) or 1)))
             newest = trades[::-1]
             return {"page": page, "pages": pages, "total": len(trades), "trades": [C.shown(t, True) for t in newest[(page - 1) * per:page * per]],
-                    "lists": lists(con), "last_used": C.kv(con, "last_used"), "symbols": sorted({t["root"] for t in everything})}
+                    "lists": lists(con), "last_used": C.kv(con, "last_used"), "symbols": sorted({t["root"] for t in everything}),
+                    "accounts": accounts_list(con, everything), "months": sorted({t["day"][:7] for t in everything}, reverse=True)}
         us = C.units(trades)
         months = sorted({u["day"][:7] for u in us}, reverse=True)
         this_month = C.ny(time.time()).strftime("%Y-%m")
@@ -1044,7 +1052,7 @@ def view(name, a):
                 if u["day"].startswith(month):
                     days.setdefault(u["day"], []).append(u)
             news = C.news_book()
-            return {"month": month, "months": months, "days": [
+            return {"month": month, "months": months, "accounts": accounts_list(con, everything), "days": [
                 {"day": d, "net": round(sum(u["net"] for u in g), 2), "trades": len(g), "wins": sum(u["net"] > 0.005 for u in g),
                  "broke": sum(u["verdict"] == "broke" for u in g), "note": d in notes, "news": news(d)["events"]} for d, g in sorted(days.items())]}
         if name == "stats":
