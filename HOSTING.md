@@ -115,6 +115,8 @@ asked once to confirm they are 18 or older. Without a key none of it exists.
   copy nearest the visitor. Prices, accounts and trades are never kept there. `RT_EDGE_CACHE=off` turns this off.
 - Vercel's free plan includes 1,000,000 requests and 100 GB a month and pauses the project when either runs out, so watch the Usage page before
   promoting the site to a big group. `DIRECT_URL` (above) takes most requests off Vercel. Tailscale Funnel has a bandwidth limit of its own that cannot be raised.
+- Everything a member saves is in `data/users/<their number>/` and shown to nobody else. `data/paper_share.json` lists who put their paper account on the leaderboard; not in it means private.
+  Keep the folder to yourself: `chmod 700 data`.
 - `data/hot/` and `data/cache/` hold shared copies of public market data so pages open quickly. They rebuild themselves: leave them out of backups.
 - Optional Supabase sign-in (email + password with email reset): `RT_LOGIN=supabase`, `SUPABASE_URL`, `SUPABASE_KEY` (the publishable key). In Supabase set Site URL to your address and add `https://YOUR-ADDRESS/login` to Redirect URLs.
 - `RT_LOGIN=` (empty) means no sign-in: an account lives in the browser that made it. Clearing cookies loses access unless the person saved their private link.
