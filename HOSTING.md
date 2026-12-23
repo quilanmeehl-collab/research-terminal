@@ -96,6 +96,15 @@ cd ~/research-terminal && git pull && .venv/bin/pip install -r requirements.txt 
 
 User data lives in `data/users/` and is never touched by an update. Back that folder up.
 
+After an update, `.venv/bin/python tools/pagecheck.py` opens the newest pages once with real data and says what came back. It only reads.
+
+## AI reader (optional)
+
+Put `ANTHROPIC_API_KEY` in `settings.txt` and restart: Claude then reads filings and earnings releases in plain words, once per filing for everybody. Only the
+background process calls it. `RT_AI_DAY` and `RT_AI_BUDGET` are the most it may spend in a day and a month, in US dollars (6 and 75 if you leave them out).
+At first only the accounts in `RT_ADMIN` see it. Their page `AIDESK` shows costs, the queue and every result, and has the switch that opens it to members, who are
+asked once to confirm they are 18 or older. Without a key none of it exists.
+
 ## Limits to know about
 
 - Prices come from Yahoo Finance through yfinance, which is meant for personal use. A shared server can be
