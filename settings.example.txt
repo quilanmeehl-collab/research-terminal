@@ -18,6 +18,9 @@ NTFY_TOPIC=
 RT_MODE=
 # The public https address people open, no slash at the end, for example https://terminal.example.com
 PUBLIC_URL=
+# Optional, for a site behind Vercel: this server's own https address, no slash at the end (tailscale funnel status shows it). People keep opening
+# PUBLIC_URL, but the page fetches its data straight from here, so it does not count against Vercel's monthly requests. Empty = everything goes through PUBLIC_URL.
+DIRECT_URL=
 # Sign-in, pick one:
 #   RT_LOGIN=local     username + password accounts stored on this server (recommended, nothing else to set up).
 #   RT_LOGIN=supabase  email + password accounts through a free Supabase project, fill in the two SUPABASE lines.

@@ -60,6 +60,34 @@ The app listens on 127.0.0.1:8765 only. Put the https front door on top of it:
 - Caddy: `YOUR-ADDRESS { reverse_proxy 127.0.0.1:8765 }`
 - Tailscale Funnel: `tailscale funnel --bg 8765` (check `tailscale funnel --help` for your version)
 
+## Behind Vercel: fetch data straight from the server (DIRECT_URL)
+
+Vercel counts every request it passes on, and an open chart asks about twice a minute. With `DIRECT_URL` set, people still open and sign in at
+`PUBLIC_URL`, but the page then fetches its data straight from the server's own address. Vercel only sees the page, sign-in, settings and the first few
+requests of each visit.
+
+1. Find the server's own address: `tailscale funnel status` (the `https://...ts.net` line that says "Funnel on"). It is the same one that stands in Vercel's `vercel.json`.
+   With Caddy it is the address in your Caddyfile.
+2. Add it to `settings.txt`, without a slash at the end, and restart: `DIRECT_URL=https://YOUR-SERVER.YOUR-TAILNET.ts.net`
+3. Check it from any computer (put in both addresses):
+
+```
+curl -si -H "Origin: https://YOUR-ADDRESS" -H "Content-Type: text/plain" -d "{}" https://YOUR-SERVER.YOUR-TAILNET.ts.net/api/fn/_line
+```
+
+Right is `401` together with `access-control-allow-origin: https://YOUR-ADDRESS` and `vary: Origin`. A `403` means the Origin is not the one in `PUBLIC_URL`.
+A `401` without the `access-control-allow-origin` line means `DIRECT_URL` is empty or not usable. The server says which when it starts.
+
+How it works: `/api/boot` gives a signed-in page a pass for 12 hours. The page keeps it in memory and sends it in the body of each request, never in an address.
+The pass is good for `/api/fn/` only, only by POST and only from `PUBLIC_URL`. It cannot sign anybody in, change a password, delete an account or fetch the data export.
+A new password, "Sign out everywhere else" or deleting the account ends it at once. Signing out only makes the browser forget it, like the cookie.
+If the direct address does not answer (some work and school networks block it), the page goes through `PUBLIC_URL` as before and tries again a few minutes later.
+To switch it off, empty the line and restart.
+
+Good to know: signed-in visitors can see the server's own address in their browser. Sign-in tries are therefore also counted by the address the server itself sees.
+If your own computer is in the same Tailscale network, that address leads there over Tailscale's private addresses, and Chrome may ask once whether the site
+may reach your local network. Visitors outside your Tailscale network are not asked.
+
 ## Updating
 
 ```
@@ -77,7 +105,7 @@ User data lives in `data/users/` and is never touched by an update. Back that fo
 - If Vercel sits in front of the server: the site's page is the same for everyone, so Vercel keeps a copy for a minute and answers from the
   copy nearest the visitor. Prices, accounts and trades are never kept there. `RT_EDGE_CACHE=off` turns this off.
 - Vercel's free plan includes 1,000,000 requests and 100 GB a month and pauses the project when either runs out, so watch the Usage page before
-  promoting the site to a big group. Tailscale Funnel has a bandwidth limit of its own that cannot be raised.
+  promoting the site to a big group. `DIRECT_URL` (above) takes most requests off Vercel. Tailscale Funnel has a bandwidth limit of its own that cannot be raised.
 - `data/hot/` and `data/cache/` hold shared copies of public market data so pages open quickly. They rebuild themselves: leave them out of backups.
 - Optional Supabase sign-in (email + password with email reset): `RT_LOGIN=supabase`, `SUPABASE_URL`, `SUPABASE_KEY` (the publishable key). In Supabase set Site URL to your address and add `https://YOUR-ADDRESS/login` to Redirect URLs.
 - `RT_LOGIN=` (empty) means no sign-in: an account lives in the browser that made it. Clearing cookies loses access unless the person saved their private link.
