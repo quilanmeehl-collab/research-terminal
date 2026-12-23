@@ -10,6 +10,7 @@ import requests
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, HTMLResponse, RedirectResponse, Response
 from starlette.concurrency import run_in_threadpool
+from starlette.requests import ClientDisconnect
 
 import rt_config
 import rt_state as S
@@ -33,6 +34,20 @@ COOKIE, MAX_AGE = "rt_s", 30 * 86400
 HITS = collections.defaultdict(collections.deque)
 
 
+def _origin(u):
+    """https://name[:port] written the way browsers write it in the Origin header, or "" if it is anything else.
+    Plain http only on this computer, for tests: anywhere else a pass could be read on its way."""
+    m = re.fullmatch(r"(https://[a-z0-9][a-z0-9.-]*|http://(?:127\.0\.0\.1|localhost))(:\d{1,5})?/?", u.strip().lower())
+    return "" if not m else m[1] + ("" if (m[1][:5], m[2]) in (("https", ":443"), ("http:", ":80")) else m[2] or "")
+
+
+# The direct way: people open PUBLIC_URL (Vercel, which counts every request), and their page fetches its data straight from this server's own
+# address, DIRECT_URL. Empty or not usable: everything goes through PUBLIC_URL, as before. SITE is the only website that may use it.
+SITE, DIRECT = _origin(PUBLIC_URL), _origin(os.environ.get("DIRECT_URL", ""))
+if not (HOSTED and SITE) or SITE == DIRECT:
+    DIRECT = ""
+
+
 def _key():
     f = ROOT / "data" / "session.key"
     if not f.exists():
@@ -41,17 +56,25 @@ def _key():
     return f.read_text(encoding="utf-8").strip().encode()
 
 
+def _signed(d, key):
+    body = base64.urlsafe_b64encode(json.dumps(d).encode()).decode()
+    return body + "." + hmac.new(key, body.encode(), hashlib.sha256).hexdigest()
+
+
 def make_session(uid, name, v=0):
-    body = base64.urlsafe_b64encode(json.dumps({"u": uid, "n": name[:40], "e": int(time.time()) + MAX_AGE, "v": v}).encode()).decode()
-    return body + "." + hmac.new(_key(), body.encode(), hashlib.sha256).hexdigest()
+    return _signed({"u": uid, "n": name[:40], "e": int(time.time()) + MAX_AGE, "v": v}, _key())
 
 
 def read_session(request):
-    raw = request.cookies.get(COOKIE, "")
+    return _read_signed(request.cookies.get(COOKIE, ""), _key())
+
+
+def _read_signed(raw, key):
+    """Who a cookie or a pass belongs to, or None. Both are checked here, so whatever ends the one ends the other at the same moment."""
     body, _, sig = raw.rpartition(".")
-    if not body or not hmac.compare_digest(sig, hmac.new(_key(), body.encode(), hashlib.sha256).hexdigest()):
-        return None
     try:
+        if not body or not hmac.compare_digest(sig, hmac.new(key, body.encode(), hashlib.sha256).hexdigest()):
+            return None
         d = json.loads(base64.urlsafe_b64decode(body.encode()))
         if d["e"] < time.time() or not re.fullmatch(r"[a-z0-9]{2,40}", d["u"]):
             return None
@@ -66,6 +89,28 @@ def read_session(request):
         return None
 
 
+# The pass for the direct way. It is signed with a key of its own, made from ours for this one purpose, so a pass is never a cookie and a cookie never a pass.
+PASS_AGE = 12 * 3600
+
+
+def _pass_key():
+    return hmac.new(_key(), b"pass for the direct way", hashlib.sha256).digest()
+
+
+def make_pass(sess):
+    """What the page needs to come the direct way: the address, the pass, and how many seconds it lasts. Never longer than the sign-in it is made from."""
+    now = int(time.time())
+    left = min(PASS_AGE, int(sess["e"]) - now)
+    if left < 600:
+        return None  # the sign-in is about to end: not worth it
+    return {"u": DIRECT, "k": _signed({"k": "pass", "u": sess["u"], "v": sess.get("v", 0), "e": now + left}, _pass_key()), "e": left}
+
+
+def read_pass(raw):
+    d = _read_signed(raw, _pass_key())
+    return d if d and d.get("k") == "pass" else None
+
+
 def allow(uid, limit=None, window=60):
     q, now = HITS[uid], time.time()
     if len(HITS) > 20000:
@@ -78,6 +123,10 @@ def allow(uid, limit=None, window=60):
         return False
     q.append(now)
     return True
+
+
+def _too_fast(sess, ip):
+    return not allow(sess["u"]) or (OPEN_LOGIN and not allow("ip:" + ip[:60], RATE * 3))
 
 
 def signed_in(uid, name, v=0):
@@ -100,18 +149,60 @@ def signed_in(uid, name, v=0):
 OPEN_PATHS = ("/login", "/auth/", "/manifest.json", "/icon-", "/apple-touch-icon", "/favicon", "/d2.js", "/d2.css", "/x/", "/inter.woff2", "/api/discord/interactions")
 
 
+def _body_limit(path):
+    return 4_000_000 if path == "/api/share/discord" else 3_000_000 if path == "/api/fn/journal" else 64_000  # broker files are long
+
+
+def _too_long(request, path):
+    try:
+        return int(request.headers.get("content-length") or 0) > _body_limit(path)
+    except ValueError:
+        return False
+
+
+def _guard(resp):
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    return resp
+
+
+TOO_LONG, SIGN_IN = {"error": "That is too much text to send at once."}, {"error": "Please sign in again.", "login": True}
+SLOW_DOWN = {"error": "ValueError: Slow down a little. Too many requests in the last minute, try again shortly."}
+
+
+def _is_direct(request, path):
+    """Did this come the direct way? Our own page asks with plain text there (browsers then skip the extra OPTIONS request) and with JSON on the usual way."""
+    return bool(DIRECT) and path.startswith("/api/fn/") and (
+        request.method == "OPTIONS" or (request.method == "POST" and request.headers.get("content-type", "").lower().startswith("text/plain")))
+
+
+async def direct_gate(request, call_next, path):
+    """The door for the direct way. Only our own website gets past it (browsers write the Origin line themselves, a page cannot change it).
+    Cookies are not looked at. Who is asking comes from the pass in the body, and fn() checks that before any page runs."""
+    if request.headers.get("origin", "") != SITE:
+        return _guard(JSONResponse({"error": "This address only answers its own website."}, status_code=403, headers={"Vary": "Origin"}))
+    if request.method == "OPTIONS":
+        resp = Response(status_code=204, headers={"Access-Control-Allow-Methods": "POST", "Access-Control-Allow-Headers": "Content-Type", "Access-Control-Max-Age": "86400"})
+    elif _too_long(request, path):
+        resp = JSONResponse(TOO_LONG, status_code=413)
+    else:
+        request.state.user, request.state.direct = None, True
+        resp = await call_next(request)
+    resp.headers["Access-Control-Allow-Origin"] = SITE
+    resp.headers.add_vary_header("Origin")
+    return _guard(resp)
+
+
 @app.middleware("http")
 async def gate(request: Request, call_next):
     if not HOSTED:
         return await call_next(request)
-    path = request.url.path
-    if request.method == "POST":
-        try:
-            cl = int(request.headers.get("content-length") or 0)
-        except ValueError:
-            cl = 0
-        if cl > (4_000_000 if path == "/api/share/discord" else 3_000_000 if path == "/api/fn/journal" else 64_000):  # broker files are long
-            return JSONResponse({"error": "That is too much text to send at once."}, status_code=413)
+    path = request.scope["path"]  # the one the routes go by. request.url also has the Host line in it, and a visitor can write anything there
+    if _is_direct(request, path):
+        return await direct_gate(request, call_next, path)
+    if request.method == "POST" and _too_long(request, path):
+        return JSONResponse(TOO_LONG, status_code=413)
     sess = read_session(request)
     fresh = None
     if sess is None and OPEN_LOGIN and request.method == "GET" and not path.startswith("/api/") and not path.startswith(OPEN_PATHS):
@@ -121,23 +212,40 @@ async def gate(request: Request, call_next):
     request.state.fresh = bool(fresh)
     if sess is None and not path.startswith(OPEN_PATHS):
         if path.startswith("/api/"):
-            return JSONResponse({"error": "Please sign in again.", "login": True}, status_code=401)
+            return JSONResponse(SIGN_IN, status_code=401)
         return RedirectResponse("/login", status_code=303)
     if sess and path.startswith("/api/fn/"):
         if request.method != "POST" and not path.endswith("/_help"):
             return JSONResponse({"error": "Use POST."}, status_code=405)
-        ip = _client_ip(request)
-        if not allow(sess["u"]) or (OPEN_LOGIN and not allow("ip:" + ip[:60], RATE * 3)):
-            return JSONResponse({"error": "ValueError: Slow down a little. Too many requests in the last minute, try again shortly."})
+        if _too_fast(sess, _client_ip(request)):
+            return JSONResponse(SLOW_DOWN)
     elif sess and path.startswith(("/api/prefs", "/api/boot", "/api/export", "/auth/account")) and not allow("x:" + sess["u"], 40):
         return JSONResponse({"error": "Slow down a little and try again in a minute."}, status_code=429)
-    resp = await call_next(request)
-    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
-    resp.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-    resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    resp = _guard(await call_next(request))
     if fresh:
         resp.set_cookie(COOKIE, make_session(fresh, ""), max_age=MAX_AGE, httponly=True, samesite="lax", secure=PUBLIC_URL.startswith("https"))
     return resp
+
+
+class CountBody:
+    """The size limit for senders who do not say how much is coming: count it on its way in and hang up when it is too much."""
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or not DIRECT:
+            return await self.app(scope, receive, send)
+        left = _body_limit(scope["path"])
+
+        async def counted():
+            nonlocal left
+            m = await receive() if left >= 0 else {"type": "http.disconnect"}
+            left -= len(m.get("body") or b"")
+            return m if left >= 0 else {"type": "http.disconnect"}
+        await self.app(scope, counted, send)
+
+
+app.add_middleware(CountBody)
 
 
 WRITE_FNS = {"NOTE", "SUPPORT", "ALRT", "PORT", "WL", "FOLLOW", "STORE", "PAPER", "FILTER", "DISCORD", "LINK"}
@@ -328,6 +436,11 @@ def _client_ip(request):
         v = request.headers.get(h, "").split(",")[0].strip()
         if v:
             return v[:60]
+    return _peer(request)
+
+
+def _peer(request):
+    """The address our own front door saw (Tailscale and Caddy write it themselves). For somebody who comes through Vercel that is one of Vercel's."""
     return (request.client.host if request.client else "?")[:60]
 
 
@@ -342,6 +455,10 @@ async def auth_local(action: str, request: Request):
     name = str(d.get("username", "")).strip().lower()
     pw = str(d.get("password", ""))
     ip = _client_ip(request)
+    # With DIRECT_URL this server's own address is easy to find. Whoever talks to it straight can write any address into the Vercel header _client_ip
+    # reads, so those are counted by the address they really come from too. Ten times as many, because many people share one of Vercel's.
+    if DIRECT and not allow("peer:" + _peer(request), AUTH_PER_IP * 10):
+        return JSONResponse({"error": "Too many tries. Wait a minute and try again."}, status_code=429)
     if action == "forgot":
         return await forgot_password(d, ip)
     if not allow("auth:" + ip, AUTH_PER_IP) or not allow("authu:" + name[:20], 12):
@@ -735,7 +852,7 @@ def export_data(request: Request):
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         if base is not None and base.exists():
             for f in base.rglob("*"):
-                if f.is_file() and f.name not in ("ntfy_topic.txt",):
+                if f.is_file() and f.name not in ("ntfy_topic.txt", "once.json"):
                     z.write(f, f.relative_to(base))
         elif not HOSTED:
             for n in ("portfolio.csv", "data/watchlist.json", "data/watchlists.json", "data/alerts.json", "data/screens.json"):
@@ -923,9 +1040,31 @@ def clean(o):
     return str(o)
 
 
+def _came_before(number):
+    """Has this very request been here already? When a connection drops before the answer, browsers quietly send a request again, also one that buys something,
+    and no page can stop them. So with the direct way on, everything that can change something brings a number of its own, and each number is taken once."""
+    with F.ulock("once"):
+        f = F.udir() / "once.json"
+        try:
+            seen = list(json.loads(f.read_text(encoding="utf-8")))
+        except Exception:
+            seen = []
+        if number in seen:
+            return True
+        F.wjson(f, (seen + [number])[-200:])
+    return False
+
+
 def dispatch(name, params, user=None):
     tok = S.USER.set(user)
     try:
+        number = params.pop("_once", None)
+        try:
+            again = bool(user and number) and _came_before(str(number)[:40])
+        except OSError:  # it cannot be written down (a full disk): carry on without it
+            again = False
+        if again:
+            return {"error": "ValueError: The connection dropped, so this arrived twice. It was only taken once. Check before you try again.", "lost": 1}
         return _dispatch(name, params)
     finally:
         S.USER.reset(tok)
@@ -1006,17 +1145,52 @@ def _zip_ok(request):
     return "gzip" in request.headers.get("accept-encoding", "").lower()
 
 
+PASS_FIRST, PASS_ROOM = re.compile(rb'\{"_pass":"([\w=.-]{40,700})"'), 1000
+
+
+async def _direct_ask(request):
+    """(who, what they ask) for a request that came the direct way. The pass is the first thing in the body and is checked before the rest is kept,
+    so somebody without one never gets more than one piece of text into this server's memory."""
+    buf, sess = bytearray(), None
+    async for part in request.stream():
+        if sess is None and len(buf) > PASS_ROOM:
+            continue  # no good pass where it belongs. Only listen to the end: a browser reads our answer after it has sent everything
+        buf += part
+        if sess is None:
+            m = PASS_FIRST.match(bytes(buf[:PASS_ROOM]))
+            sess = read_pass(m[1].decode("ascii")) if m else None
+    if sess is None:
+        return None, {}
+    d = json.loads(buf)
+    d.pop("_pass")
+    return sess, {k: v for k, v in d.items() if v is not None}
+
+
 @app.api_route("/api/fn/{name}", methods=["GET", "POST"])
 async def fn(name: str, request: Request):
-    params = dict(request.query_params)
-    if request.method == "POST":
+    if HOSTED and getattr(request.state, "direct", False):
         try:
-            body = await request.json()
-            if isinstance(body, dict):
-                params.update({k: v for k, v in body.items() if v is not None})
-        except Exception:
-            pass
-    sess = getattr(request.state, "user", None) if HOSTED else None
+            sess, params = await _direct_ask(request)
+        except ClientDisconnect:  # hung up, or CountBody stopped it
+            return JSONResponse(TOO_LONG, status_code=413)
+        except (ValueError, RecursionError):
+            return JSONResponse({"error": "ValueError: That did not arrive in one piece. Try again."}, status_code=400)
+        if sess and _too_fast(sess, _peer(request)):
+            return JSONResponse(SLOW_DOWN)
+        if sess and name == "_line":  # the page asks whether this way works, nothing else
+            return {"ok": 1}
+    else:
+        params = dict(request.query_params)
+        if request.method == "POST":
+            try:
+                body = await request.json()
+                if isinstance(body, dict):
+                    params.update({k: v for k, v in body.items() if v is not None})
+            except Exception:
+                pass
+        sess = getattr(request.state, "user", None) if HOSTED else None
+    if HOSTED and not sess:  # whatever happened at the door: without a person no page runs, or it would write into the folder everybody shares
+        return JSONResponse(SIGN_IN, status_code=401)
     u_, z_ = sess["u"] if sess else None, _zip_ok(request)
     raw, h_ = await run_in_threadpool(lambda: _packed(dispatch(name, params, u_), z_))
     return Response(raw, media_type="application/json", headers={"Cache-Control": "no-store", **h_})
@@ -1034,6 +1208,8 @@ def boot(request: Request, h: str = ""):
            "news": (getattr(F, "CHANGELOG", None) or [[""]])[0][0]}
     if h != hv:
         out["help"] = {**help_, "fast": sorted(x.upper() for x in getattr(F, "FAST_OK", ()))}
+    if DIRECT and sess.get("u"):
+        out["direct"] = make_pass(sess)
     raw, hd = _packed(out, _zip_ok(request))
     return Response(raw, media_type="application/json", headers={"Cache-Control": "no-store", **hd})
 
@@ -1182,6 +1358,7 @@ def preview(q: str = "", w: int = 390, h: int = 780):
 
 # bye(): not signed in, so go to the sign-in page. If the visitor keeps being sent back and forth (a page copy from before a settings
 # change, or a browser that refuses cookies), it asks the server itself, and after that it stops: one open tab must never circle forever.
+# Only a 401 from the site itself counts. One from the direct address just means the page needs a new pass (see WAY in index.html).
 HOSTED_JS = """<script>window.RT_HOSTED=true;window.RT_DISCORD=__DISCORD__;window.RT_OPEN=__OPEN__;window.RT_V="__V__";(function(){
 function bye(){if(window.RT_BYE)return;window.RT_BYE=1;try{localStorage.removeItem('rt_in');}catch(e){}
 var now=Date.now(),L=null;try{L=JSON.parse(sessionStorage.getItem('rt_bounce')||'[]');}catch(e){try{L=JSON.parse(window.name||'[]');}catch(x){}}
@@ -1189,7 +1366,7 @@ if(!Array.isArray(L))L=[];L=L.filter(function(x){return now-x<60000;});L.push(no
 if(L.length<3){location.href='/login';return;}if(L.length<5){location.replace('/?v='+now);return;}
 var show=function(){document.body.innerHTML='<div style="max-width:340px;margin:30vh auto 0;padding:0 20px;font:16px/1.5 system-ui,sans-serif;text-align:center;color:#ececec">You are not signed in, and opening the sign-in page did not work. Check that this browser allows cookies for this site.<br><br><a href="/login" style="color:#ffb000">Try again</a></div>';};
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',show);else show();}
-var f=window.fetch;window.fetch=async function(){var r=await f.apply(this,arguments);if(r.status===401)bye();return r;};document.addEventListener('DOMContentLoaded',function(){(window.RT_BOOT||Promise.resolve(null)).then(function(b){var n=(b&&b.name)||'',a=document.createElement('a');a.id='acct';a.href='/auth/logout';
+var f=window.fetch;window.fetch=async function(){var r=await f.apply(this,arguments);if(r.status===401&&(!r.url||r.url.indexOf(location.origin+'/')===0))bye();return r;};document.addEventListener('DOMContentLoaded',function(){(window.RT_BOOT||Promise.resolve(null)).then(function(b){var n=(b&&b.name)||'',a=document.createElement('a');a.id='acct';a.href='/auth/logout';
 a.textContent=n?n+' \u00b7 sign out':'Use on another device';if(!n)a.href='/auth/link';a.style.cssText='position:fixed;right:10px;bottom:6px;font:11px system-ui,sans-serif;color:#8a8f98;z-index:60;text-decoration:none;background:rgba(0,0,0,.45);padding:2px 6px;border-radius:4px';
 document.body.appendChild(a);});});})();</script>"""
 # The computer layout lives in its own files, so phones never download it. Their address carries a fingerprint of what is in them,
@@ -1295,6 +1472,8 @@ if __name__ == "__main__":
     host, port = os.environ.get("RT_HOST", "127.0.0.1").strip() or "127.0.0.1", int(os.environ.get("RT_PORT", "8765") or 8765)
     if HOSTED:
         print(f"Research Terminal (hosted mode) on http://{host}:{port}  public address: {PUBLIC_URL or 'PUBLIC_URL not set'}", flush=True)
+        if os.environ.get("DIRECT_URL", "").strip():
+            print(f"Data straight from: {DIRECT}" if DIRECT else "DIRECT_URL is not used: it has to look like https://name.example, without a path, and differ from PUBLIC_URL", flush=True)
     else:
         threading.Timer(2.5, lambda: webbrowser.open(f"http://127.0.0.1:{port}")).start()
         print(f"Research Terminal running at http://127.0.0.1:{port}  (close this window to stop)", flush=True)

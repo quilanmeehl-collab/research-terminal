@@ -778,13 +778,59 @@ function call(fn,body){body=body||{};const f=fn.toLowerCase();if(body.a)keepDrop
   if(f==='wl'&&body.a)return callNet(f,body).then(d=>{if(d&&!d.error&&d.quotes)keepSet('wl',d);return d;});
   if(body.a&&f!=='map'||!/^(quote|tape|today|home2|wl|mhub|cfeed|ptab|sheet|line|map|version|whatsnew)$/.test(f))return callNet(f,body);
   const k=f+JSON.stringify(body);let p=FLY.get(k);if(!p){p=callNet(f,body).finally(()=>FLY.delete(k));FLY.set(k,p);}return p;}
+// ---- The direct way. The site's address runs through Vercel, which passes every request on to the server, counts it, and stops the site after a million a month.
+// So once /api/boot has named the server's own address and given a pass (a signed note of who you are, good for 12 hours, kept in memory only), the page
+// asks the server straight. The page never depends on it: when that address does not answer, the same call goes through the site as before.
+// knock() asks it something that does nothing. Only an address that has answered is used, and one that has not is left alone for three minutes.
+//
+// What may be sent twice? Anything that only shows something. What can change something (an order, a note, a star) is sent again only when the first try
+// surely did nothing: the knock right before it got no answer, so it never left, or the server turned it away at the door (401, 403, 413), before any page
+// saw it. After a lost connection, a timeout or a broken answer nobody can know. Then it is not repeated, on either way, and you are told to check first.
+// Browsers have a habit of their own: when a connection drops before the answer, they may send the same request again without telling the page. That is what
+// _once is for: a number that goes with everything that can change something. The server takes each number only once.
+const WAY={u:'',k:'',h:'',end:0,soon:0,ok:0,rest:0},LOST='RuntimeError: The connection was lost before the answer came, so this may or may not have gone through. Check before you try again.';
+let passP=null,knockP=null,leaving=false;
+// Pages on the server's own list of "only shows market data" change nothing, except the four where a word adds or removes something. All others might, as soon as there are words with it.
+const mayChange=(fn,b)=>{const f=fn.toUpperCase();return !!(b.a||b.raw||b.text)&&(!FASTF.has(f)||DOES.test(f));};
+function wayTake(b){const d=b.direct,now=Date.now();delete b.direct;if(!d||d.u===location.origin){WAY.u=WAY.k='';return false;}
+  Object.assign(WAY,{u:d.u,k:d.k,h:b.h,end:now+d.e*1000-60000,soon:now+d.e*900});return true;}
+// A new pass: one request, however many are waiting for it. When you are no longer signed in, the site itself answers 401 here and that leads to the sign-in page, as always.
+const wayPass=()=>passP||(passP=(async()=>{try{const r=await fetch('/api/boot?h='+WAY.h);if(!r.ok)return false;const b=await r.json();
+  if(b.me!==ME){leaving=true;location.reload();return false;}   // someone else signed in on this device meanwhile: start over as them, and send nothing more for the one before
+  return wayTake(b);}catch(e){return false;}})().finally(()=>{passP=null;}));
+const waySend=(fn,body,signal)=>fetch(WAY.u+'/api/fn/'+fn,{method:'POST',headers:{'Content-Type':'text/plain;charset=UTF-8'},credentials:'omit',redirect:'error',signal,body:JSON.stringify({_pass:WAY.k,...body})});   // plain text, no headers of our own: no extra OPTIONS request
+const knock=()=>knockP||(knockP=(async()=>{
+  for(let i=0;i<2;i++){if((i||Date.now()>WAY.end)&&!await wayPass())return false;   // ended, or no longer taken because the password was changed: one new pass
+    const c=new AbortController(),t=setTimeout(()=>c.abort(),4000);let s=0;try{s=(await waySend('_line',{},c.signal)).status;}catch(e){}clearTimeout(t);
+    if(s!==401)return s===200;}
+  return false;})().then(ok=>{WAY.ok=ok?Date.now():0;WAY.rest=ok?0:Date.now()+180000;return ok;}).finally(()=>{knockP=null;}));
+// The answer, or undefined when the call should go through the site
+async function askDirect(fn,body){const once=mayChange(fn,body),now=Date.now();
+  if(!WAY.ok){if(now>WAY.rest)knock();return;}   // not tried yet, or it failed: nobody waits for it
+  if(once||now-WAY.ok>90000||now>WAY.end){if(!await Promise.race([knock(),nap(1000)]))return;}
+  else if(now>WAY.soon){WAY.soon=now+600000;wayPass();}   // a tab that stays open for days
+  const k=WAY.k,c=new AbortController();let over=false,came=false;
+  (async()=>{for(let n=0;;n++){await nap(n?30000:4000+String(body.raw||'').length/20);if(over)return;if((n||!came)&&!await knock())return c.abort();}})();   // nothing yet: a slow page, or a dead line? A knock tells. A long file gets the time a slow connection needs to send it
+  try{const r=await waySend(fn,body,c.signal);came=true;
+    if(r.status===401||r.status===403||r.status===413){if(r.status===401){if(WAY.k===k)WAY.end=0;knock();}return;}
+    if(r.status>=500||!(r.headers.get('content-type')||'').includes('json'))throw 0;
+    const d=await r.json();WAY.ok=Date.now();return d;}
+  catch(e){WAY.ok=0;WAY.rest=Date.now()+180000;return once?{error:LOST,lost:1}:undefined;}
+  finally{over=true;}}
+// Signed out in another tab, or back on a page the browser had put to sleep: the pass may not be yours any more. The next call first asks for a new one, with your sign-in.
+addEventListener('storage',e=>{if(e.key===null||e.key==='rt_in'&&!e.newValue){WAY.k='';WAY.end=0;}});
+addEventListener('pageshow',e=>{if(e.persisted){WAY.k='';WAY.end=0;}});
+addEventListener('online',()=>{WAY.rest=0;});   // it was the connection, not the address
 async function callNet(fn,body){
-  for(let i=0;;i++){
+  const once=!!WAY.u&&mayChange(fn,body);if(once)body={...body,_once:Math.random().toString(36).slice(2)+Date.now().toString(36)};
+  if(WAY.u&&!WAY.k)await wayPass();
+  if(WAY.k){const d=await askDirect(fn,body);if(d!==undefined)return d;}
+  for(let i=0;;i++){if(leaving)return new Promise(()=>{});
     try{const r=await fetch('/api/fn/'+fn,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
       if(r.status===401)return r.json();
       if(r.status>=500||!(r.headers.get('content-type')||'').includes('json'))throw new Error('busy '+r.status);
       return await r.json();}
-    catch(e){if(i>=2)throw e;await new Promise(z=>setTimeout(z,1500*(i+1)));}
+    catch(e){if(once)return {error:LOST,lost:1};if(i>=2)throw e;await new Promise(z=>setTimeout(z,1500*(i+1)));}
   }}
 async function header(){if(!ctx){$('sec').style.display='none';return;}
   $('sec').style.display='block';const t=ctx;
@@ -928,6 +974,7 @@ async function load(p,how){if(window.d2Load&&d2Load(p,how))return;if(XPAGE[p.fn]
   if(quiet&&(pagePatch(p,d)||p.el.querySelector('[data-touched]')||typingIn(p.el)))return;
   if(d.open_url&&/^https:\/\//.test(d.open_url)){const l=document.createElement('a');l.href=d.open_url;l.target='_blank';l.rel='noopener';document.body.appendChild(l);l.click();l.remove();}
   if(d.redirect){p.fn=d.redirect;p.t=d.ctx||p.t;p.a='';setCtx(p.t);return load(p);}
+  if(d.lost)p.a=p.raw='';   // nobody knows whether it went through: Refresh shows the page now, it does not do the same thing again
   if(d.error){const soft=/^(ValueError|RuntimeError): /.test(d.error);body.innerHTML=soft?`<div class="note">${esc(d.error.replace(/^(ValueError|RuntimeError): /,''))}</div>`:`<div class="err">Something went wrong loading this. Click Refresh to try again.\n\n${esc(d.error)}</div>`;tabsBar();return;}
   try{if(p.t&&FN[p.fn]&&FN[p.fn].ticker)startMark('stock');if(p.fn==='PAPER'&&/^(BUY|SELL)\b/i.test(p.a||''))startMark('trade');if(p.fn==='LEARN'&&/^ANSWER\b/i.test(p.a||''))startMark('lesson');}catch(_){}   // phone start-here checklist
   if(d.ctx){p.t=d.ctx;setCtx(d.ctx);}if(d.params)Object.assign(p.params,d.params);
@@ -1582,7 +1629,8 @@ function setPages(d){(d.funcs||[]).forEach(f=>FN[f.name]=f);Object.entries(d.ali
 async function bootUp(){let H=null,B=null;try{H=JSON.parse(localStorage.getItem('rt_help')||'null');B=JSON.parse(localStorage.getItem('rt_s_boot')||'null');}catch(e){}
   const quick=!!(H&&H.help&&H.help.funcs&&B&&B.me);
   const net=(async()=>{let b=await (window.RT_BOOT||null);for(let i=0;i<2&&!b;i++){await nap(1500*(i+1));try{const r=await fetch('/api/boot?h='+((H&&H.h)||''));if(r.ok)b=await r.json();}catch(e){}}
-    if(!b)return null;if(b.help){setPages(b.help);try{localStorage.setItem('rt_help',JSON.stringify({h:b.h,help:b.help}));}catch(e){}}return b;})();
+    if(!b)return null;if(wayTake(b))knock();   // opens the connection early, too
+    if(b.help){setPages(b.help);try{localStorage.setItem('rt_help',JSON.stringify({h:b.h,help:b.help}));}catch(e){}}return b;})();
   if(quick){setPages(H.help);ME=B.me;PREFS=B.prefs||{};usePrefs();net.then(b=>{if(!b)return;
       if(b.me!==ME){Object.keys(localStorage).forEach(k=>{if(k.startsWith('rt_s_'))localStorage.removeItem(k);});location.reload();return;}   // someone else signed in on this device
       if(JSON.stringify(b.prefs||{})!==JSON.stringify(PREFS)){PREFS=b.prefs||{};usePrefs();bootKeep();}bootNews(b);});return true;}
