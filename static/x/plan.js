@@ -6,7 +6,7 @@ body.paper .gpl{--gpl-average:#1668c4;--gpl-options:#7b46c4}
 .gpl-grid{display:grid;grid-template-columns:minmax(0,1fr);grid-template-areas:"top" "say" "lad" "far" "up" "size" "chart" "foot";row-gap:26px}
 .gpl-top{grid-area:top;display:flex;align-items:center;justify-content:space-between;gap:8px 16px;flex-wrap:wrap;margin-bottom:-10px}
 .gpl-top .tabs{margin:0}.gpl-top .tab{min-width:72px;justify-content:center;text-align:center}
-.gpl-when{font-size:12.5px;color:var(--dim)}.gpl-when b{color:var(--text);font-weight:600;margin-right:8px}
+.gpl-when{font-size:12.5px;color:var(--dim)}.gpl-when b{color:var(--text);font-weight:600;margin-right:8px}.gpl-when span{display:inline-block}
 .gpl-say{grid-area:say;font-size:18px;line-height:1.5;margin:0;color:var(--text);max-width:62ch;text-wrap:pretty}
 .gpl h3{font-size:15px;font-weight:650;margin:0 0 10px;color:var(--text)}
 .gpl-lad{grid-area:lad;min-width:0}
@@ -110,8 +110,8 @@ function spread(ys,hs,lo,hi){
 }
 
 // Heights in true proportion, except that one very wide empty stretch is shortened and marked with a break.
-function scale(values,H,pad,real){
-  const v=[...new Set(values)].sort((a,b)=>b-a),total=v[0]-v[v.length-1]||1,cap=total*Math.max(.2,2/(v.length-1||1)),gaps=[];
+function scale(values,H,pad,real,most=.2){
+  const v=[...new Set(values)].sort((a,b)=>b-a),total=v[0]-v[v.length-1]||1,cap=total*Math.max(most,most*10/(v.length-1||1)),gaps=[];
   let at=0;const pos=[0];
   for(let i=1;i<v.length;i++){const g=v[i-1]-v[i],cut=v.length>3&&g>cap;at+=cut?cap:g;pos.push(at);if(cut&&real.has(v[i-1])&&real.has(v[i]))gaps.push(i);}
   const y=x=>{if(v.length<2)return H/2;let i=1;while(i<v.length-1&&x<v[i])i++;const f=(v[i-1]-x)/(v[i-1]-v[i]);return pad+(pos[i-1]+f*(pos[i]-pos[i-1]))/(at||1)*(H-2*pad);};
@@ -119,8 +119,8 @@ function scale(values,H,pad,real){
 }
 
 function ladder(S){
-  const b=S.b,L=b.levels,phone=IW<=820,row=phone?44:30,H=Math.max(phone?520:440,(L.length+1)*(row+2)+20),W=S.stage.clientWidth||320,left=phone?32:38;
-  const vals=[b.last,...L.map(x=>x.v),...(b.move?[b.move.lo,b.move.hi]:[])],sc=scale(vals,H,row/2+2,new Set([b.last,...L.map(x=>x.v)]));  // the break mark only between two real prices, not at the band's edge
+  const b=S.b,L=b.levels,phone=IW<=820,row=phone?44:30,H=Math.max(phone?380:440,(L.length+1)*(row+2)+20),W=S.stage.clientWidth||320,left=phone?32:38;
+  const vals=[b.last,...L.map(x=>x.v),...(b.move?[b.move.lo,b.move.hi]:[])],sc=scale(vals,H,row/2+2,new Set([b.last,...L.map(x=>x.v)]),phone?.13:.2);  // a phone has less room for nothing. The break mark only between two real prices, not at the band's edge
   const items=[...L.map(x=>({x,v:x.v})),{now:true,v:b.last}].sort((p,q)=>q.v-p.v||(p.now?1:-1));
   const ys=spread(items.map(i=>sc.y(i.v)),items.map(i=>i.now?(phone?44:36):row+1),0,H);
   let svg='';
@@ -254,7 +254,7 @@ function result(S){
 
 function head(S){
   const b=S.b;
-  S.when.innerHTML=(b.for?`<b>Plan for ${esc(b.for)}</b>`:'')+(b.asof?`Price from ${esc(b.asof)}`:'');
+  S.when.innerHTML=(b.for?`<b>Plan for ${esc(b.for)}</b>`:'')+(b.asof?`<span>Price from ${esc(b.asof)}</span>`:'');
   S.say.textContent=b.sentence.replace(/(\d)-day/g,'$1\u2011day');S.say.hidden=!b.sentence;
   S.foot.innerHTML=b.missing.map(m=>`<p>${esc(m)}</p>`).join('');
 }

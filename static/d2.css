@@ -292,13 +292,13 @@ body.d2 .dmsg{padding:8px 14px;font-size:13px;line-height:1.5;color:var(--dim)}
 
 /* ---------- shared blocks from every other page, in the same clothes */
 body.d2 .kpis{grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin:0 0 18px}
-body.d2 .kpi{background:var(--card);border:0;border-radius:14px;box-shadow:none;padding:12px 16px}body.d2 .kpi .k{font-size:12.5px;color:var(--dim)}body.d2 .kpi .v{font-size:18px;font-weight:600;letter-spacing:-.2px;overflow:hidden;text-overflow:ellipsis}
+body.d2 .kpi{background:var(--card);border:0;border-radius:14px;box-shadow:none;padding:12px 16px}body.d2 .kpi .k{font-size:12.5px;color:var(--dim)}body.d2 .kpi .v{font-size:18px;font-weight:600;letter-spacing:-.2px;overflow:hidden;text-overflow:ellipsis}@supports(font-size:1cqw){body.d2 .kpis .kpi{container-type:inline-size}body.d2 .kpis .kpi .v{font-size:clamp(14px,15.5cqw,18px)}}
 body.d2 .gl{text-decoration-color:var(--ln3)}
 body.d2 .btitle{margin:22px 0 8px;font-size:14px;font-weight:600}
-body.d2 table{font-size:14px;border-collapse:separate;border-spacing:0}body.d2 th,body.d2 td{padding:9px 12px;border-bottom:1px solid var(--ln2);transition:background .15s}body.d2 th{position:static;background:none;font-size:12.5px;font-weight:500;color:var(--dim)}body.d2 tr.click:hover td{background:var(--card)}body.d2 tr:last-child td{border-bottom:0}
+body.d2 table{font-size:14px;border-collapse:separate;border-spacing:0}body.d2 .tw table.many :is(th,td){padding-left:5px;padding-right:5px}body.d2 th,body.d2 td{padding:9px 12px;border-bottom:1px solid var(--ln2);transition:background .15s}body.d2 th{position:static;background:none;font-size:12.5px;font-weight:500;color:var(--dim)}body.d2 tr.click:hover td{background:var(--card)}body.d2 tr:last-child td{border-bottom:0}
 /* tables that do not fit their box (see fitPage in d2.js): tighter, then wrapped, and a soft edge where there is more to the right */
 body.d2 .tw.f1 th,body.d2 .tw.f1 td{padding-left:7px;padding-right:7px}body.d2 .tw.f1 table{font-size:13px}body.d2 .tw.f1 th{font-size:12px}
-body.d2 .tw.f2 th{white-space:normal;vertical-align:bottom;line-height:1.25}body.d2 .tw.f2 td.l{white-space:normal;min-width:96px}
+body.d2 .tw.f2 th{white-space:normal;vertical-align:bottom;line-height:1.25}body.d2 .tw.f2 td.l{white-space:normal;min-width:96px}body.d2 .tw table.many tr>.l:first-child{min-width:0;white-space:nowrap}
 body.d2 .tw.fm:not(.end){-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 36px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 36px),transparent)}
 body.d2 .g.one{grid-template-columns:minmax(0,1fr)}
 body.d2 .cmd{color:var(--text);font-weight:600}body.d2 tr.abs td{color:var(--amber)}
