@@ -13,7 +13,7 @@ GRADES = ["A+", "A", "B", "C"]
 FEELINGS = ["Calm", "Confident", "Unsure", "Nervous", "FOMO", "Frustrated", "Bored", "Tired"]
 PLANS = {"plan": "The plan", "call": "My discretion", "impulse": "Impulse"}  # how the trade was decided
 MAX_STORY = 4000  # letters in "why" and in "what I learned"
-MAX_FILE = 80 * 1024 * 1024
+MAX_FILE = 40 * 1024 * 1024
 STORY = ("plan", "feel", "why", "note", "target", "down", "up", "link")  # what a person writes about a trade, next to setup, grade, mistakes, stop and risk
 WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 TODS = ["First 30 min", "Morning", "Midday", "Afternoon", "Last hour", "Evening", "Overnight", "Time unknown"]
@@ -588,9 +588,10 @@ def combine(legs):
     return out
 
 
-def join_legs(trades, split, joins, con=None):
+def join_legs(trades, split, joins, typed):
     """Legs opened within 60 seconds (same day when there are no times), 2 to 4 of them, same size, at least one of the
-    other side or the other kind. The person can split a group again or join legs by hand."""
+    other side or the other kind. The person can split a group again or join legs by hand.
+    typed: where fills that were written down by hand come from. Without a time two of those stay two trades: they were written down as two."""
     opts = [t for t in trades if t["kind"] == "opt"]
     if len(opts) < 2:
         return trades
@@ -604,7 +605,7 @@ def join_legs(trades, split, joins, con=None):
     split = set(split)
     near = {}
     for t in sorted(opts, key=lambda t: (t["entry_ts"], t["id"])):
-        if t["id"] in used or t["key"] in split:
+        if t["id"] in used or t["key"] in split or (t["date_only"] and typed.get(t["id"]) == "manual"):
             continue
         k = (t["account_id"], t["sym"].split()[0], round(t["qty"], 6), t["date_only"], ny(t["entry_ts"]).date() if t["date_only"] else None)
         runs = near.setdefault(k, [])
@@ -653,7 +654,7 @@ def load(con, news=None):
             g = next((tags[fps[x[0]]] for x in t["fills"] if x[0] not in openers and fps.get(x[0]) in tags), None)
         t["_tags"] = g
         t["key"] = fps.get(t["id"])
-    trades = join_legs(trades, kv(con, "leg_split", []), kv(con, "leg_joins", []), con)
+    trades = join_legs(trades, kv(con, "leg_split", []), kv(con, "leg_joins", []), typed)
     for t in trades:
         g = t.pop("_tags", None) or next((x["_tags"] for x in t.get("legs") or [] if x.get("_tags")), None) or {}
         t["setup"], t["grade"], t["mistakes"] = g.get("setup"), g.get("grade"), g.get("mistakes") or []

@@ -547,6 +547,11 @@ def trade_add(a):
         C.rebuild(con, account)
         tid = con.execute("SELECT MIN(id) i FROM fills WHERE account=? AND grp=?", (account, grp)).fetchone()["i"]
         if new:
+            t = find(C.load(con, no_news), tid)
+            if t.get("legs"):  # it became the next leg of a spread that is here already: add to what was written, never over it
+                for k in ("why", "note"):
+                    new[k] = "\n\n".join(dict.fromkeys(x for x in (t[k], new.get(k)) if x))[:C.MAX_STORY]
+                new = {k: v for k, v in new.items() if k in ("why", "note") or t[k] in (None, "", [])}
             put(con, tid, new)
         C.kv_set(con, "last_add", {"sig": sig, "at": time.time(), "id": tid})
     return {"msg": "Trade added.", "id": tid}
@@ -568,7 +573,8 @@ def trade_edit(a):
         old = [dict(con.execute("SELECT * FROM fills WHERE id=?", (x[0],)).fetchone()) for x in t["fills"]]
         if len(old) > 2 or any(r["fmt"] != "manual" for r in old):
             bad("Only trades written down by hand can be changed.")
-        x = typed_trade(a, {"in": old[0]})
+        w = old[0]
+        x = typed_trade({**a, "time": a.get("time") or w["wall"][:10 if w["date_only"] else 16]}, {"in": w})
         point_value(con, x["sym"])
         rows = typed_fills(x, old[0]["grp"])
         if len(rows) > len(old):
@@ -615,7 +621,8 @@ def trade_close(a):
 
 
 def find(trades, tid):
-    return next((x for x in trades if x["id"] == tid), None) or bad("That trade is not there any more.")
+    """The trade with that number. One leg of a spread brings the whole spread."""
+    return next((x for x in trades if x["id"] == tid or any(leg["id"] == tid for leg in x.get("legs") or ())), None) or bad("That trade is not there any more.")
 
 
 def trade_delete(a):
@@ -748,7 +755,7 @@ def written(a):
             new[k] = str(a[k] or "").strip()[:C.MAX_STORY]
     if "link" in a:
         new["link"] = str(a["link"] or "").strip() or None
-        if new["link"] and not re.fullmatch(r"https?://[A-Za-z0-9.-]+\.[A-Za-z]{2,}(?::\d+)?(?:[/?#][^\s\"'<>\\]*)?", new["link"][:401]):
+        if new["link"] and (len(new["link"]) > 400 or not re.fullmatch(r"https?://[A-Za-z0-9.-]+\.[A-Za-z]{2,}(?::\d+)?(?:[/?#][^\s\"'<>\\]*)?", new["link"])):
             bad("Paste the whole link to your picture. It starts with https://")
     return new
 
