@@ -485,26 +485,95 @@ def now_ny():
     return C.ny(time.time()).replace(tzinfo=None, microsecond=0).isoformat()
 
 
+KINDS = {"stk", "opt", "fut", "coin"}
+
+
+def typed_parts(a, day):
+    """What was traded: [[contract, side or None]]. One line of text, or the boxes of the form: kind, and for an option its legs. More than one
+    leg is a spread. day: the day it was opened, for dates without a year."""
+    raw, kind = text_(a.get("symbol"), 40).upper().lstrip("$"), str(a.get("kind") or "")
+    if kind and kind not in KINDS:
+        bad("A trade is a stock, an option, a future or a coin.")
+    if a.get("legs") is not None:
+        return typed_legs(raw, a["legs"], day)
+    if kind == "coin":
+        coin = re.sub(r"[-/ ]?USD[TC]?$", "", raw) or raw
+        if not re.fullmatch(r"[A-Z0-9]{2,10}", coin):
+            bad("Which coin was it? For example BTC or SOL.")
+        return [[{"sym": coin + "-USD", "root": coin + "-USD", "kind": "stk", "label": coin + "-USD", "mult": 1}, None]]
+    on = dt.date.fromisoformat(day)
+    if kind != "fut":
+        o = R.read_option(raw, on)
+        if o and None in o.values():
+            bad(f"That is an option. Add {R.option_gap(o)}, for example SPY 600c 1/15.")
+        if o:
+            return [[option_(o["under"], o["cp"], o["strike"], o["expiry"], day), None]]
+    if kind == "stk":
+        ok = re.fullmatch(r"[A-Z0-9]{1,6}(?:[.\- ][A-Z]{1,4})?", raw) and re.search("[A-Z]", raw)
+        return [[{"sym": raw, "root": raw, "kind": "stk", "label": raw, "mult": 1}, None]] if ok else bad("Type the ticker of the stock, for example AAPL.")
+    raw = raw.removesuffix("=F")
+    sym = R.parse_symbol(raw, "fut" if kind == "fut" or raw in R.POINT else None, on.year)
+    if not sym:
+        bad("Which future was it? For example MNQ or ESH7." if kind == "fut" else "Type a symbol, for example MNQ, ESH7, AAPL or SPY 600c 1/15.")
+    return [[sym, None]]
+
+
+def option_(under, cp, strike, expiry, day):
+    sym = R.option(under, cp, strike, expiry) or bad(f"{under[:8]} is not a future with options this journal knows.")
+    if expiry < day:
+        bad("That option had already expired on the day you got in. Check the expiration date and the day.")
+    return sym
+
+
+def typed_legs(under, rows, day):
+    """An option from its boxes. A spread is up to four legs on the same stock, index or future."""
+    under = re.sub(r"(?<=[A-Z])[-/ ](?=[A-Z]$)", ".", under)
+    if not re.fullmatch(r"/[A-Z0-9]{1,4}|[A-Z0-9]{1,6}(?:\.[A-Z])?", under) or not re.search("[A-Z]", under):
+        bad("Which stock or index is the option on? Type its ticker, for example SPY.")
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 4 or not all(isinstance(r, dict) for r in rows):
+        bad("An option trade has one to four legs.")
+    out = []
+    for r in rows:
+        cp = {"c": "C", "call": "C", "p": "P", "put": "P"}.get(str(r.get("cp") or "").lower()) or bad("Was it a call or a put?")
+        side = {"long": 1, "short": -1}.get(str(r.get("side") or "").lower())
+        if not side and len(rows) > 1:
+            bad("Say for every leg if you bought or sold it.")
+        out.append([option_(under, cp, number(r.get("strike"), "The strike", 0), day_(r.get("expiry")), day), side])
+    if len(out) > 1:
+        names = {(s["sym"], side) for s, side in out}
+        if len(names) < 2 or any((s["sym"], -side) in names for s, side in out):
+            bad("Two of those legs are the same contract. Check the strikes and dates.")
+    return out
+
+
 def typed_trade(a, was=None):
-    """What was typed in for one trade, checked: symbol, side, size, prices, times and charges. was: the trade as it stands, when one is changed."""
+    """What was typed in for one trade, checked: contract, side, size, prices, times and charges. was: what it was before, when one is changed."""
     now = now_ny()
-    raw = text_(a.get("symbol"), 40).upper()
-    if was and not raw:
-        sym = {k: was["in"][k] for k in ("sym", "root", "kind", "label", "expiry", "mult")}
-    else:
-        sym = R.parse_symbol(raw, "fut" if raw in R.POINT else None, C.ny(time.time()).year)
-        if not sym:
-            bad("Type a symbol, for example MNQ, ESH7, AAPL or SPY 3/19/2027 Call $500.")
-    side = {"long": 1, "short": -1}.get(str(a.get("side", "")).lower())
-    if not side:
-        bad("Was it long (bought first) or short (sold first)?")
-    qty = number(a.get("qty"), "Size", 0)
-    fut = sym["kind"] == "fut"
-    entry = number(a.get("entry"), "Entry price", None if fut else 0)
-    exit_ = None if a.get("exit") in (None, "") else number(a.get("exit"), "Exit price", None if fut else -1)
-    fee = None if a.get("fee") in (None, "") else number(a.get("fee"), "Fee")
     given = a.get("time") or a.get("date")
     w1, d1 = when_(given, now)
+    parts = was if was and not text_(a.get("symbol"), 40) else typed_parts(a, w1[:10])
+    side = {"long": 1, "short": -1}.get(str(a.get("side", "")).lower())
+    if len(parts) > 1:  # one price for the whole spread. It stands on the first leg, the others carry none
+        if not side:
+            bad("Did you pay for the spread, or did you get paid?")
+        lead = next((i for i, x in enumerate(parts) if x[1] == side), None)
+        if lead is None:
+            bad("You paid for it, so at least one leg has to be one you bought." if side > 0 else "You got paid for it, so at least one leg has to be one you sold.")
+        parts = [parts[lead]] + parts[:lead] + parts[lead + 1:]
+    else:
+        side = side or parts[0][1]
+        if not side:
+            bad("Was it long (bought first) or short (sold first)?")
+        parts = [[parts[0][0], side]]
+    qty = number(a.get("qty"), "Size", 0)
+    fut = parts[0][0]["kind"] == "fut"
+    entry = number(a.get("entry"), "Entry price", None if fut or len(parts) > 1 else 0)
+    if entry < 0 and not fut:
+        bad("The price in cannot be below zero.")
+    exit_ = None if a.get("exit") in (None, "") else number(a.get("exit"), "Exit price", None if fut else -1)
+    if exit_ is not None and exit_ < 0 and not fut:
+        bad("The price out cannot be below zero.")
+    fee = None if a.get("fee") in (None, "") else number(a.get("fee"), "Fee")
     w2, d2 = when_(a.get("exit_time"), w1 if given else now)
     d2 = d2 if a.get("exit_time") else d1
     if exit_ is not None and d1 != d2:  # a time for one half only
@@ -514,21 +583,25 @@ def typed_trade(a, was=None):
             d1 = d2 = 1
     if exit_ is not None and w2 < w1:
         bad("The exit is before the entry.")
-    return {"sym": sym, "side": side, "qty": qty, "entry": entry, "exit": exit_, "fee": fee, "in": (w1, d1), "out": (w2, d2), "given": given}
+    return {"parts": parts, "side": side, "qty": qty, "entry": entry, "exit": exit_, "fee": fee, "in": (w1, d1), "out": (w2, d2), "given": given}
 
 
-def point_value(con, sym):
-    own = C.kv(con, "point_values", {}).get(sym["root"])
-    sym["mult"] = own if sym["kind"] == "fut" and own else sym["mult"]
-    if not sym["mult"]:
-        bad(f"Set the point value of {sym['root']} in settings first.")
+def point_value(con, sym, given=None):
+    """What one point of a future is worth. given: typed in with the trade, for one this site does not know. It is kept for the next time."""
+    if sym["kind"] != "fut":
+        return
+    own = C.kv(con, "point_values", {})
+    if not sym["mult"] and not own.get(sym["root"]) and given not in (None, ""):
+        own[sym["root"]] = number(given, "What one point is worth", 0)
+        C.kv_set(con, "point_values", dict(list(own.items())[-200:]))
+    sym["mult"] = own.get(sym["root"]) or sym["mult"] or bad(f"How many dollars is one point of {sym['root']} worth? Add that too.")
 
 
 def trade_add(a):
     x, new = typed_trade(a), written(a)
     with C.writing() as con:
-        sym = x["sym"]
-        point_value(con, sym)
+        for sym, _ in x["parts"]:
+            point_value(con, sym, a.get("mult"))
         if a.get("account") is None:
             r = con.execute("SELECT * FROM accounts WHERE paper=0 ORDER BY id").fetchone()
             account = r["id"] if r else new_account(con, "My account", C.NY.key)
@@ -537,18 +610,18 @@ def trade_add(a):
             if acc["paper"]:
                 bad("The paper account fills itself. Pick another account.")
             account = acc["id"]
-        sig = json.dumps([account, sym["sym"], x["side"], x["qty"], x["entry"], x["exit"], x["given"]])
+        sig = json.dumps([account, [[s["sym"], w] for s, w in x["parts"]], x["side"], x["qty"], x["entry"], x["exit"], x["given"]])
         last = C.kv(con, "last_add", {})
         if not a.get("key") and last.get("sig") == sig and time.time() - last.get("at", 0) < 10:
             return {"msg": "That trade was already added.", "id": last["id"]}
-        room(con, 2)
-        grp = "hand-" + secrets.token_hex(8)
-        add_fills(con, account, None, typed_fills(x, grp), "manual", C.NY.key)
+        rows = typed_fills(x, secrets.token_hex(8))
+        room(con, len(rows))
+        add_fills(con, account, None, rows, "manual", C.NY.key)
         C.rebuild(con, account)
-        tid = con.execute("SELECT MIN(id) i FROM fills WHERE account=? AND grp=?", (account, grp)).fetchone()["i"]
+        tid = con.execute("SELECT MIN(id) i FROM fills WHERE account=? AND grp=?", (account, rows[0]["grp"])).fetchone()["i"]
         if new:
             t = find(C.load(con, no_news), tid)
-            if t.get("legs"):  # it became the next leg of a spread that is here already: add to what was written, never over it
+            if t.get("legs") and len(x["parts"]) < 2:  # it became the next leg of a spread that is here already: add to what was written, never over it
                 for k in ("why", "note"):
                     new[k] = "\n\n".join(dict.fromkeys(x for x in (t[k], new.get(k)) if x))[:C.MAX_STORY]
                 new = {k: v for k, v in new.items() if k in ("why", "note") or t[k] in (None, "", [])}
@@ -557,12 +630,38 @@ def trade_add(a):
     return {"msg": "Trade added.", "id": tid}
 
 
-def typed_fills(x, grp):
-    half = None if x["fee"] is None else (x["fee"] if x["exit"] is None else x["fee"] / 2)
-    rows = [hand_fill(x["sym"], x["side"], x["qty"], x["entry"], *x["in"], half, "O", grp)]
-    if x["exit"] is not None:
-        rows.append(hand_fill(x["sym"], -x["side"], x["qty"], x["exit"], *x["out"], half, "C", grp))
+def typed_fills(x, name):
+    """The buys and sells behind a trade that was typed in. The legs of a spread share a name (net-NAME-0, -1 ...), so that they stay one trade,
+    and its price and charges stand on the first of them."""
+    rows, spread = [], len(x["parts"]) > 1
+    for i, (sym, side) in enumerate(x["parts"]):
+        grp = f"net-{name}-{i}" if spread else f"hand-{name}"
+        fee = None if x["fee"] is None else 0.0 if i else x["fee"] if x["exit"] is None else x["fee"] / 2
+        rows.append(hand_fill(sym, side, x["qty"], 0.0 if i else x["entry"], *x["in"], fee, "O", grp))
+        if x["exit"] is not None:
+            rows.append(dict(hand_fill(sym, -side, x["qty"], 0.0 if i else x["exit"], *x["out"], fee, "C", grp), how=nothing_left(sym, x["exit"])))
     return rows
+
+
+def nothing_left(sym, price):
+    """An option that ended at zero ran out. That costs no fee, unlike a sale."""
+    return "exp" if sym["kind"] == "opt" and price == 0 else None
+
+
+def whole(con, t):
+    """All fills of a stored trade, oldest number first. One leg of a spread that was typed in as one brings the others."""
+    marks = ",".join("?" * len(t["fills"]))
+    old = [dict(r) for r in con.execute(f"SELECT * FROM fills WHERE id IN ({marks}) ORDER BY id", [x[0] for x in t["fills"]])]
+    name = net_name(old[0]["grp"])
+    return [dict(r) for r in con.execute("SELECT * FROM fills WHERE account=? AND grp GLOB ? ORDER BY id", (t["account_id"], f"net-{name}-*"))] if name else old
+
+
+def net_name(grp):
+    m = re.fullmatch(r"net-([0-9a-f]{16})-\d", grp or "")
+    return m and m.group(1)
+
+
+SYM = ("sym", "root", "kind", "label", "expiry", "mult")
 
 
 def trade_edit(a):
@@ -570,27 +669,27 @@ def trade_edit(a):
     new = written(a)
     with C.writing() as con:
         t = one_trade(con, a.get("id"))
-        old = [dict(con.execute("SELECT * FROM fills WHERE id=?", (x[0],)).fetchone()) for x in t["fills"]]
-        if len(old) > 2 or any(r["fmt"] != "manual" for r in old):
+        old = whole(con, t)
+        name = net_name(old[0]["grp"])
+        if (len(old) > 2 and not name) or any(r["fmt"] != "manual" for r in old):
             bad("Only trades written down by hand can be changed.")
         w = old[0]
-        x = typed_trade({**a, "time": a.get("time") or w["wall"][:10 if w["date_only"] else 16]}, {"in": w})
-        point_value(con, x["sym"])
-        rows = typed_fills(x, old[0]["grp"])
-        if len(rows) > len(old):
-            room(con, 1)
+        x = typed_trade({**a, "time": a.get("time") or w["wall"][:10 if w["date_only"] else 16]}, [[{k: r[k] for k in SYM}, r["side"]] for r in old if r["oc"] == "O"])
+        for sym, _ in x["parts"]:
+            point_value(con, sym, a.get("mult"))
+        rows = typed_fills(x, name or (w["grp"] or "").removeprefix("hand-") or secrets.token_hex(8))
+        room(con, max(0, len(rows) - len(old)))
         for r, f in zip(old, rows):
-            con.execute("UPDATE fills SET ts=?,wall=?,zone=?,date_only=?,sym=?,root=?,kind=?,label=?,expiry=?,mult=?,side=?,qty=?,price=?,fee=? WHERE id=?",
+            con.execute("UPDATE fills SET ts=?,wall=?,zone=?,date_only=?,sym=?,root=?,kind=?,label=?,expiry=?,mult=?,side=?,qty=?,price=?,fee=?,oc=?,grp=?,how=? WHERE id=?",
                         (stamp(f, C.NY.key, C.NY.key), f["wall"], C.NY.key, int(f["date_only"]), f["sym"], f["root"], f["kind"], f["label"], f.get("expiry"), f["mult"],
-                         f["side"], f["qty"], f["price"], f["fee"], r["id"]))
-        if len(rows) > len(old):
-            add_fills(con, t["account_id"], None, rows[1:], "manual", C.NY.key)
-        elif len(rows) < len(old):
-            con.execute("DELETE FROM fills WHERE id=?", (old[1]["id"],))
+                         f["side"], f["qty"], f["price"], f["fee"], f["oc"], f["grp"], f.get("how"), r["id"]))
+        add_fills(con, t["account_id"], None, rows[len(old):], "manual", C.NY.key)
+        for r in old[len(rows):]:
+            con.execute("DELETE FROM fills WHERE id=?", (r["id"],))
         C.rebuild(con, t["account_id"])
         if new:
-            put(con, t["id"], new)
-    return {"msg": "Changed.", "id": t["id"]}
+            put(con, old[0]["id"], new)
+    return {"msg": "Changed.", "id": old[0]["id"]}
 
 
 def one_trade(con, tid):
@@ -611,11 +710,20 @@ def trade_close(a):
         wall, date_only = when_(a.get("time"), now)
         if C.stamp(wall, C.NY.key, None, date_only) < t["entry_ts"] and not date_only:
             bad("That time is before the trade was opened.")
-        room(con, 1)
-        first = con.execute("SELECT * FROM fills WHERE id=?", (t["id"],)).fetchone()
-        sym = {k: first[k] for k in ("sym", "root", "kind", "label", "expiry", "mult")}
         fee = None if a.get("fee") in (None, "") else number(a.get("fee"), "Fee")
-        add_fills(con, t["account_id"], None, [hand_fill(sym, -t["dir"], t["left"], price, wall, date_only, fee, "C", first["grp"])], "manual", C.NY.key)
+        old = whole(con, t)
+        if net_name(old[0]["grp"]):  # a spread that was typed in as one is closed as one
+            if price < 0:
+                bad("The price out cannot be below zero.")
+            rows = [hand_fill({k: r[k] for k in SYM}, -r["side"], r["qty"], 0.0 if i else price, wall, date_only, 0.0 if i and fee is not None else fee, "C", r["grp"])
+                    for i, r in enumerate(old)]
+        else:
+            first = con.execute("SELECT * FROM fills WHERE id=?", (t["id"],)).fetchone()
+            rows = [hand_fill({k: first[k] for k in SYM}, -t["dir"], t["left"], price, wall, date_only, fee, "C", first["grp"])]
+        for r in rows:
+            r["how"] = nothing_left(r, price)
+        room(con, len(rows))
+        add_fills(con, t["account_id"], None, rows, "manual", C.NY.key)
         C.rebuild(con, t["account_id"])
     return {"msg": "Trade closed."}
 
@@ -646,6 +754,8 @@ def legs(a):
             t = by_id.get(ident(a.get("id")))
             if not t or not t.get("legs"):
                 bad("That trade is not a spread.")
+            if t.get("one_price"):
+                bad("This spread was written down with one price for all its legs, so they cannot be counted apart.")
             keys = [x["key"] for x in t["legs"]]
             joins = [j for j in joins if not set(j) & set(keys)]
             split = list(dict.fromkeys(split + keys))
@@ -657,6 +767,8 @@ def legs(a):
             picked = []
             for i in dict.fromkeys(ident(i) for i in ids):
                 t = by_id.get(i) or bad("One of those trades is not there any more.")
+                if t.get("one_price"):
+                    bad("A spread that was written down with one price stays as it is.")
                 picked += t.get("legs") or [t]
             if not 2 <= len(picked) <= 4 or any(t["kind"] != "opt" for t in picked):
                 bad("Pick 2 to 4 option trades to join.")
@@ -940,7 +1052,7 @@ def export(con, trades):
         s = C.shown(t)
         s.update(decided=C.PLANS.get(t["plan"]), feelings="; ".join(t["feel"]), down_at_worst=t["down"], up_at_best=t["up"], mistakes="; ".join(t["mistakes"]), changed_later="; ".join(t["changed_later"]), broken_rules="; ".join(b["text"] for b in t["broken"]),
                  explanations="; ".join(b["explain"] for b in t["broken"] if b["explain"]),
-                 legs="; ".join(f"{x['side']} {x['qty']:g} {x['symbol']} net {x['net']}" for x in s["legs"] or []))
+                 legs="; ".join(f"{x['side']} {x['qty']:g} {x['symbol']}" + ("" if s["one_price"] else f" net {x['net']}") for x in s["legs"] or []))
         rows.append([s[c] for c in cols])
     fills = to_csv(["account", "time_new_york", "symbol", "side", "qty", "price", "fee", "broker_id"],
                    ([names.get(r["account"], "?"), C.ny(r["ts"]).strftime("%Y-%m-%d" if r["date_only"] else "%Y-%m-%d %H:%M:%S"), r["label"],
@@ -1030,8 +1142,14 @@ def view(name, a):
             return {"day": day, "note": r["text"] if r else "", "net": net, "total": len(mine), "trades": [C.shown(t, True) for t in mine[:300]],
                     "news": news(day), "lists": lists(con), "last_used": C.kv(con, "last_used")}
         if name == "new":
-            seen = dict.fromkeys(t["root"] if t["kind"] == "fut" else t["sym"] for t in everything[::-1][:400] if t["kind"] != "opt")
-            return {"accounts": accounts_list(con, everything), "lists": lists(con), "recent": list(seen)[:6], "points": points(con)}
+            seen, last = {k: {} for k in ("stk", "opt", "fut", "coin")}, None
+            for t in everything[::-1][:400]:
+                coin = t["kind"] == "stk" and t["sym"].endswith("-USD")
+                k = "coin" if coin else t["kind"]
+                last = last or k
+                seen[k][t["sym"][:-4] if coin else t["root"] if k == "fut" else t["under"] if k == "opt" else t["sym"]] = 1
+            return {"accounts": accounts_list(con, everything), "lists": lists(con), "points": points(con), "kind": last or "stk",
+                    "recent": {k: list(v)[:6] for k, v in seen.items()}}
         trades = C.keep(everything, a)
         if name == "export":
             return {"files": export(con, trades)}

@@ -557,6 +557,9 @@ def spread_name(legs, opened):
         what = f"${strikes} {word} " + ("spread" if len(exps) == 1 else "calendar" if len(ks) == 1 else "diagonal")
     elif n == 2 and len(exps) == 1:
         what = f"${strikes} " + (("straddle" if len(ks) == 1 else "strangle") if len(dirs) == 1 else "call and put combo")
+    elif n == 4 and len(exps) == 1 and len(cps) == 1 and len(ks) == 3 and sorted((x[2], leg["dir"]) for x, leg in zip(p, legs)) in (
+            [(ks[0], w), (ks[1], -w), (ks[1], -w), (ks[2], w)] for w in (1, -1)):  # the middle one twice, the other way round
+        what = f"${strikes} {'call' if 'C' in cps else 'put'} butterfly"
     elif n == 4 and len(exps) == 1:
         by = {(x[3], leg["dir"]): x[2] for x, leg in zip(p, legs)}
         if len(by) == 4:  # one bought and one written of each kind
@@ -588,10 +591,11 @@ def combine(legs):
     return out
 
 
-def join_legs(trades, split, joins, typed):
+def join_legs(trades, split, joins, typed, nets=None):
     """Legs opened within 60 seconds (same day when there are no times), 2 to 4 of them, same size, at least one of the
     other side or the other kind. The person can split a group again or join legs by hand.
-    typed: where fills that were written down by hand come from. Without a time two of those stay two trades: they were written down as two."""
+    typed: where fills that were written down by hand come from. Without a time two of those stay two trades: they were written down as two.
+    nets: {number: name} of legs that were written down together as one spread with one price. They always are one trade."""
     opts = [t for t in trades if t["kind"] == "opt"]
     if len(opts) < 2:
         return trades
@@ -602,6 +606,15 @@ def join_legs(trades, split, joins, typed):
         if len(g) > 1:
             groups.append(g)
             used.update(t["id"] for t in g)
+    once = {}
+    for t in opts:
+        if nets and t["id"] in nets and t["id"] not in used:
+            once.setdefault(nets[t["id"]], []).append(t)
+    for g in once.values():
+        if len(g) > 1:
+            groups.append(g)
+            used.update(t["id"] for t in g)
+    one = {id(g) for g in once.values()}
     split = set(split)
     near = {}
     for t in sorted(opts, key=lambda t: (t["entry_ts"], t["id"])):
@@ -620,7 +633,7 @@ def join_legs(trades, split, joins, typed):
                 used.update(t["id"] for t in g)
     if not groups:
         return trades
-    return [t for t in trades if t["id"] not in used] + [combine(g) for g in groups]
+    return [t for t in trades if t["id"] not in used] + [dict(combine(g), one_price=id(g) in one) for g in groups]
 
 
 # ------------------------------------------------------------------ everything about every trade
@@ -644,7 +657,11 @@ def load(con, news=None):
     accounts = {r["id"]: r["name"] for r in con.execute("SELECT id,name FROM accounts")}
     tags = {r["key"]: json.loads(r["data"]) for r in con.execute("SELECT key,data FROM tags")}
     fps = {r["id"]: f"{r['account']}:{r['fp']}" for r in con.execute("SELECT id,account,fp FROM fills")} if tags else {}
-    typed = {r["id"]: r["fmt"] for r in con.execute("SELECT id,fmt FROM fills WHERE fmt IN ('manual','mapped_trades')")}
+    typed, nets = {}, {}
+    for r in con.execute("SELECT id,fmt,grp FROM fills WHERE fmt IN ('manual','mapped_trades')"):
+        typed[r["id"]] = r["fmt"]
+        if (r["grp"] or "").startswith("net-"):
+            nets[r["id"]] = r["grp"].split("-")[1]
     trades = [json.loads(r["data"]) for r in con.execute("SELECT data FROM trades")]
     openers = {t["id"] for t in trades}
     today = ny(time.time()).date().isoformat()
@@ -654,7 +671,7 @@ def load(con, news=None):
             g = next((tags[fps[x[0]]] for x in t["fills"] if x[0] not in openers and fps.get(x[0]) in tags), None)
         t["_tags"] = g
         t["key"] = fps.get(t["id"])
-    trades = join_legs(trades, kv(con, "leg_split", []), kv(con, "leg_joins", []), typed)
+    trades = join_legs(trades, kv(con, "leg_split", []), kv(con, "leg_joins", []), typed, nets)
     for t in trades:
         g = t.pop("_tags", None) or next((x["_tags"] for x in t.get("legs") or [] if x.get("_tags")), None) or {}
         t["setup"], t["grade"], t["mistakes"] = g.get("setup"), g.get("grade"), g.get("mistakes") or []
@@ -696,7 +713,7 @@ def load(con, news=None):
             if not t["open"]:
                 t["ended"] = ended(legs, t["dir"])
         risk = t["risk"]
-        if risk is None and t["stop"] is not None and not t.get("legs"):
+        if risk is None and t["stop"] is not None and (not t.get("legs") or t.get("one_price")):
             gap = (t["entry"] - t["stop"]) * t["dir"]
             risk = gap * t["mult"] * t["qty"] if gap > 0 else None  # a stop moved past the entry says nothing about the risk
         if risk is None:
@@ -760,6 +777,7 @@ def shown(t, brief=False):
     for k in ("entry", "exit", "points"):
         out[k] = None if out[k] is None else round(out[k], 7)
     out["fills_n"] = len(t["fills"])
+    out["one_price"] = bool(t.get("one_price"))  # a spread written down with one price: its legs have no price of their own
     out["legs"] = None
     if t.get("legs"):
         out["legs"] = [{"id": x["id"], "symbol": leg_label(x), "side": x["side"], "qty": x["qty"], "strike": leg_parts(x)[2],

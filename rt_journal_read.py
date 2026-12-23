@@ -43,8 +43,19 @@ def _opt(und, y, m, d, strike, cp):
     except ValueError:
         return None
     k = f"{float(strike):g}"
-    return {"sym": f"{und} {day.isoformat()} {k} {cp}", "root": und, "kind": "opt", "mult": 100, "expiry": day.isoformat(),
+    mult = POINT.get(und[1:]) if und.startswith("/") else 100  # /ES: an option on the future, worth the future's own dollars a point
+    return {"sym": f"{und} {day.isoformat()} {k} {cp}", "root": und, "kind": "opt", "mult": mult, "expiry": day.isoformat(),
             "label": f"{und} ${k} {'call' if cp == 'C' else 'put'}, {MONTHS[day.month - 1].title()} {day.day} {day.year}"}
+
+
+def option(under, cp, strike, expiry):
+    """The contract from its four parts. A future that cannot be mistaken for a share (NQ, MES) gets its slash by itself."""
+    if under in POINT and under not in SHARES:
+        under = "/" + under
+    if under.startswith("/") and under[1:] not in POINT:
+        return None
+    d = dt.date.fromisoformat(expiry)
+    return _opt(under, d.year, d.month, d.day, strike, cp)
 
 
 def parse_option(s):
@@ -73,6 +84,119 @@ def parse_option(s):
     return None
 
 
+SHARES = {"ES", "CL", "GC", "SI", "SIL", "HG", "NG", "BTC", "ETH", "MET"}  # roots of futures that are shares or funds too
+_HALF = re.compile(r"^[A-Z.]{1,6} (?:\$?\d+(?:\.\d+)? ?(?:C|P|CALLS?|PUTS?)|(?:CALLS?|PUTS?)(?: \$?\d+(?:\.\d+)?)?)$")
+_FILL = re.compile(r"^(?:STRIKE|EXP|EXPIRY|EXPIRES|EXPIRING|EXPIRATION|OPTIONS?|CONTRACTS?|WEEKLY|WEEKLIES|ST|ND|RD|TH)$")
+_FULL = ["JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE", "JULY", "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER"]
+
+
+def _month(w):
+    return next((i + 1 for i, m in enumerate(_FULL) if len(w) >= 3 and (m.startswith(w) or w == "SEPT" and i == 8)), 0)
+
+
+def _date(y, m, d, day):
+    """That date, or without a year the next one from day on."""
+    for x in [y] if y else range(day.year, day.year + 5):
+        try:
+            z = dt.date(x, m, d)
+        except ValueError:
+            continue
+        if y or z >= day:
+            return z
+    return None
+
+
+def _yy(w, day):
+    """The year in '27, 27 or 2027, or 0. Only years an option bought that day can have, so that a strike is not taken for one."""
+    m = re.fullmatch(r"'?(\d{2}|20\d{2})", w or "")
+    n = int(m.group(1)) if m else 0
+    n = n + 2000 if 0 < n < 100 else n
+    return n if day.year <= n <= day.year + 5 else 0
+
+
+def read_option(text, day):
+    """An option the way people write it down: SPY 600c 1/15, NVDA $190 call Jan 16, TSLA 1/16 400p, SPX 6900p 0DTE. day: the day it was
+    traded, a date without a year is the next one from then on. {under, cp, strike, expiry}, None for what is not said. None: not an option.
+    The page has the same reader (optRead in journal.js), so that both see the same thing."""
+    s = " ".join(str(text or "").upper().replace(",", " ").replace("\u2019", "'").split())
+    o = parse_option(s)
+    u, exp, k, cp = o["sym"].split() if o else ("", "", "0", "")
+    if float(k) > 0 and (re.search(r"\d{6}[CP][\d.]+$", s) or day.isoformat() <= exp and int(exp[:4]) <= day.year + 5):
+        return {"under": u, "cp": cp, "strike": float(k), "expiry": exp}
+    m = re.match(r"^\$?(/[A-Z0-9]{1,4}|[A-Z]{1,6}(?:\.[A-Z])?)(?=[ $\d])(.*)$", s)
+    if not m:
+        return None
+    glued = re.sub(r"(?<!\d)(\d{1,2})(" + "|".join(MONTHS) + r")(\d{4}|\d{2})(?!\d)", lambda x: f" {MONTHS.index(x.group(2)) + 1}/{x.group(1)}/{x.group(3)} ", m.group(2))
+    rest = re.sub(r"(\d)(?=[A-Z])|([A-Z])(?=[$\d])", lambda x: x.group(0) + " ", glued).split()  # 15JAN27 is one date, 600C are two words
+    words = [w for w in rest if not _FILL.match(w)]
+    exp, cp, dated, nums, months = None, None, False, [], []
+    i = 0
+    while i < len(words):
+        w = words[i]
+        d1, d2 = re.fullmatch(r"(\d{1,2})[/-](\d{1,2})(?:[/-](\d{4}|\d{2}))?", w), re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})", w)
+        if d1 or d2:
+            if dated:
+                return None
+            if d2:
+                y, mo, d = (int(x) for x in d2.groups())
+            else:
+                mo, d, y = int(d1.group(1)), int(d1.group(2)), int(d1.group(3) or 0)
+                y = y + 2000 if 0 < y < 100 else y
+                if mo > 12 and d <= 12:
+                    mo, d = d, mo
+            exp, dated = _date(y, mo, d, day), True
+            if not exp:
+                return None
+        elif w == "0" and words[i + 1:i + 2] == ["DTE"]:
+            if dated:
+                return None
+            exp, dated = day, True
+            i += 1
+        elif w in ("C", "P", "CALL", "CALLS", "PUT", "PUTS"):
+            if cp:
+                return None
+            cp = w[0] if len(w) > 1 else w.lower()  # small: a letter alone, which only counts next to a number
+        elif _month(w):
+            months.append(len(nums))
+        elif re.fullmatch(r"\$?(?:\d+(?:\.\d+)?|\.\d+)|'\d{2}", w):
+            nums.append(w)
+        else:
+            return None
+        i += 1
+    if months:
+        if dated or len(months) > 1:
+            return None
+        n, at = months[0], next(_month(w) for w in words if _month(w))
+        plain = lambda j: int(nums[j]) if 0 <= j < len(nums) and re.fullmatch(r"\d{1,2}", nums[j]) else 0
+        ways = []  # which numbers belong to the date: Jan 15 '27, Jan 15, 15 Jan 27, 15 Jan
+        for a, y in ((n, n + 1), (n, None), (n - 1, n), (n - 1, None)):
+            year = _yy(nums[y], day) if y is not None and y < len(nums) else 0
+            if (y is None or year) and plain(a):
+                z = _date(year, at, plain(a), day)
+                if z:
+                    ways.append((z, [x for j, x in enumerate(nums) if j not in (a, y)]))
+        best = next((x for x in ways if len(x[1]) == 1), None) or next((x for x in ways if not x[1]), None)
+        if best:
+            exp, nums = best
+        elif n < len(nums) and re.fullmatch(r"20\d\d", nums[n]):  # Jan 2027: the day is not said
+            nums.pop(n)
+        else:
+            return None
+        dated = True
+    if len(nums) > 1 or (nums and nums[0].startswith("'")):
+        return None
+    strike = float(nums[0].lstrip("$")) if nums else None
+    if not (cp and (strike or cp.isupper()) or strike and dated) or strike == 0:
+        return None
+    return {"under": m.group(1), "cp": cp and cp.upper(), "strike": strike, "expiry": exp.isoformat() if exp else None}
+
+
+def option_gap(o):
+    """What an option that was written down leaves open, in words."""
+    miss = [w for k, w in (("cp", "call or put"), ("strike", "the strike"), ("expiry", "the expiration date")) if not o[k]]
+    return " and ".join(miss) if len(miss) < 3 else ", ".join(miss[:2]) + " and " + miss[2]
+
+
 def parse_symbol(raw, hint=None, ref_year=2027):
     """{sym, root, kind, label, mult (None = unknown future or contract)} or None if it is not a symbol at all."""
     s = " ".join(str(raw or "").upper().split())
@@ -91,7 +215,7 @@ def parse_symbol(raw, hint=None, ref_year=2027):
     o = parse_option(s)
     if o:
         return o
-    if hint == "opt":
+    if hint == "opt" or _HALF.match(s):  # TSLA 400P: an option without its date, not a stock with a strange name
         return None
     m = re.match(rf"^({_ROOTS})([{MCODE}])(\d{{4}}|\d{{1,2}})$", s)
     if m:
@@ -695,7 +819,7 @@ FORMATS = [
 ]
 LABEL = {f[0]: f[1] for f in FORMATS} | {"mapped": "Your own columns", "mapped_trades": "Your own list of trades", "ibkr_activity": "Interactive Brokers activity statement", "manual": "Added by hand", "paper": "Paper trades"}
 # exit and what follows only make sense where one row is a whole trade, as in most people's own spreadsheets and other journals
-MAP_FIELDS = ["date", "time", "symbol", "side", "qty", "price", "exit", "exit_date", "exit_time", "fee", "setup", "note"]
+MAP_FIELDS = ["date", "time", "symbol", "cp", "strike", "expiry", "side", "qty", "price", "exit", "exit_date", "exit_time", "fee", "setup", "note"]
 
 
 def _match(cols, need, no):
@@ -742,6 +866,8 @@ def _comma_decimals(table, delim):
 GUESS = {"time": "time datetime entrytime entrydatetime opentime openedat enteredat timein filltime timestamp executedat exectime opendatetime entrytimestamp",
          "date": "date tradedate entrydate opendate datein dateopened openeddate day opened",
          "symbol": "symbol instrument contract ticker market asset stock pair underlying product",
+         "cp": "callput putcall cp pc callorput right optiontype contracttype type", "strike": "strike strikeprice strk",
+         "expiry": "expiry expiration expirationdate expirydate exp expdate expires expiring maturity",
          "side": "side action bs buysell direction longshort position type tradetype marketpos",
          "qty": "qty quantity size contracts shares filledqty volume lots amount units positionsize",
          "price": "entryprice entry pricein avgentry avgentryprice averageentry averageentryprice openprice buyprice price fillprice avgprice avgfillprice executionprice",
@@ -753,6 +879,20 @@ GUESS = {"time": "time datetime entrytime entrydatetime opentime openedat entere
          "note": "note notes comment comments journal reason thoughts remarks description"}
 
 
+def _cp(v):
+    m = re.fullmatch(r"(C|P)(?:ALLS?|UTS?)?", str(v or "").strip().upper())
+    return m.group(1) if m else ""
+
+
+def _contract(g):
+    """The symbol of a row. A list with columns of its own for call or put, strike and expiration date says SPY, Call, 600, 1/15: one contract."""
+    k, cp = num(g("strike")), _cp(g("cp"))
+    if not k and not cp:
+        return g("symbol")  # the shares in the same list
+    end = parse_time(g("expiry"))
+    return " ".join(x for x in (g("symbol"), f"{k:g}" if k else "", {"C": "CALL", "P": "PUT"}.get(cp, ""), end[0].date().isoformat() if end else g("expiry")) if x)
+
+
 def guess_columns(header, rows=()):
     """The likely column for each field, by its name. Without headings: by what stands in the first rows."""
     by = {}
@@ -760,6 +900,13 @@ def guess_columns(header, rows=()):
         if h:
             by.setdefault(norm(h), h)
     out = {k: next((by[a] for a in words.split() if a in by), "") for k, words in GUESS.items()}
+    if out["cp"]:  # a column named Type can say call or put, or buy or sell: what stands in it decides
+        i = list(header).index(out["cp"])
+        cells = [r[i] for r in rows if i < len(r) and r[i]]
+        if cells and all(_cp(x) for x in cells):
+            out["side"] = "" if out["side"] == out["cp"] else out["side"]
+        else:
+            out["cp"] = ""
     if out["exit"] and not out["price"]:
         out["exit"] = ""
     if not out["exit"]:
@@ -789,7 +936,7 @@ def by_content(names, rows):
             out["time"] = h
         elif not out["side"] and all(side_of(c) for c in cells):
             out["side"] = h
-        elif not out["symbol"] and all(re.search("[A-Za-z]", c) and parse_symbol(c) for c in cells):
+        elif not out["symbol"] and all(re.search("[A-Za-z]", c) and (parse_symbol(c) or read_option(c, dt.date.today())) for c in cells):
             out["symbol"] = h
     return out
 
@@ -827,7 +974,7 @@ def read(text, answers=None, remembered=None):
             table = table[:hi] + [(table[hi][0], names)] + table[hi:]
             header, guess = names, by_content(names, [c for _, c in table[hi + 1:hi + 21]])
         else:
-            guess = guess_columns(header)
+            guess = guess_columns(header, [c for _, c in table[hi + 1:hi + 21]])
     mapping = answers.get("mapping") if isinstance(answers.get("mapping"), dict) else None
     if not mapping and not fmt and remembered:
         mapping = remembered.get(signature(header))
@@ -845,23 +992,24 @@ def read(text, answers=None, remembered=None):
                 when = g("time") if parse_time(g("time")) else " ".join(x for x in (g("date"), g("time")) if x)
                 if not any(c) or not g("symbol"):
                     continue
+                what = _contract(g)
                 if not side:
                     out.problem(ln, "cannot tell if this was a buy or a sell")
                     continue
                 q, fee, px = None if q is None else abs(q), _cost(out, g("fee")), _n(out, g("price"))
                 if not whole:
-                    out.fill(ln, g("symbol"), side, q, px, when, fee, oc=oc_of(g("side")))
+                    out.fill(ln, what, side, q, px, when, fee, oc=oc_of(g("side")))
                     continue
                 n, left = len(out.fills), _n(out, g("exit"))
                 if left is None:
-                    out.fill(ln, g("symbol"), side, q, px, when, fee, oc="O")
+                    out.fill(ln, what, side, q, px, when, fee, oc="O")
                 else:
                     day = g("exit_date") or when.split(" ")[0]
                     end = g("exit_time") if parse_time(g("exit_time")) else f"{day} {g('exit_time')}" if g("exit_time") else g("exit_date") or when
                     a, b = parse_time(when), parse_time(end)
                     if a and b and a[2] != b[2]:  # a time for one half only: the days count
                         when, end = a[0].date().isoformat(), b[0].date().isoformat()
-                    pair(out, ln, g("symbol"), side, q, when, px, end, left, fee)
+                    pair(out, ln, what, side, q, when, px, end, left, fee)
                 said = {k: v for k, v in (("setup", " ".join(g("setup").split())[:40]), ("note", g("note")[:4000])) if v}
                 if said:
                     out.fills[n]["say"] = said
@@ -920,6 +1068,12 @@ def _check(out, f, order, mults, fills):
             out.problem(f["line"], f"the time '{str(f['time'])[:30]}' was not understood")
         return
     sym = parse_symbol(f["symbol"], f["hint"], t[0].year)
+    if not sym and f["hint"] != "fut":
+        o = read_option(f["symbol"], t[0].date())
+        if o and None in o.values():
+            out.problem(f["line"], f"the option '{str(f['symbol'])[:30]}' does not say {option_gap(o)}")
+            return
+        sym = option(o["under"], o["cp"], o["strike"], o["expiry"]) if o else None
     if not sym:
         out.problem(f["line"], f"the symbol '{str(f['symbol'])[:30]}' was not understood")
         return

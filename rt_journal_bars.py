@@ -16,6 +16,8 @@ PAD = {"1m": (3, 1, 28), "5m": (4, 3, 58), "15m": (6, 4, 58), "1h": (12, 6, 700)
 def yahoo_symbol(t):
     if t["kind"] == "fut":
         return CONT[t["root"]] + "=F" if t["root"] in CONT else None
+    if t["kind"] == "opt" and t["under"].startswith("/"):  # an option on a future
+        return CONT[t["under"][1:]] + "=F" if t["under"][1:] in CONT else None
     s = (t["under"] if t["kind"] == "opt" else t["sym"]).replace(".", "-").replace(" ", "-")
     if t["kind"] == "opt":
         s = INDEX.get(s, s)
