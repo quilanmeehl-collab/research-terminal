@@ -1678,10 +1678,13 @@ def wl(t="", a="", **kw):
     cols = [("t", "Ticker", "cmd"), ("name", "Name", "text"), ("last", "Last", "num2"), ("d1", "1D", "spct2"), ("w1", "1W", "spct1"),
             ("m1", "1M", "spct1"), ("ytd", "YTD", "spct1"), ("y1", "1Y", "spct1"), ("del", "", "cmdbtn")]
     notes = ([msg] if msg else []) + [f"The list you pick here is the one in the moving strip at the top. Alerts, the calendar and filings follow every list ({len(names)} now)."]
+    shared = next((k_ for k_, v in _lists().items() if v.get("owner") == (uid() or "local") and v.get("list") == d["active"]), None)
+    if shared:
+        notes.append(f"You share this list with everybody (Shared watchlists, number {shared}). They also see what you add later. Your other lists are yours alone.")
     return {"title": "WL", "sub": f"watchlist: {d['active'].lower()}", "lists": names, "active": d["active"],
             "quotes": [{"t": r["t"], "name": r["name"], "last": r["last"], "chg": r["d1"], "sp": spark(px[r["t"]])} for r in rows],
             "tabs": [{"param": "list", "options": names, "current": d["active"]}] if len(names) > 1 else [],
-            "notes": notes, "next": (["WL RESET"] if d["active"] == "MAIN" else []) + ([f"WL DROP {d['active']}"] if len(names) > 1 else []),
+            "notes": notes, "next": ([f"LISTS UNSHARE {shared}"] if shared else []) + (["WL RESET"] if d["active"] == "MAIN" else []) + ([f"WL DROP {d['active']}"] if len(names) > 1 else []),
             "blocks": [grid(form("WL ADD {ticker}", [("ticker", f"Add a ticker to {d['active'].lower()}", "")], "Add"),
                             form("WL NEW {name}", [("name", "Start another list (for example SWINGS or EARNINGS)", "")], "New list")),
                        table(rows, cols) if rows else {"type": "text", "text": "This list is empty. Add a ticker above."}],
@@ -6871,14 +6874,75 @@ def paper_names():
         return {}
 
 
-@fn("paper", "Paper trading: practice with $100,000 of pretend money", "PAPER · PAPER BUY AAPL 10 · PAPER BUY AAPL 10 180 (limit) · PAPER SELL AAPL ALL · PAPER CANCEL 3 · PAPER NAME yourname",
+# Who may see a paper account. Nobody but its owner, until the owner says otherwise. A public name alone (for ideas and shared lists) shows nothing of it.
+SHARE = {"NOBODY": 0, "RETURN": 1, "STOCKS": 2}  # 1: name and return on the leaderboard, 2: which stocks and their share of the account too
+
+
+def paper_shares():
+    d = _f13_json_path(DATA / "paper_share.json")
+    return d if isinstance(d, dict) else {}
+
+
+def paper_share(u=None):
+    v = paper_shares().get(u or uid() or "local", 0)
+    return v if v in (1, 2) else 0
+
+
+def paper_ready(p):
+    """Old and busy enough to be ranked."""
+    try:
+        age = (dt.datetime.now() - dt.datetime.fromisoformat(p["created"])).days
+    except Exception:
+        age = 999
+    return age >= PAPER_MIN_DAYS and len(p.get("trades", [])) >= PAPER_MIN_TRADES and len({x["t"] for x in p.get("trades", [])}) >= PAPER_MIN_TICKERS
+
+
+PAPER_WAIT = f"once you have traded {PAPER_MIN_TICKERS} different stocks and the account is {PAPER_MIN_DAYS} days old"
+
+
+def share_words(p=None):
+    """One plain sentence: who can see this person's paper account right now."""
+    lv = paper_share()
+    if not lv:
+        return "Only you can see your paper account."
+    p = p or paper_read() or {}
+    return (f"On the leaderboard as {my_name()}: others see your return" + (" and your stocks." if lv == 2 else ", not your stocks.")
+            + ("" if p.get("created") and paper_ready(p) else f" You show up {PAPER_WAIT}."))
+
+
+def paper_set_share(ar, raw=""):
+    """PAPER SHOW NOBODY, PAPER SHOW RETURN [public name], PAPER SHOW STOCKS [public name]"""
+    lv, me = SHARE.get(ar[1] if len(ar) > 1 else ""), uid() or "local"
+    if lv is None:
+        raise ValueError("Type PAPER SHOW NOBODY, PAPER SHOW RETURN or PAPER SHOW STOCKS.")
+    if lv:
+        no_banned()
+        if len(ar) > 2:
+            typed = str(raw or "").split()
+            paper_set_name(ar[2], "NAME " + (typed[2] if len(typed) > 2 and typed[2].upper() == ar[2] else ar[2]))
+        if not my_name():
+            raise ValueError("Pick a public name first.")
+    with glock("paper_share"):
+        d = paper_shares()
+        d.pop(me, None)
+        if lv:
+            d[me] = lv
+        wjson(DATA / "paper_share.json", d)
+    if not lv:
+        return "Only you can see your paper account now."
+    _bg(("paper board",), paper_board_rebuild)
+    p = paper_read() or {}
+    return "You are on the leaderboard now." if p.get("created") and paper_ready(p) else f"Saved. You show up on the leaderboard {PAPER_WAIT}."
+
+
+@fn("paper", "Paper trading: practice with $100,000 of pretend money", "PAPER · PAPER BUY AAPL 10 · PAPER BUY AAPL 10 180 (limit) · PAPER SELL AAPL ALL · PAPER CANCEL 3 · PAPER SHOW NOBODY (or RETURN, or STOCKS)",
     ticker=False, group="Portfolio")
 def paper(t="", a="", view="", raw="", **kw):
     if hosted() and not uid():
         raise ValueError("Sign in to paper trade.")
     ar = args(a)
     msg = ""
-    if ar and ar[0] in ("BUY", "SELL", "CANCEL", "RESET", "NAME"):
+    if ar and ar[0] in ("BUY", "SELL", "CANCEL", "RESET", "NAME", "SHOW"):
         msg = paper_cmd(ar, raw)
     p = paper_read() or paper_new()
     held = list(p["pos"])
@@ -6919,11 +6983,11 @@ def paper(t="", a="", view="", raw="", **kw):
                   f"The market is closed. Orders you place now fill when it opens ({next_open_text()}), at the price then.")
                  + " Prices can be a few minutes behind. No fees, no shorting, no borrowing.")
     if not p["trades"]:
-        notes.append("New here? You have $100,000 of pretend money. Buy a stock below, watch how it does, and see how you rank against everyone else. "
+        notes.append("New here? You have $100,000 of pretend money. Buy a stock below and watch how it does. "
                      "Nothing here is real money and nothing is advice.")
     buy = form("PAPER BUY {ticker} {shares} {limit}", [("ticker", "Ticker", ""), ("shares", "Shares", ""), ("limit", "Limit price (optional)", "")], "Buy", "Buy")
     sell = form("PAPER SELL {ticker} {shares} {limit}", [("ticker", "Ticker", ""), ("shares", "Shares or ALL", ""), ("limit", "Limit price (optional)", "")], "Sell", "Sell")
-    blocks = [grid(buy, sell)]
+    blocks = [{"type": "share", "level": paper_share(), "text": share_words(p)}, grid(buy, sell)]
     blocks.append(table(rows, [("t", "Ticker", "cmd"), ("sh", "Shares", "num0"), ("cost", "Avg cost", "num2"), ("px", "Price", "num2"), ("mv", "Value", "money"),
                                ("w", "Weight %", "num1"), ("pnl", "P&L", "smoney"), ("pnlp", "P&L %", "spct1"), ("sell", "", "cmdbtn")], "Holdings")
                   if rows else {"type": "text", "title": "Holdings", "text": "No stocks yet. All $100,000 is cash."})
@@ -6941,11 +7005,6 @@ def paper(t="", a="", view="", raw="", **kw):
         h_ = p["hist"]
         blocks.append(chart([{"x": [x[0] for x in h_], "y": [x[1] for x in h_], "type": "scatter", "mode": "lines", "name": "Account value"}],
                             {"yaxis": {"tickprefix": "$"}}, 260, "Account value, end of each day"))
-    if me:
-        blocks.append({"type": "text", "title": "Leaderboard", "text": f"You show on the leaderboard as {me}"
-                       + ("" if len(p["trades"]) >= PAPER_MIN_TRADES else f" once you have made {PAPER_MIN_TRADES} trades") + ". Type PAPER NAME OFF to leave it."})
-    else:
-        blocks.append(form("PAPER NAME {name}", [("name", "Leaderboard name (3 to 20 letters, numbers or _)", "")], "Join the leaderboard", "Leaderboard"))
     blocks.append({"type": "text", "title": "Start over", "text": "Want a clean slate? Type PAPER RESET CONFIRM. It puts you back to $100,000 and clears your trades. "
                    "Your leaderboard return starts again from zero."})
     return {"title": "PAPER", "sub": "paper trading", "kpis": k, "notes": notes, "blocks": blocks, "next": ["LEADERS", "PORT", "SCREEN"],
@@ -6957,6 +7016,8 @@ def paper_cmd(ar, raw=""):
     op = ar[0]
     if op == "NAME":
         return paper_set_name(ar[1] if len(ar) > 1 else "", raw)
+    if op == "SHOW":
+        return paper_set_share(ar, raw)
     with ulock("paper"):
         p = paper_read() or paper_new()
         if op == "RESET":
@@ -7054,9 +7115,11 @@ def paper_set_name(name, raw=""):
             for n_ in mine:
                 names.pop(n_)
             wjson(DATA / "paper_names.json", names)
-            return "You left the leaderboard." if mine else "You were not on the leaderboard."
+            with glock("paper_share"):
+                wjson(DATA / "paper_share.json", {k_: v for k_, v in paper_shares().items() if k_ != me})
+            return "Your public name is gone, and only you can see your paper account." if mine else "You had no public name."
         if not NAME_RE.match(shown):
-            raise ValueError("Leaderboard names are 3 to 20 letters, numbers or _ (no spaces).")
+            raise ValueError("Public names are 3 to 20 letters, numbers or _ (no spaces).")
         if clean_text(shown.replace("_", " "), "name")[1] or clean_text(shown, "name")[1]:
             raise ValueError("Pick a different name. That one has language that is not allowed here.")
         taken = {n_.lower(): u_ for n_, u_ in names.items()}
@@ -7069,7 +7132,7 @@ def paper_set_name(name, raw=""):
             names.pop(n_)
         names[shown] = me
         wjson(DATA / "paper_names.json", names)
-    return f"You are on the leaderboard as {shown}."
+    return f"Your public name is {shown}. It shows on ideas and lists you post, nothing else."
 
 
 def _f13_json_path(f):
@@ -7080,29 +7143,35 @@ def _f13_json_path(f):
 
 
 def _paper_board_read():
-    return _f13_json_path(DATA / "paper_board.json")
+    """The leaderboard as it may be shown right now. Who went private a second ago is gone here at once, whatever the saved copy still holds."""
+    b = _f13_json_path(DATA / "paper_board.json")
+    if not isinstance(b, dict):
+        return None
+    sh, names, bn, rows = paper_shares(), paper_names(), banned(), []
+    for r in b.get("rows", []):
+        u_ = names.get(r.get("name"))
+        lv = sh.get(u_, 0) if u_ and r.get("u") == u_ and u_ not in bn else 0
+        if lv in (1, 2):
+            rows.append({k_: v for k_, v in r.items() if k_ != "u" and (lv == 2 or k_ not in ("n", "top", "pos"))})
+    return {**b, "rows": rows}
 
 
 def paper_board_rebuild():
-    """Value every named account at current prices and rank by return. Run in the background every few minutes."""
-    names = paper_names()
+    """Value the accounts of everyone who asked to be on the board and rank them by return. Run in the background every few minutes."""
+    names, sh = paper_names(), paper_shares()
     accts, waiting = [], 0
     bn = banned()
     for n_, u_ in names.items():
-        if u_ in bn:
+        if u_ in bn or sh.get(u_) not in (1, 2):
             continue
         p = _f13_json_path(DATA / "paper.json") if u_ == "local" else paper_read(u_)
         if not p or len(p.get("trades", [])) < PAPER_MIN_TRADES:
             continue
-        try:
-            age = (dt.datetime.now() - dt.datetime.fromisoformat(p["created"])).days
-        except Exception:
-            age = 999
-        if age < PAPER_MIN_DAYS or len({x["t"] for x in p.get("trades", [])}) < PAPER_MIN_TICKERS:
+        if not paper_ready(p):
             waiting += 1
             continue
-        accts.append((n_, p))
-    tick = sorted({t_ for _, p in accts for t_ in p["pos"]})
+        accts.append((n_, u_, p))
+    tick = sorted({t_ for _, _, p in accts for t_ in p["pos"]})
     px = {}
     if tick:
         try:
@@ -7111,14 +7180,28 @@ def paper_board_rebuild():
         except Exception as e:
             loop_log("paper board prices", e)
     rows = []
-    for n_, p in accts:
+    for n_, u_, p in accts:
         val = paper_value(p, px)
-        top = max(p["pos"].items(), key=lambda kv: kv[1]["sh"] * (px.get(kv[0]) or kv[1]["cost"]), default=(None, None))[0]
-        rows.append({"name": n_, "ret": (val / p["start"] - 1) * 100, "val": val, "n": len(p["pos"]), "trades": len(p["trades"]),
-                     "top": top or "cash", "since": p["created"][:10], "resets": p.get("resets", 0)})
+        r = {"name": n_, "u": u_, "ret": (val / p["start"] - 1) * 100, "val": val, "trades": len(p["trades"]), "since": p["created"][:10], "resets": p.get("resets", 0)}
+        if sh.get(u_) == 2:
+            pos = [{"t": t_, "w": v["sh"] * (px.get(t_) or v["cost"]) / val * 100 if val else None,
+                    "g": (px[t_] / v["cost"] - 1) * 100 if px.get(t_) and v["cost"] else None} for t_, v in p["pos"].items()]
+            pos.sort(key=lambda x: -(x["w"] or 0))
+            r.update(n=len(pos), top=pos[0]["t"] if pos else "cash", pos=pos[:60])
+        rows.append(r)
     rows.sort(key=lambda r: -r["ret"])
     wjson(DATA / "paper_board.json", {"at": dt.datetime.now().isoformat(timespec="seconds"), "rows": rows, "waiting": waiting})
     return len(rows)
+
+
+@fn("seen", "What other members can see of you", "SEEN", ticker=False, hidden=True)
+def seen(t="", a="", **kw):
+    """For Settings and the question who may see the paper account. Read from the files other members' pages are made from, so it cannot say one thing and show another."""
+    if hosted() and not uid():
+        return {"signed": False}
+    me, nm = uid() or "local", my_name()
+    return {"signed": True, "name": nm, "share": paper_share(), "words": share_words(), "ideas": sum(1 for x in _ideas() if x.get("u") == me),
+            "lists": [v["list"] for v in _lists().values() if v.get("owner") == me] if nm else []}
 
 
 @fn("leaders", "Paper trading leaderboard: who is up the most with their $100,000", "LEADERS", ticker=False, group="Portfolio")
@@ -7138,6 +7221,7 @@ def leaders(t="", a="", **kw):
             hid.add(ar[1].lower())
             wjson(DATA / "paper_hidden.json", sorted(hid))
         paper_board_rebuild()
+        ar = []
     b = _paper_board_read()
     if not b or time.time() - dt.datetime.fromisoformat(b["at"]).timestamp() > 900:
         try:
@@ -7146,12 +7230,18 @@ def leaders(t="", a="", **kw):
         except Exception as e:
             loop_log("paper board", e)
     rows = (b or {}).get("rows", [])
+    if ar:
+        return _leader_stocks(rows, ar[0])
     me = next((n_ for n_, u_ in paper_names().items() if u_ == (uid() or "local")), None)
     out = []
     for i, r in enumerate(rows[:100]):
-        out.append({**r, "rank": i + 1, "_cls": "total" if r["name"] == me else ""})
-    notes = [f"Everyone starts with $100,000 of pretend money. Ranked by return since they started (or last reset). You appear once your account is {PAPER_MIN_DAYS} days old "
-             f"and you have traded {PAPER_MIN_TICKERS} different stocks, after you pick a name on the PAPER page. Resets start the clock again and are shown. Updated every few minutes."]
+        x = {k_: v for k_, v in r.items() if k_ != "pos"}
+        x.update(rank=i + 1, _cls="total" if r["name"] == me else "", hold=f"{r['n']}, biggest {r['top']}" if r.get("n") else "Cash" if r.get("n") == 0 else "Private")
+        if r.get("pos") is not None:
+            x["_cmd"] = f"LEADERS {r['name'].upper()}"
+        out.append(x)
+    notes = ["Everyone starts with $100,000 of pretend money and is ranked by return. Paper accounts are private: whoever is here switched it on. Click somebody who shows their stocks to see all of them.",
+             f"After you switch it on under Paper account, you show up {PAPER_WAIT}. A reset starts the clock again and is shown. Updated every few minutes."]
     if b and b.get("waiting"):
         notes.append(f"{b['waiting']} more traders will appear once they meet those rules.")
     if b:
@@ -7160,11 +7250,28 @@ def leaders(t="", a="", **kw):
     if rows:
         k += [kpi("Best return", rows[0]["ret"], "spct1"), kpi("Median return", float(np.median([r["ret"] for r in rows])), "spct1"),
               kpi("Beating zero", sum(1 for r in rows if r["ret"] > 0) / len(rows) * 100, "pct1")]
-    blocks = [table(out, [("rank", "#", "num0"), ("name", "Trader", "text"), ("ret", "Return", "spct1"), ("val", "Account value", "money"), ("n", "Stocks", "num0"),
-                          ("trades", "Trades", "num0"), ("top", "Biggest holding", "text"), ("since", "Started", "text"), ("resets", "Resets", "num0")], "Top 100")
-              if out else {"type": "text", "text": "Nobody on the board yet. Be the first: open PAPER, make a few trades and pick a name."}]
+    blocks = [table(out, [("rank", "#", "num0"), ("name", "Trader", "text"), ("ret", "Return", "spct1"), ("val", "Account value", "money"),
+                          ("trades", "Trades", "num0"), ("hold", "Stocks", "text"), ("since", "Started", "text"), ("resets", "Resets", "num0")], "Top 100")
+              if out else {"type": "text", "text": "Nobody shows an account yet. Make a few practice trades, then switch it on under Paper account."}]
+    if uid() or not hosted():
+        blocks.append({"type": "share", "level": paper_share(), "title": "You", "text": share_words()})
     return {"title": "LEADERS", "sub": "paper trading leaderboard", "kpis": k, "notes": notes, "blocks": blocks, "next": ["PAPER"],
             "source": "Pretend money only. Values use the latest prices from Yahoo Finance. Not advice."}
+
+
+def _leader_stocks(rows, who):
+    """The stocks of one person who chose to show them. The same answer for a private account and for a name that does not exist."""
+    i = next((k_ for k_, r in enumerate(rows) if r["name"].upper() == who and r.get("pos") is not None), None)
+    if i is None:
+        raise ValueError("Nobody with that name shows their stocks.")
+    r = rows[i]
+    cash = max(0.0, 100 - sum(x["w"] or 0 for x in r["pos"]))
+    out = [{**x, "_cmd": f"{x['t']} DES"} for x in r["pos"]] + ([{"t": "Cash", "w": cash, "g": None}] if cash >= 0.05 else [])
+    return {"title": "LEADERS", "sub": r["name"], "kpis": [kpi("Rank", f"{i + 1} of {len(rows)}", "text"), kpi("Return", r["ret"], "spct1"), kpi("Trades", r["trades"], "num0"),
+                                                           kpi("Started", r["since"], "text")],
+            "notes": [f"{r['name']} chose to show this paper account. Pretend money, not advice."],
+            "blocks": [table(out, [("t", "Stock", "text"), ("w", "Share of the account %", "num1"), ("g", "Gain %", "spct1")], f"What {r['name']} holds")],
+            "next": ["LEADERS"], "source": "Pretend money only. Values use the latest prices from Yahoo Finance. Not advice."}
 
 
 def paper_jobs():
@@ -7817,13 +7924,17 @@ def owner_push(title, msg):
 
 
 def forget_user(u):
-    """Called when an account is deleted: remove its posts, public name and shared lists."""
+    """Called when an account is deleted: remove its posts, public name, leaderboard setting, Discord link and shared lists."""
     if not u:
         return
     with glock("ideas"):
         wjson(DATA / "ideas.json", [x for x in _ideas() if x.get("u") != u])
     with glock("paper_names"):
         wjson(DATA / "paper_names.json", {n_: v for n_, v in paper_names().items() if v != u})
+    with glock("paper_share"):
+        wjson(DATA / "paper_share.json", {k_: v for k_, v in paper_shares().items() if k_ != u})
+    with glock("discord_links"):
+        wjson(DATA / "discord_links.json", {k_: v for k_, v in _dlinks().items() if v != u})
     with glock("shared_lists"):
         wjson(DATA / "shared_lists.json", {k_: v for k_, v in _lists().items() if v.get("owner") != u})
 
@@ -8217,7 +8328,7 @@ def ptab(**kw):
     me = next((n_ for n_, u_ in paper_names().items() if u_ == (uid() or "local")), None)
     rows = (_paper_board_read() or {}).get("rows", [])
     rank = next((i + 1 for i, r in enumerate(rows) if me and r["name"] == me), None)
-    return {"signed": True, "val": val, "ret": (val / p["start"] - 1) * 100, "gain": val - p["start"], "cash": p["cash"], "name": me, "rank": rank, "of": len(rows), "open": market_open(),
+    return {"signed": True, "val": val, "ret": (val / p["start"] - 1) * 100, "gain": val - p["start"], "cash": p["cash"], "name": me, "share": paper_share(), "words": share_words(p), "rank": rank, "of": len(rows), "open": market_open(),
             "hist": [[str(x[0])[:10], round(float(x[1]), 2)] for x in p.get("hist", [])[-250:]], "pos": pos, "orders": [{"id": o["id"], "side": o["side"], "t": o["t"], "sh": o["sh"], "limit": o.get("limit")} for o in p["orders"]],
             "trades": [{"ts": x["ts"][:10], "side": x["side"], "t": x["t"], "sh": x["sh"], "px": x["px"]} for x in p["trades"][-20:]][::-1]}
 
@@ -8238,7 +8349,8 @@ def cfeed(**kw):
         nm = my_name()
     except Exception:
         nm = None
-    return {"signed": bool(uid()) or not hosted(), "name": nm, "feed": feed, "board": [{"name": r["name"], "ret": r["ret"]} for r in rows[:25]], "traders": len(rows)}
+    return {"signed": bool(uid()) or not hosted(), "name": nm, "feed": feed, **({"share": paper_share(), "words": share_words()} if uid() or not hosted() else {}),
+            "board": [{"name": r["name"], "ret": r["ret"], **({"open": 1} if r.get("pos") is not None else {})} for r in rows[:25]], "traders": len(rows)}
 
 
 MHUB_IDX = ["^GSPC", "^NDX", "^DJI", "^RUT", "^VIX", "^TNX", "DX-Y.NYB", "CL=F", "GC=F", "BTC-USD"]
@@ -8311,9 +8423,9 @@ def today(**kw):
             nm = next((n_ for n_, u_ in paper_names().items() if u_ == me), None)
             rows = (_paper_board_read() or {}).get("rows", [])
             rank = next((i + 1 for i, r in enumerate(rows) if nm and r["name"] == nm), None)
-            out["paper"] = {"val": val, "ret": (val / p["start"] - 1) * 100, "n": len(p["pos"]), "rank": rank, "of": len(rows), "name": nm}
+            out["paper"] = {"val": val, "ret": (val / p["start"] - 1) * 100, "n": len(p["pos"]), "rank": rank, "of": len(rows), "name": nm, "share": paper_share()}
         else:
-            out["paper"] = {"none": True}
+            out["paper"] = {"none": True, "share": paper_share()}
     except Exception as e:
         loop_log("today paper", e)
     # lessons
@@ -8810,7 +8922,8 @@ def filter_page(t="", a="", raw="", **kw):
 
 # ------------------------------------------------------------------ WHATSNEW: release notes shown once after an update
 CHANGELOG = [
-    ["0.21.0", "2026-12-22", [("A trade journal of your own", "Bring in the file from your broker (Tradovate, TopstepX, NinjaTrader, TradingView, Robinhood, Webull, thinkorswim, or any list of buys and sells). It pairs your buys and sells, options and spreads included, checks every trade against the rules you set for yourself, and shows what makes you money and what costs you money. Only you can see it, and you can delete all of it at any time. It is new, so if your file is not read right, tell us under Send feedback.", "JOURNAL"),
+    ["0.21.0", "2026-12-22", [("Your paper account is private now", "Nobody else sees your practice account unless you say so, also if you were on the leaderboard before. To be on it, open Paper account, tap Who can see it and pick what others may see: only your return, or your return and your stocks. You can take it back at any time. Your portfolio, watchlists, alerts and notes are for you alone, as they always were.", "PAPER"),
+                              ("A trade journal of your own", "Bring in the file from your broker (Tradovate, TopstepX, NinjaTrader, TradingView, Robinhood, Webull, thinkorswim, or any list of buys and sells). It pairs your buys and sells, options and spreads included, checks every trade against the rules you set for yourself, and shows what makes you money and what costs you money. Only you can see it, and you can delete all of it at any time. It is new, so if your file is not read right, tell us under Send feedback.", "JOURNAL"),
                               ("Game plan: the prices that matter", "Open any stock, index, future or coin and pick Plan. One ladder with the highs and lows, averages and option levels around the price, for today or for the week, plus how far it usually moves and what news is due.", "SPY PLAN"),
                               ("Before the bell", "The morning on one page: futures, your stocks, what is moving before the open and why, who reports, what news is due and which stocks are halted.", "PREP"),
                               ("What happened next", "Pick a setup, like a gap up or a 52-week high, and see how often stocks were higher afterwards. An ordinary day stands right next to it, so you can see whether the setup means anything.", "SETUP"),
@@ -10067,7 +10180,7 @@ def discord_lb_payload(n=10, title="Paper trading leaderboard"):
     rows = (b.get("rows") or [])[:n]
     if not rows:
         return None
-    lines = [f"`{i + 1:>2}.` **{r['name']}**  {r['ret']:+.1f}%  (${r['val']:,.0f})  · biggest: {r['top']}" for i, r in enumerate(rows)]
+    lines = [f"`{i + 1:>2}.` **{r['name']}**  {r['ret']:+.1f}%  (${r['val']:,.0f})" + (f"  · biggest: {r['top']}" if r.get("top") else "") for i, r in enumerate(rows)]
     return {"embeds": [{"title": title, "url": site_url("LEADERS"), "color": 0xF5B544,
                         "description": "\n".join(lines) + f"\n\nEveryone starts with $100,000 of pretend money. [Start trading]({site_url('PAPER')})",
                         "footer": {"text": "Paper trading only, not real money or advice. Ranked by return since start or last reset."}}]}
@@ -10255,13 +10368,14 @@ def discord_cmd(name, opts, did, dname):
                 return _dmsg("Add a name, like `/rank name:Giggy`, or use /link once so /rank shows yours.", ephemeral=True)
             want = next((n_ for n_, x in paper_names().items() if x == u_), "")
             if not want:
-                return _dmsg("Your account has no public name yet, so it is not on the leaderboard. Pick one on the Paper trading page: " + site_url("PAPER"), ephemeral=True)
+                return _dmsg("Your paper account is private. To show it on the leaderboard, open Paper account on the site: " + site_url("PAPER"), ephemeral=True)
         i = next((k for k, r in enumerate(rows) if r["name"].lower() == want.lower()), None)
         if i is None:
-            return _dmsg(f"No one called {want[:20]} is on the leaderboard. Names only show up after their first trade is priced.", ephemeral=True)
+            return _dmsg(f"No one called {want[:20]} is on the leaderboard. Paper accounts are private until their owner switches it on.", ephemeral=True)
         r = rows[i]
         return _dmsg("", embed={"title": f"{r['name']}: #{i + 1} of {len(rows)}", "url": site_url("LEADERS"), "color": 0xF5B544,
-                                "description": f"Return **{r['ret']:+.1f}%** · account **${r['val']:,.0f}**\nBiggest position: {r['top']} · {r['n']} holding{'s' if r['n'] != 1 else ''} · trading since {r['since']}",
+                                "description": f"Return **{r['ret']:+.1f}%** · account **${r['val']:,.0f}**\n" + (f"Biggest position: {r['top']} · {r['n']} holding{'s' if r['n'] != 1 else ''} · " if r.get("top") else "")
+                                + f"Trading since {r['since']}",
                                 "footer": {"text": "Paper trading with pretend money, not advice."}})
     if name == "ideas":
         t_ = str(opts.get("ticker") or "").upper().strip().lstrip("$")

@@ -161,6 +161,9 @@ tr:last-child td{border-bottom:none}
 .note{background:var(--soft);border:1px solid var(--softline);border-radius:8px;color:var(--softtext);padding:9px 12px;margin-bottom:10px;line-height:1.45}
 .g{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:18px;margin-bottom:6px}.g>div{min-width:0;overflow-x:auto}
 .txt{white-space:pre-wrap;line-height:1.6;color:var(--body);max-width:900px}.txt.mono{font-family:Consolas,monospace;font-size:13px}
+button.tab{background:none;font-family:inherit}
+.shl{display:flex;align-items:center;gap:10px;margin:14px 0 16px;color:var(--body);font-size:14px;line-height:1.45}.shl span{flex:0 1 auto;min-width:0}.shl svg{width:17px;height:17px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;color:var(--dim)}.shl .mini{flex:none;font-family:inherit;margin-left:4px}@media(max-width:820px){.shl{display:grid;grid-template-columns:17px 1fr;gap:0 10px;align-items:start}.shl svg{margin-top:2px}.shl .mini{grid-column:2;justify-self:start;margin:10px 0 0}}
+.shr{display:flex;gap:13px;align-items:flex-start;padding:13px 15px;border:1px solid var(--line);border-radius:14px;margin:0 0 10px;cursor:pointer}.shr input{appearance:none;flex:none;width:20px;height:20px;margin:1px 0 0;border:1.6px solid var(--dim);border-radius:50%;background:none;cursor:pointer}.shr input:checked{border:6px solid var(--text)}.shr input:focus-visible{outline:2px solid var(--text);outline-offset:3px}.shr:has(input:checked){background:color-mix(in srgb,var(--text) 9%,transparent);border-color:color-mix(in srgb,var(--text) 45%,transparent)}.shr b{display:block;font-size:15.5px;font-weight:600}.shr small{display:block;font-size:13px;line-height:1.45;color:var(--dim);margin-top:2px}.shn{display:block;margin:4px 0 12px;font-size:13px;color:var(--dim)}.shn input{display:block;width:100%;box-sizing:border-box;margin-top:6px;height:44px;border-radius:12px;border:1px solid var(--line);background:color-mix(in srgb,var(--text) 6%,transparent);color:var(--text);font:inherit;font-size:16px;padding:0 14px;outline:none}.shn input:focus{border-color:var(--text)}.shq .msg{color:var(--dn);font-size:13.5px;min-height:18px}.shq .always{font-size:13px;line-height:1.5;color:var(--dim);margin:2px 0 6px}
 .aios>button{all:unset;cursor:pointer;display:inline-flex;align-items:center;min-height:30px;font-size:13px;color:var(--dim);text-decoration:underline;text-underline-offset:3px}.aios>button:hover{color:var(--text)}.aios>button:focus-visible{outline:2px solid var(--text)}@media(max-width:820px){.aios>button{min-height:44px}}
 .lnk{padding:11px 0;border-bottom:1px solid var(--line)}.lnk a{text-decoration:none;font-size:15px;color:var(--text);font-weight:600}.lnk a:hover{color:var(--amber)}
 .lnk .m{color:var(--dim);font-size:12px;margin-top:3px}.lnk .x{color:var(--body);margin-top:4px;line-height:1.45}
@@ -438,7 +441,7 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
   .ptitle .btns{flex:none;display:flex;white-space:nowrap}.ptitle .btns span{padding:0 9px}
   .tab{font-size:13px;padding:6px 11px}.tabsrow{gap:6px 10px}
   .indbar{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}.indbar::-webkit-scrollbar{display:none}.indbar>*{flex:none}
-  .set select,.set input{max-width:100%}.set .row>span:first-child{min-width:0;flex:1 1 130px}
+  .set select,.set input{max-width:100%}.set .row>span:first-child{min-width:0;flex:1 1 130px}.set .row.tx{display:grid;grid-template-columns:1fr auto;gap:5px 14px;align-items:start;padding:12px 0}.set .row.tx>span:first-child{grid-column:1/-1;font-weight:600}
   #glpop{max-width:calc(100vw - 24px)}
 }
 </style>
@@ -728,6 +731,7 @@ function renderBlock(b,charts){
   if(b.type==='chart'){const id='c'+(++pid);charts.push([id,b]);if(b.kind==='price'&&!window.__lwFail)return `${title}<div class="lwwrap" style="position:relative"><div class="lwleg" id="${id}_l"></div><div id="${id}" style="height:${(b.h||320)+60}px"></div><div class="lwhint dim">${matchMedia('(pointer: coarse)').matches?'<span class="lwz"><span class="mini" data-lwz="in" aria-label="Zoom in">+</span><span class="mini" data-lwz="out" aria-label="Zoom out">&minus;</span><span class="mini" data-lwz="reset">Reset</span></span>Pinch or + to zoom, swipe sideways to move, drag the price axis to stretch it (then drag the chart any way). Reset or double tap to fit.':'Scroll to zoom, hold and drag to move in any direction, drag the price axis to stretch it, double-click to reset.'}</div></div>`;return `${title}<div id="${id}" style="height:${b.h||320}px"></div>`;}
   if(b.type==='x'){const id='x'+(++pid);charts.push([id,b]);return `${title}<div class="xb" id="${id}" data-x="${esc(b.x)}"><div class="sk big"></div></div>`;}
   if(b.type==='text')return `${title}<div class="txt${b.mono?' mono':''}">${esc(b.text)}</div>`;
+  if(b.type==='share')return `${title}${shareLine(b.level,b.text)}`;
   if(b.type==='embed'){const lt=PAPER?'light':'dark',ok=(b.items||[]).filter(x=>String(x.src).startsWith('https://embed.polymarket.com/')),fr=(x,u,h)=>`<iframe title="${esc(x.title||'')}" src="${esc(String(u).replace('theme=dark','theme='+lt))}" height="${h}" scrolling="no" loading="lazy" referrerpolicy="no-referrer"></iframe>`;if(!ok.length)return '';
     return `<div class="pmg"><div class="pmh"><h3>${esc(b.title||'')}</h3>${b.sub?`<span>${esc(b.sub)}</span>`:''}${ok.some(x=>x.big)?'<button class="mini" data-pmbig="1">Show charts</button>':''}</div><div class="pmr">${ok.map(x=>`<figure class="pmc" data-big="${esc(x.big||'')}" data-src="${esc(x.src)}"><figcaption title="${esc(x.title||'')}">${esc(x.title||'')}</figcaption>${fr(x,x.src,x.big?108:300)}</figure>`).join('')}</div></div>`;}
   if(b.type==='xembed'){if(!b.handles.length)return '<div class="note">You are not following anyone yet. Add an account below.</div>';
@@ -769,7 +773,7 @@ let ME='';const MEM={},FLY=new Map();
 const nap=ms=>new Promise(z=>setTimeout(z,ms));
 function keepGet(f){const m=MEM[f];if(m)return m;if(!ME)return null;try{const s=JSON.parse(localStorage.getItem('rt_s_'+f)||'null');if(s&&s.me===ME&&Date.now()-s.at<3*864e5)return MEM[f]=s;}catch(e){}return null;}
 function keepSet(f,d){const s=MEM[f]={d,at:Date.now(),me:ME};if(!ME)return;try{const j=JSON.stringify(s);if(j.length<90000)localStorage.setItem('rt_s_'+f,j);}catch(e){}}
-function keepDrop(f){({wl:['wl','tape'],lists:['wl','tape'],port:['tape'],paper:['ptab','today','home2'],ideas:['cfeed','today','home2'],learn:['today','home2']}[f]||[]).forEach(k=>{delete MEM[k];if(window.RT_PRE)delete window.RT_PRE[k];try{localStorage.removeItem('rt_s_'+k);}catch(e){}});}
+function keepDrop(f){if(f==='paper'||f==='lists')[...PGC.keys()].forEach(k=>{if(/^(PAPER|LEADERS|LISTS|WL)\|/.test(k))PGC.delete(k);});({wl:['wl','tape'],lists:['wl','tape'],port:['tape'],paper:['ptab','today','home2','cfeed'],ideas:['cfeed','today','home2'],learn:['today','home2']}[f]||[]).forEach(k=>{delete MEM[k];if(window.RT_PRE)delete window.RT_PRE[k];try{localStorage.removeItem('rt_s_'+k);}catch(e){}});}
 // draw(d,old) runs once with what this device had (old=true) and again with the new answer. fresh=true skips the old one, right after you changed something.
 async function live(f,draw,fresh){const had=fresh?null:keepGet(f);if(had)draw(had.d,true);
   let d;try{d=await call(f,{fast:1});}catch(e){d={error:String(e)};}
@@ -855,8 +859,10 @@ function tabsBar(){const cur=V.length?V[V.length-1].fn:'';const list=(ctxType&&c
   $('stabs').innerHTML=list.map(tb).join('')+(eq?(m2&&inMore?tb(EQ_MORE.find(x=>x[0]===cur)):'')+`<span class="stab${inMore&&!m2?' on':''}" data-more="1">More ${exp?'\u25B4':'\u25BE'}</span>`+(exp?'<span style="flex-basis:100%;height:0"></span>'+eqMore().map(tb).join(''):''):'')+`<span class="stab r" data-split="1" title="Show two views side by side">${split?'◧ Single view':'◧ Split view'}</span>`;
   requestAnimationFrame(()=>slideRow($('stabs'),'stabs'));document.querySelectorAll('nav .i').forEach(i=>i.classList.toggle('on',i.dataset.f===cur));document.querySelectorAll('nav .grp').forEach(g=>g.classList.toggle('has',!!g.querySelector('.i.on')));}
 function setCtx(t){if(t&&t!==ctx){ctx=t;ctxType='';$('s_nm').textContent=t;$('s_tk').textContent='';$('s_px').textContent='';$('s_ch').textContent='';$('s_sess').innerHTML='';$('s_ext').innerHTML='';header();}}
+// Pages about yourself: nothing on them is for others, so they have no Share and no Discord button.
+const MINE=new Set(['PORT','PAPER','JOURNAL','WL','ALRT','NOTE','CORR','SETTINGS','LINK','SUPPORT']);
 function mk(p){const el=document.createElement('div');el.className='panel';p.el=el;
-  el.innerHTML=`<div class="ptitle"><div><span class="t"></span><span class="sub"></span><span class="fresh" style="display:none"></span></div><div class="btns">${window.RT_DISCORD?'<span data-a="d" title="Post this page to the Discord server">Discord</span>':''}<span data-a="s" title="Copy a link to this page">Share</span><span data-a="r">Refresh</span><span data-a="x">Close</span></div></div><div class="pbody"><div class="skel" aria-label="Loading"><div class="row"><div class="sk"></div><div class="sk"></div><div class="sk"></div><div class="sk"></div></div><div class="sk big"></div><div class="sk ln"></div><div class="sk ln s"></div></div></div>`;
+  el.innerHTML=`<div class="ptitle"><div><span class="t"></span><span class="sub"></span><span class="fresh" style="display:none"></span></div><div class="btns">${MINE.has(p.fn)?'':(window.RT_DISCORD?'<span data-a="d" title="Post this page to the Discord server">Discord</span>':'')+'<span data-a="s" title="Copy a link to this page">Share</span>'}<span data-a="r">Refresh</span><span data-a="x">Close</span></div></div><div class="pbody"><div class="skel" aria-label="Loading"><div class="row"><div class="sk"></div><div class="sk"></div><div class="sk"></div><div class="sk"></div></div><div class="sk big"></div><div class="sk ln"></div><div class="sk ln s"></div></div></div>`;
   el.querySelector('.btns').onclick=e=>{const a=e.target.dataset.a;if(a==='r')load(p,'force');if(a==='x')closeView(p);if(a==='d')shareDiscord(p,e.target);
     if(a==='s'){const cmd=p.fn==='HELP'?'HELP':safeCmd((p.t?p.t+' ':'')+p.fn+(p.a?' '+p.a:''));const u=location.origin+'/?q='+encodeURIComponent(cmd);const sp=e.target;const done=m=>{sp.textContent=m;setTimeout(()=>sp.textContent='Share',1600);};
       (navigator.clipboard?navigator.clipboard.writeText(u):Promise.reject()).then(()=>done('Link copied'),()=>{prompt('Copy this link',u);});}};
@@ -1121,7 +1127,7 @@ function todayDraw(root,d,old){if(!root.isConnected||!d||d.error)return;root.cla
   const pp=d.paper;
   if(!pp||pp.none)set('paper','$100,000','of pretend money, ready. Make your first practice trade.','PAPER');
   else set('paper',`$${nf(pp.val,0)} <small class="${Math.abs(pp.ret)<.005?'dim':pp.ret>0?'up':'dn'}">${Math.abs(pp.ret)<.005?'':pp.ret>0?'+':'−'}${nf(Math.abs(pp.ret),2)}%</small>`,
-    pp.rank?`Rank #${pp.rank} of ${pp.of} on the leaderboard`:pp.name?`${pp.n} stocks · not on the board yet`:`${pp.n} stocks · pick a name to join the leaderboard`,'PAPER');
+    pp.rank?`Rank #${pp.rank} of ${pp.of} on the leaderboard`:pp.share?`${pp.n} stocks · on the leaderboard soon`:`${pp.n} stocks · only you can see it`,'PAPER');
   const L=d.learn;
   if(L)set('learn',L.next?esc(L.title):'All done',
     (L.streak?`<span class="fire">${L.streak} day${L.streak>1?'s':''} in a row</span> · `:'')+(L.next?`${L.done} of ${L.of} lessons done`:`You finished all ${L.of} lessons`),L.next?'LEARN '+L.next:'LEARN');
@@ -1161,7 +1167,7 @@ function phoneHome(){const st=startGet(),n=['stock','trade','lesson'].filter(k=>
    ${showList?`<div class="vstart"><div class="vsh"><h3>Start here</h3><span class="mini" data-k="hide">Hide</span></div><div class="sub">Three quick things and you know your way around. ${n} of 3 done.</div>
      <div class="vbar"><i style="width:${Math.max(4,n/3*100)}%"></i></div>
      ${step('stock','AAPL DES','Look up a stock','Try Apple: price, chart, financials','Done. Search any company the same way.')}
-     ${step('trade','PAPER','Make a practice trade','You have $100,000 of pretend money','Done. Watch it on the leaderboard.')}
+     ${step('trade','PAPER','Make a practice trade','You have $100,000 of pretend money','Done. Watch how it does.')}
      ${step('lesson','LEARN A1','Take lesson 1','2 minutes: what market cap means','Done. More in Learn.')}
      <div class="vtog" data-k="beg"><span><b>Explain every number</b><br><small>Plain-English notes under the numbers</small></span><span class="vsw${beg?' on':''}"></span></div></div>`:''}
    <div class="vtiles vbig">${tile('','search','Look up a stock','Price, chart, financials, value')}${tile('PAPER','wallet','Practice trading','$100,000 of pretend money')}
@@ -1179,7 +1185,7 @@ function phoneHelp(){const p={fn:'HELP',t:'',a:'',params:{}};mk(p);V.forEach(x=>
   p.el.querySelector('.pbody').innerHTML=`<div class="vguide">
    ${q('Find a company','Tap the search box at the top and type a name or ticker, like apple or NVDA. The tabs under its name switch between overview, chart, financials and value.','AAPL DES|Open Apple')}
    ${q('The bottom bar','Home brings you back here. Markets is the big picture for today. Trade has the page for the morning, your journal and paper trading. More has every other page.','')}
-   ${q('Practice trading','Everyone gets $100,000 of pretend money. Buy and sell real stocks at real prices and climb the leaderboard. Nothing real is at risk.','PAPER|Open paper trading')}
+   ${q('Practice trading','Everyone gets $100,000 of pretend money. Buy and sell real stocks at real prices. Only you see your account, unless you put it on the leaderboard yourself. Nothing real is at risk.','PAPER|Open paper trading')}
    ${q('Day and week trades','Before the bell shows what is moving, who reports and what news is due. Game plan, under any stock, lists the prices that matter today and this week.','PREP|Open Before the bell')}
    ${q('Trade journal','Bring in the file from your broker. It pairs your trades, checks them against your own rules and shows what makes and what costs you money. Only you can see it.','JOURNAL|Open the journal')}
    ${q('Learn as you go','Short lessons with a one-question check, each tied to a real page. Turn on Beginner mode in Settings and every number gets a plain-English note.','LEARN|Open lessons')}
@@ -1243,7 +1249,7 @@ function help(){if(IW<=820)return phoneHelp();const p={fn:'HELP',t:'',a:'',param
   <tr><th class="l" colspan="3">Trade</th></tr>
   ${row('Before the bell','The morning on one page: futures, your stocks, what is moving before the open and why, who reports, what news is due and which stocks are halted.','PREP')}
   ${row('What happened next','Pick a setup, like a gap up or a 52-week high. See how often stocks were higher afterwards, next to an ordinary day, and which ones show it today.','SETUP')}
-  ${row('Paper trading','$100,000 of pretend money to buy and sell real stocks at real prices, with a leaderboard.','PAPER')}
+  ${row('Paper trading','$100,000 of pretend money to buy and sell real stocks at real prices. Private, unless you put yourself on the leaderboard.','PAPER')}
   <tr><th class="l" colspan="3">Journal</th></tr>
   ${row('Trade journal','Bring in the file from your broker. It pairs your trades, checks them against your own rules and shows what makes and what costs you money. Only you can see it.','JOURNAL')}
   <tr><th class="l" colspan="3">Community</th></tr>
@@ -1296,7 +1302,7 @@ function help(){if(IW<=820)return phoneHelp();const p={fn:'HELP',t:'',a:'',param
   ${g('Is it free?','Yes. Every data source is free: Yahoo Finance, the SEC, the US Treasury, the New York Fed, the Bureau of Labor Statistics.')}
   ${g('Is it live?','Close, not exact. Some prices are delayed about 15 minutes. Do not use it to time fast trades.')}
   ${g('Is this advice?','No. It shows data and math. Screens and model weights are starting points for your own research.')}
-  ${window.RT_HOSTED?g('Your account','Your portfolio, trade journal, watchlist, notes and alerts are private to your account and follow you to any device. To reset a forgotten password, save an email in Settings (for a reset link) and keep your recovery code. Settings also lets you change your password, sign out other devices, download your data or delete your account.')+g('On your phone','Open the site in Safari or Chrome and use Add to Home Screen. It then opens like an app.'):`  ${g('Updating','When a new version is out, an "Update available" button appears at the top. Close the black Research Terminal window, then double-click update_windows.bat (Windows) or update_mac.command (Mac) in the research-terminal folder. Your portfolio, notes and settings are kept.')}
+  ${window.RT_HOSTED?g('Your account','Your portfolio, trade journal, watchlist, notes and alerts are private to your account and follow you to any device. Nobody sees your paper account either, unless you put it on the leaderboard yourself: Settings, Who can see what. To reset a forgotten password, save an email in Settings (for a reset link) and keep your recovery code. Settings also lets you change your password, sign out other devices, download your data or delete your account.')+g('On your phone','Open the site in Safari or Chrome and use Add to Home Screen. It then opens like an app.'):`  ${g('Updating','When a new version is out, an "Update available" button appears at the top. Close the black Research Terminal window, then double-click update_windows.bat (Windows) or update_mac.command (Mac) in the research-terminal folder. Your portfolio, notes and settings are kept.')}
   ${g('Page will not load','The terminal runs from a black window titled Research Terminal. If it was closed, double-click start_terminal.bat in the research-terminal folder.')}
   ${g('Filings say setup needed','Open settings.txt in the research-terminal folder, put your name and email on the EDGAR_IDENTITY line, save.')}`}
   ${g('A panel shows an error','Click Refresh on it. A data source sometimes fails for a moment, or the site is restarting for an update. Unusual tickers (funds, foreign stocks) may not have every tab.')}</table>
@@ -1435,12 +1441,16 @@ function settings(){if(V.length===1&&V[0].fn==='SETTINGS')return;window.__prevVi
   <div class="row"><span>Morning digest (weekdays)</span><input id="s_dt" value="07:30" size="6" title="Central time, HH:MM"><span class="dim">Central time</span><button class="btn" id="s_don">Turn on / change time</button><span class="tab" id="s_doff">Turn off</span></div>
   <div class="msg" id="s_nmsg"></div>
   <div id="s_acct"></div>
+  <h2>Who can see what</h2>
+  <div class="row tx"><span>Paper account</span><span id="s_share" style="flex:1">...</span><button type="button" class="tab" data-shareask="1">Change</button></div>
+  <div class="row tx"><span>Only you, always</span><span class="dim" style="flex:1">Your portfolio, trade journal, watchlists, alerts, notes, saved screens and settings. No other member can see them.</span></div>
+  <div class="row tx"><span>Everybody</span><span id="s_seen" class="dim" style="flex:1">Only what you post or share yourself: ideas and shared watchlists. They carry your public name, never the name you sign in with.</span></div>
   <h2>My data</h2>
-  <div class="row"><span>Download everything</span><a class="btn" href="/api/export" download style="text-decoration:none">Download my data (.zip)</a><span class="dim">Watchlists, portfolio, notes, alerts, saved screens, settings.</span></div>
+  <div class="row"><span>Download everything</span><a class="btn" href="/api/export" download style="text-decoration:none">Download my data (.zip)</a><span class="dim">Watchlists, portfolio, trade journal, notes, alerts, saved screens, settings.</span></div>
   <div class="row"><span>Start over</span><span class="tab" id="s_wlreset">Reset main watchlist</span><span class="tab" id="s_pclear">Clear portfolio</span></div>
   <h2>About</h2>
-  <div class="row"><span>Data</span><span class="dim" style="flex:1">Prices: Yahoo (US stocks near real time, futures can lag 10 to 15 minutes). Company data: SEC filings. Rates: US Treasury and New York Fed. Odds: Polymarket. Everything is free data and can be wrong, so check anything important at the source.</span></div>
-  <div class="row"><span>Privacy</span><span class="dim" style="flex:1">Your watchlists, portfolio, notes and alerts are private to your account. Passwords are stored only as salted hashes. Not financial advice.</span></div>
+  <div class="row tx"><span>Data</span><span class="dim" style="flex:1">Prices: Yahoo (US stocks near real time, futures can lag 10 to 15 minutes). Company data: SEC filings. Rates: US Treasury and New York Fed. Odds: Polymarket. Everything is free data and can be wrong, so check anything important at the source.</span></div>
+  <div class="row tx"><span>Privacy</span><span class="dim" style="flex:1">What you save is kept on this site\u2019s own server and shown to no other member. Passwords are stored only as salted hashes. Who can see what is a little further up on this page.</span></div>
   <div class="row"><span>Version</span><span class="dim">${esc($('ver').textContent||'')}</span><span class="tab" data-run="WHATSNEW">What's new</span><span class="tab" data-run="SUPPORT">Send feedback</span></div>
   <div class="row" style="justify-content:center;border:none"><span class="btn s_done" style="cursor:pointer;min-width:160px;text-align:center">Done</span></div>
   </div>`;
@@ -1461,6 +1471,7 @@ function settings(){if(V.length===1&&V[0].fn==='SETTINGS')return;window.__prevVi
   $('s_test').onclick=async()=>{m2.textContent='Sending...';say(m2,await call('alrt',{a:'TEST'}));};
   $('s_don').onclick=async()=>{m2.textContent='Saving...';say(m2,await call('alrt',{a:'DIGEST ON '+$('s_dt').value.trim()}));};
   $('s_doff').onclick=async()=>{say(m2,await call('alrt',{a:'DIGEST OFF'}));};
+  seenDraw();
   acctSection();tabsBar();window.scrollTo({top:0});}
 async function acctSection(){const box=$('s_acct');if(!box||!window.RT_HOSTED)return;let a={};try{a=await (await fetch('/auth/account')).json();}catch(e){return;}
   if(a.mode!=='local'||!a.username){box.innerHTML='';return;}
@@ -1485,7 +1496,7 @@ async function acctSection(){const box=$('s_acct');if(!box||!window.RT_HOSTED)re
   $('a_rc').onclick=()=>post('recovery',{});
   $('a_out').onclick=()=>post('signout_all',{});
   $('a_dels').onclick=()=>{if($('a_del').value.trim().toUpperCase()!=='DELETE'){m.textContent='Type DELETE in the box first. This cannot be undone.';return;}post('delete',{confirm:'DELETE'});};}
-const WRITE_FNS=['NOTE','SUPPORT','ALRT','PORT','WL','FOLLOW','STORE','PAPER','FILTER','DISCORD','LINK'];
+const WRITE_FNS=['NOTE','SUPPORT','ALRT','PORT','WL','FOLLOW','STORE','PAPER','FILTER','DISCORD','LINK','JOURNAL'];
 function safeCmd(c){const tk=String(c||'').trim().toUpperCase().split(/\s+/).filter(Boolean);const i=tk.findIndex(x=>WRITE_FNS.includes(x));const keep=i>=0?tk.slice(0,i+1):tk;const l=keep.join(' ');return /\b(ADD|DEL|CLEAR|RESET|DROP|NEW|USE|TEST|DIGEST|FDEL|NAME|RUN|ON|OFF|BUY|SELL|CANCEL|CONFIRM|HIDE|POST|LIKE|SHARE|UNSHARE|COPY|ANSWER|REPORT|RESTORE|REMOVE|BAN|UNBAN|MILD|STAR|LB|MISSION)\b/.test(l)?'':l;}
 const PAL_KW={MKT:'indexes s&p nasdaq dow today',SCR:'gainers losers ideas',SCREEN:'filter growth margin',IBUY:'insiders ceo buying',ROT:'sectors rrg',BREADTH:'advancers decliners 50 day health',UVOL:'volume spike active',SQZ:'short interest fails to deliver',ECO:'gdp inflation cpi jobs unemployment',YCRV:'yield curve treasury bonds',FED:'interest rate cut hike fomc',ODDS:'kalshi polymarket predictions',COT:'futures cftc',WIRE:'press releases sec fed',PORT:'holdings positions report card',WL:'watchlist list',ALRT:'price alert notify phone',CAL:'earnings calendar events',FEED:'sec filings 8-k',COMP:'compare performance',RISK:'position size stop',OPT:'black scholes greeks',BOND:'yield price',GP:'chart price',FA:'income statement balance sheet cash flow',DCF:'valuation fair value',GEX:'gamma dealers',FLOW:'options flow',ERN:'earnings beats eps',SETTINGS:'theme look account password beginner',FOLLOW:'twitter x bluesky kobeissi',FUNDS:'13f hedge funds buffett berkshire burry ackman whales',IPO:'new listings lockup lock-up s-1',DIVCAL:'dividends ex-dividend income yield',TSY:'national debt deficit treasury interest tga',FX:'currencies forex dollar euro yen exchange rate convert',ENERGY:'oil gas gasoline crude inventories eia',SCORE:'scorecard health quality checks',DIV:'dividend safety payout yield',OWN:'who owns hedge funds 13f',DIFF:'10-k risk factors changes',ETF:'fund holdings overlap inside'};
 function palItems(){const out=[];let grp='';NAV_ALL.forEach(x=>{if(!x[1]){grp=x[0];return;}if(x[0]==='PAGES')return;out.push({c:x[0],n:x[1],g:grp,run:x[0]});});
@@ -1647,6 +1658,29 @@ function aiPages(a){window.RT_AI=a||null;delete FN.READ;delete FN.AIDESK;
   if(a&&a.read)FN.READ={name:'READ',ticker:true,desc:'Filing reader: the latest earnings, 10-Q and 10-K in plain words, every point linked to its sentence.'};
   if(a&&a.desk)FN.AIDESK={name:'AIDESK',ticker:false,hid:true,desc:'Owner: the AI reader.'};}
 const eqMore=()=>EQ_MORE.filter(x=>x[0]!=='READ'||FN.READ);
+// ---------- Who can see a paper account. Private for everybody until somebody says otherwise, and this is the only place where it changes.
+const LOCK='<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>',EYE='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12S6 5.500 12 5.500 21.500 12 21.500 12 18 18.500 12 18.500 2.500 12 2.500 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+const shareLine=(lv,text)=>`<div class="shl">${lv?EYE:LOCK}<span>${esc(text)}</span><button type="button" class="mini" data-shareask="1">${lv?'Change':'Who can see it'}</button></div>`;
+async function shareAsk(){if(document.querySelector('.shq'))return;let d={error:'This did not load. Check your connection and try again.'};try{d=await call('seen',{});}catch(e){}
+  if(d.signed===false){location.href='/login';return;}if(d.error)return alert(String(d.error).replace(/^\w+Error:\s*/,''));
+  const m=document.createElement('div'),lv=d.share||0,opt=(v,i,t,x)=>`<label class="shr"><input type="radio" name="shr" value="${v}"${i===lv?' checked':''}><span><b>${t}</b><small>${x}</small></span></label>`;m.className='modal';
+  m.innerHTML=`<div class="mbox shq" role="dialog" aria-modal="true" aria-label="Who can see your paper account"><div class="mh">Who can see your paper account<span class="mx" data-close="1" role="button">Close</span></div><div class="mb" style="padding-top:16px">
+    ${opt('NOBODY',0,'Only me','Nobody else sees your stocks, your trades or how you are doing.')}${opt('RETURN',1,'My return','You are on the leaderboard with your public name, your return and how many trades you made. Not your stocks.')}${opt('STOCKS',2,'My return and my stocks','People can also open your account there and see which stocks you hold and how big each one is.')}
+    ${d.name?`<p class="always sn" hidden>Your public name is <b>${esc(d.name)}</b>.</p>`:'<label class="shn sn" hidden>Public name<input maxlength="20" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="3 to 20 letters or numbers"></label>'}
+    <p class="always">${window.RT_DISCORD?'The top of the leaderboard is also posted in the Discord server. ':''}This is about your practice account only. Your real portfolio and your trade journal are always just for you.</p><div class="msg" aria-live="polite"></div></div><div class="mf"><span></span><button type="button" class="btn go">Save</button></div></div>`;
+  const q=x=>m.querySelector(x),val=()=>q('input[name=shr]:checked').value,nm=q('.shn input'),say=t=>{q('.msg').textContent=t;},sync=()=>{q('.sn').hidden=val()==='NOBODY';say('');};
+  const close=()=>{m.remove();document.removeEventListener('keydown',key,true);},key=e=>{if(e.key==='Escape'){e.stopPropagation();close();}};document.addEventListener('keydown',key,true);
+  m.addEventListener('change',e=>{if(e.target.name==='shr'){sync();if(nm&&val()!=='NOBODY'&&IW>820)nm.focus();}});
+  m.addEventListener('click',async e=>{if(e.target===m||e.target.closest('[data-close]'))return close();if(!e.target.closest('.go'))return;
+    const v=val(),n=nm&&v!=='NOBODY'?nm.value.trim():'';if(nm&&v!=='NOBODY'&&!/^[A-Za-z0-9_]{3,20}$/.test(n))return say('Pick a public name first: 3 to 20 letters, numbers or _.');
+    const go=q('.go');go.disabled=true;const a='SHOW '+v+(n?' '+n:'');let r;try{r=await call('paper',{a,raw:a});}catch(x){r={error:'That did not go through. Check your connection and try again.'};}go.disabled=false;
+    if(r.error)return say(String(r.error).replace(/^\w+Error:\s*/,''));close();dispatchEvent(new CustomEvent('rt-share',{detail:{say:(r.notes||[])[0]||'Saved.'}}));});
+  sync();document.body.appendChild(m);(q('input[name=shr]:checked')).focus();}
+document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('[data-shareask]');if(!b)return;e.preventDefault();e.stopPropagation();shareAsk();},true);
+addEventListener('rt-share',()=>{V.forEach(p=>{if(p.fn==='PAPER'||p.fn==='LEADERS')load(p,'force');});seenDraw();});
+async function seenDraw(){const x=$('s_share');if(!x)return;let d;try{d=await call('seen',{});}catch(e){}if(!d||d.error||!x.isConnected)return;if(d.signed===false){x.textContent='Sign in to use it.';return;}x.textContent=d.words;
+  const w=[];if(d.share)w.push(d.share===2?'your paper return and stocks':'your paper return');if(d.ideas)w.push(`${d.ideas} idea${d.ideas===1?'':'s'}`);if((d.lists||[]).length)w.push(`your watchlist${d.lists.length===1?'':'s'} ${d.lists.map(l=>l.charAt(0)+l.slice(1).toLowerCase()).join(', ')}`);
+  $('s_seen').textContent=(w.length?`Right now: ${w.length>2?w.slice(0,-1).join(', ')+' and '+w[w.length-1]:w.join(' and ')}, as ${d.name||'a member without a name'}. `:'Right now nothing. ')+'Only what you post or share yourself: ideas and shared watchlists. They carry your public name, never the name you sign in with.';}
 // "The other side" under an idea post: only the quiet line is here, the rest is in static/x/ai.js
 const aiLine=id=>`<div class="aios"><button type="button" data-aiside="${+id}" aria-expanded="false">The other side</button></div>`;
 document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('[data-aiside]');if(!b)return;e.stopPropagation();e.preventDefault();xLib('ai').then(()=>RTX.aiSide(b)).catch(()=>{});},true);
@@ -2189,7 +2223,7 @@ const cls=v=>Math.abs(v||0)<.005?'m2fl':v>0?'m2up':'m2dn';
 const mon=v=>{const s=nf(Math.abs(v),0);return sgn(v,s)+'$'+s;};
 const bigf=v=>{const a=Math.abs(v);return a>=1e12?nf(v/1e12,2)+'T':a>=1e9?nf(v/1e9,a>=1e11?0:1)+'B':a>=1e6?nf(v/1e6,0)+'M':nf(v,0);};
 const av=t=>esc(String(t).replace(/[^A-Za-z]/g,'').slice(0,2).toUpperCase()||'#');
-const TABMAP={PAPER:'Trade',PREP:'Trade',SETUP:'Trade',JOURNAL:'Trade',LEADERS:'Trade',IDEAS:'Community',LEARN:'Community',LISTS:'Community',MKT:'Markets',MAP:'Markets',WIRE:'Markets',CAL:'Markets',BREADTH:'Markets',ROT:'Markets',UVOL:'Markets',IPO:'Markets',DIVCAL:'Markets',
+const TABMAP={PAPER:'Trade',PREP:'Trade',SETUP:'Trade',JOURNAL:'Trade',LEADERS:'Community',IDEAS:'Community',LEARN:'Community',LISTS:'Community',MKT:'Markets',MAP:'Markets',WIRE:'Markets',CAL:'Markets',BREADTH:'Markets',ROT:'Markets',UVOL:'Markets',IPO:'Markets',DIVCAL:'Markets',
  ECO:'Markets',YCRV:'Markets',FED:'Markets',ODDS:'Markets',FX:'Markets',ENERGY:'Markets',COT:'Markets',AUC:'Markets',TSY:'Markets'};
 /*LQM-JS*/
 // ----- Liquid glass on the phone: slow light behind clear panes
@@ -2478,7 +2512,7 @@ async function trade(seg,fresh){seg=seg||M2.tseg||'Positions';M2.tseg=seg;setTab
   live('ptab',(d,old)=>tradeDraw(seg,d,old),fresh);}
 function tradeDraw(seg,d,old){const box=document.getElementById('m2tr');if(!box||M2.tseg!==seg)return;box.classList.toggle('wasold',!!old);
   if(d.error){box.innerHTML='<div class="m2card"><div class="d">Your account did not load. Tap Trade again to retry.</div></div>';return;}
-  if(d.signed===false){box.innerHTML='<div class="m2card" onclick="location.href=\'/login\'"><div class="ch"><h3>Sign in to paper trade</h3></div><div class="d">Free. You get $100,000 of pretend money and a spot on the leaderboard.</div></div>';return;}
+  if(d.signed===false){box.innerHTML='<div class="m2card" onclick="location.href=\'/login\'"><div class="ch"><h3>Sign in to paper trade</h3></div><div class="d">Free. You get $100,000 of pretend money, and only you see how you do.</div></div>';return;}
   M2.pt=d;const money=v=>'$'+nf(v,0);
   const segs=['Positions','Orders','History'];let list='';
   if(seg==='Positions')list=d.pos.length?d.pos.map(x=>`<div class="m2row" data-sheet="${esc(x.t)}" role="button"><span class="m2av">${av(x.t)}</span><span class="mg"><b>${esc(x.t)}</b><small>${nf(x.sh,x.sh%1?2:0)} shares at ${nf(x.cost,2)}</small></span><span class="r"><b>${money(x.mv)}</b><small class="${cls(x.pnl)}">${x.pnl==null?'':mon(x.pnl)+' ('+sg(x.pnlp,1)+')'}</small></span></div>`).join('')
@@ -2488,10 +2522,10 @@ function tradeDraw(seg,d,old){const box=document.getElementById('m2tr');if(!box|
   if(seg==='History')list=d.trades.length?d.trades.map(x=>`<div class="m2row" data-sheet="${esc(x.t)}" role="button"><span class="mg"><b>${x.side==='BUY'?'Bought':'Sold'} ${nf(x.sh,x.sh%1?2:0)} ${esc(x.t)}</b><small>${esc(x.ts)}</small></span><span class="r"><b>${nf(x.px,2)}</b></span></div>`).join('')
       :'<div class="m2card" style="margin:12px 0 0"><div class="d">No trades yet.</div></div>';
   put(box,`<div class="m2big1"><small>Account value</small><b>${money(d.val)}</b><span class="${cls(d.ret)}">${mon(d.gain)} (${sg(d.ret)}) all time</span></div>
-    <div class="m2two"><div ${d.name?'data-run="LEADERS"':'data-m2="name"'} role="button"><small>Leaderboard</small><b class="m2acc">${d.rank?'#'+d.rank+' of '+d.of:d.name?'Not ranked yet':'Pick a name to join'}</b></div><div><small>Cash to spend</small><b>${money(d.cash)}</b></div></div>
+    <div class="m2two">${d.share?`<div data-run="LEADERS" role="button"><small>Leaderboard</small><b class="m2acc">${d.rank?'#'+d.rank+' of '+d.of:'Not ranked yet'}</b></div>`:'<div data-shareask="1" role="button"><small>Who can see it</small><b class="m2acc">Only you</b></div>'}<div><small>Cash to spend</small><b>${money(d.cash)}</b></div></div>
     <div class="m2tabs">${segs.map(x=>`<span class="${x===seg?'on':''}" data-m2tseg="${x}" role="button">${x}${x==='Orders'&&d.orders.length?' ('+d.orders.length+')':''}</span>`).join('')}</div>
     <div class="m2rows">${list}</div>
-    <p style="font-size:12.5px;color:#9aa3b8;padding:14px 6px 0;margin:0">${d.open?'The market is open, so orders fill right away.':'The market is closed. Orders fill when it opens.'} Pretend money only. No fees, no shorting.</p>
+    <p style="font-size:12.5px;color:#9aa3b8;padding:14px 6px 0;margin:0">${d.open?'The market is open, so orders fill right away.':'The market is closed. Orders fill when it opens.'} Pretend money only. No fees, no shorting.</p><div style="padding:14px 6px 0">${shareLine(d.share||0,d.words||'Only you can see your paper account.')}</div>
     <button class="m2fab" data-m2="buy" aria-label="New trade">${sv('plus')}</button>`);segTo(box.querySelector('.m2tabs'),'tseg');}
 function buySheet(t){actOpen({title:'New practice trade',desc:'Fills at the latest price while the market is open. Pretend money only.',go:'Place order',
   fields:[{id:'side',label:'Buy or sell',pills:[['BUY','Buy'],['SELL','Sell']]},{id:'t',label:'Ticker',ph:'NVDA',caps:1,v:t||''},{id:'n',label:'Number of shares',ph:'10',num:1}],
@@ -2500,6 +2534,7 @@ function buySheet(t){actOpen({title:'New practice trade',desc:'Fills at the late
 // ----- Community tab
 const LIKE='<path d="M7 11v9H4v-9zM7 11l4-8a2.5 2.5 0 0 1 2.5 2.5V9h5a2 2 0 0 1 2 2.300l-1.200 7A2 2 0 0 1 17.300 20H7"/>';
 function agoD(ts){const m=Math.round((Date.now()-new Date(ts).getTime())/60000);return isNaN(m)?'':m<60?Math.max(1,m)+'m ago':m<1440?Math.round(m/60)+'h ago':Math.round(m/1440)+'d ago';}
+addEventListener('rt-share',e=>{if(!m2on())return;toast(e.detail.say);const v=views.firstElementChild;if(v&&v.classList.contains('m2trade'))trade(null,true);else if(v&&v.classList.contains('m2comm'))comm();});
 async function comm(seg){seg=seg||M2.cseg||'Ideas';M2.cseg=seg;setTab('Community',false);V.forEach(x=>x.el.remove());V=[];
   const segs=[['Ideas',''],['Leaderboard',''],['Lessons','LEARN'],['Lists','LISTS']];
   views.innerHTML=`<div class="home m2hub m2comm" style="grid-column:1/-1"><div class="m2head"><h1 class="m2h1">Community</h1></div>
@@ -2508,8 +2543,8 @@ async function comm(seg){seg=seg||M2.cseg||'Ideas';M2.cseg=seg;setTab('Community
   live('cfeed',(d,old)=>commDraw(seg,d,old));}
 function commDraw(seg,d,old){const box=document.getElementById('m2cm');if(!box||M2.cseg!==seg)return;box.classList.toggle('wasold',!!old);
   if(d.error){box.innerHTML='<div class="m2card"><div class="d">This did not load. Tap Community again to retry.</div></div>';return;}M2.cf=d;
-  if(seg==='Leaderboard'){put(box,(d.board.length?`<div class="m2rows">${d.board.map((r,i)=>`<div class="m2row"><span class="m2av" style="${i<3?'':'color:#9aa3b8'}">${i+1}</span><span class="mg"><b>${esc(r.name)}</b></span><span class="r"><b class="${cls(r.ret)}">${sg(r.ret)}</b></span></div>`).join('')}</div>`
-      :'<div class="m2card"><div class="d">Nobody is ranked yet. Make a few practice trades and pick a name to be first.</div></div>')+`<p style="font-size:12.5px;color:#9aa3b8;padding:14px 6px 0;margin:0">Ranked by return on $100,000 of pretend money. ${d.traders} traders so far.</p>`);return;}
+  if(seg==='Leaderboard'){put(box,(d.board.length?`<div class="m2rows">${d.board.map((r,i)=>`<div class="m2row"${r.open?` data-run="LEADERS ${esc(r.name.toUpperCase())}" role="button"`:''}><span class="m2av" style="${i<3?'':'color:#9aa3b8'}">${i+1}</span><span class="mg"><b>${esc(r.name)}</b>${r.open?'<small>See what they hold</small>':''}</span><span class="r"><b class="${cls(r.ret)}">${sg(r.ret)}</b></span></div>`).join('')}</div>`
+      :'<div class="m2card"><div class="d">Nobody shows an account yet. Make a few practice trades, then switch it on.</div></div>')+`<p style="font-size:12.5px;color:#9aa3b8;padding:14px 6px 0;margin:0">Ranked by return on $100,000 of pretend money. ${d.traders} trader${d.traders===1?'':'s'} so far.</p><div style="padding:14px 6px 0">${d.words?shareLine(d.share,d.words):''}</div>`);return;}
   const vc={Bullish:'#3ddc84',Bearish:'#ff7a70'};
   put(box,(d.feed.length?d.feed.map(x=>`<article class="m2idea"><div class="hd"><span class="m2av">${esc((x.name||'?').charAt(0).toUpperCase())}</span><span><b>${esc(x.name||'Member')}</b><small>${agoD(x.ts)}</small></span><span class="vw" style="color:${vc[x.v]||'#9aa3b8'}">${esc(x.v||'Watching')}</span></div>
       <div class="tk" data-sheet="${esc(x.t)}" role="button"><b>${esc(x.t)}</b>${x.ret==null?'':`<span class="${cls(x.ret)}">${sg(x.ret,1)} since posted</span>`}</div><p>${esc(x.text)}</p>${x.os?aiLine(x.id):''}
@@ -2611,8 +2646,7 @@ function install(){
     const sd=e.target.closest('[data-m2side]');if(sd){markets(sd.dataset.m2side);return;}
     const m2=e.target.closest('[data-m2]');if(m2){const k=m2.dataset.m2;e.stopPropagation();
       if(k==='wl')return wlAdd();if(k==='wledit'){const r=document.getElementById('m2wl');r.classList.toggle('edit');m2.textContent=r.classList.contains('edit')?'Done':'Edit';return;}
-      if(k==='buy')return buySheet();if(k==='idea')return ideaSheet();if(k==='mktfull'){M2.full=true;return run('MKT');}
-      if(k==='name')return actOpen({title:'Pick your public name',desc:'Shown on the leaderboard and on ideas you post.',go:'Save',fields:[{id:'n',label:'Name',ph:'3 to 20 letters or numbers'}],run:async v=>{need(v.n,'Type a name first.');const d=await call('paper',{a:'NAME '+v.n,raw:'NAME '+v.n});if(d.error)return d;return {toast:(d.notes||[])[0]||'Saved'};},done:()=>trade(null,true)});}
+      if(k==='buy')return buySheet();if(k==='idea')return ideaSheet();if(k==='mktfull'){M2.full=true;return run('MKT');}}
     const ts=e.target.closest('[data-m2tseg]');if(ts){trade(ts.dataset.m2tseg);return;}
     const cs=e.target.closest('[data-m2cseg]');if(cs){comm(cs.dataset.m2cseg);return;}
     const cx=e.target.closest('[data-m2cancel]');if(cx){e.stopPropagation();call('paper',{a:'CANCEL '+cx.dataset.m2cancel}).then(d=>{toast(d&&d.error?errMsg(d):'Order cancelled');trade('Orders',true);});return;}

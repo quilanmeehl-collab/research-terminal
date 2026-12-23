@@ -309,7 +309,7 @@ input{width:100%;box-sizing:border-box;padding:13px 16px;border-radius:16px;bord
 a{color:#fff;text-underline-offset:3px}a:focus-visible,button:focus-visible{outline:2px solid rgba(255,255,255,.75);outline-offset:3px}#msg{min-height:22px;margin:8px 0;color:#ffd9d4}.lk{display:inline-block;padding:8px;color:#b9c1d4;font-size:14px}
 small{color:#a3acc2;font-size:13px;display:block;margin-top:16px;line-height:1.5}
 @media(prefers-reduced-motion:reduce){.g i{animation:none}a.b,button{transition:none}}</style></head><body><div class="g" aria-hidden="true"><i></i><i></i><i></i></div><div class="c">
-<script>try{Object.keys(localStorage).forEach(function(k){if(k.indexOf('rt_s_')===0||k==='rt_in')localStorage.removeItem(k)});sessionStorage.removeItem('rt_bounce')}catch(e){}if((window.name||'').charAt(0)==='[')window.name='';
+<script>try{Object.keys(localStorage).forEach(function(k){if(k.indexOf('rt_s_')===0||k==='rt_in'||k==='rt_pins')localStorage.removeItem(k);else if(k==='rt_ws3')localStorage.setItem(k,'{}')});sessionStorage.removeItem('rt_bounce')}catch(e){}if((window.name||'').charAt(0)==='[')window.name='';
 function rtIn(){try{localStorage.setItem('rt_in','1')}catch(e){}}</script>
 <svg aria-hidden="true" width="44" height="44" viewBox="0 0 26 26" fill="none" stroke="#f5b942" stroke-width="1.6" stroke-linecap="round"><path d="M7 4v18M19 3v15"/><rect x="4" y="9" width="6" height="9" rx="1.6" fill="#f5b942"/><rect x="16" y="6" width="6" height="8" rx="1.6" fill="#12131f"/></svg>
 <h1>Research Terminal</h1><p>Stock research, charts, lessons and practice trading. Free.</p>__BODY__
