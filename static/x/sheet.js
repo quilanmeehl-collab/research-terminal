@@ -22,7 +22,7 @@ const col=r=>{let n=0;for(const c of r){const k=c.charCodeAt(0);if(k<65||k>90)br
 const words=n=>all(n,'t').filter(t=>!t.parentNode||t.parentNode.localName!=='rPh').map(t=>t.textContent).join('');
 // Excel keeps a date as a number and says in the cell's format that it is one
 const isDay=(id,code)=>id>=14&&id<=22||id>=27&&id<=36||id>=45&&id<=47||id>=50&&id<=58||!!code&&/[ymdhs]/i.test(code.replace(/"[^"]*"|\\.|_.|\*.|\[(?!h|m|s)[^\]]*\]/gi,'').replace(/general/gi,''));
-function when(v,late){v+=late?1462:0;const s=Math.round(v*86400),t=x=>new Date(x*1000).toISOString();if(v<1)return t(s).slice(11,19);const z=t(s-25569*86400);return s%86400?z.slice(0,19).replace('T',' '):z.slice(0,10);}
+function when(v,late){const t=x=>new Date(x*1000).toISOString();if(v<1)return t(Math.round(v*86400)).slice(11,19);const s=Math.round((v+(late?1462:0))*86400),z=t(s-25569*86400);return s%86400?z.slice(0,19).replace('T',' '):z.slice(0,10);}
 async function excel(buf,F){let left=MOST;const get=async n=>{const f=F[n];if(!f)return null;const u=await part(buf,f,left);left-=u.length;return xml(u);};
   const wb=await get('xl/workbook.xml');if(!wb)no('That does not look like an Excel file with tables in it. Save it as CSV instead.');const rel={},R=await get('xl/_rels/workbook.xml.rels');if(R)all(R,'Relationship').forEach(r=>rel[r.getAttribute('Id')]=r.getAttribute('Target'));
   const late=all(wb,'workbookPr').some(x=>/^(1|true)$/.test(x.getAttribute('date1904')||'')),SS=await get('xl/sharedStrings.xml'),S=SS?all(SS,'si').map(words):[],ST=await get('xl/styles.xml'),code={},fmt=[];
