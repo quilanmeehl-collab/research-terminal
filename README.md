@@ -42,4 +42,4 @@ When it is running, tell me how to start it again next time.
 
 ## Host it for a group
 
-Want one copy on a server with sign-in, where every person gets a private portfolio, watchlist, notes and alerts? See [HOSTING.md](HOSTING.md).
+Want one copy on a server with sign-in, where every person gets a private portfolio, trade journal, watchlist, notes and alerts? See [HOSTING.md](HOSTING.md).

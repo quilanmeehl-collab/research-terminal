@@ -278,7 +278,7 @@ def auth_link(request: Request):
     if not sess or not OPEN_LOGIN:
         return RedirectResponse("/", status_code=303)
     url = (PUBLIC_URL or str(request.base_url).rstrip("/")) + "/auth/k/" + link_code(sess["u"])
-    body = ('<p>Your portfolio, watchlist, notes and alerts are saved to this browser. To use the same account on your phone or another computer, open this private link there:</p>'
+    body = ('<p>Your portfolio, trade journal, watchlist, notes and alerts are saved to this browser. To use the same account on your phone or another computer, open this private link there:</p>'
             f'<input readonly value="{url}" onclick="this.select()"><small>Keep it private. Anyone with this link can open your account.</small><a class="b" href="/">Back to the terminal</a>')
     return HTMLResponse(LOGIN_PAGE.replace("__BODY__", body), headers={"Cache-Control": "no-store"})
 
@@ -313,7 +313,7 @@ small{color:#a3acc2;font-size:13px;display:block;margin-top:16px;line-height:1.5
 function rtIn(){try{localStorage.setItem('rt_in','1')}catch(e){}}</script>
 <svg aria-hidden="true" width="44" height="44" viewBox="0 0 26 26" fill="none" stroke="#f5b942" stroke-width="1.6" stroke-linecap="round"><path d="M7 4v18M19 3v15"/><rect x="4" y="9" width="6" height="9" rx="1.6" fill="#f5b942"/><rect x="16" y="6" width="6" height="8" rx="1.6" fill="#12131f"/></svg>
 <h1>Research Terminal</h1><p>Stock research, charts, lessons and practice trading. Free.</p>__BODY__
-<small>Your portfolio, watchlist, notes and alerts are private to your account. Not financial advice. Free data can be delayed or wrong.</small></div></body></html>"""
+<small>Your portfolio, trade journal, watchlist, notes and alerts are private to your account. Not financial advice. Free data can be delayed or wrong.</small></div></body></html>"""
 
 
 @app.get("/login")
