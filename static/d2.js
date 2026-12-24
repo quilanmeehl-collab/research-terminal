@@ -91,18 +91,16 @@ function build(){
   deskE=E('div');deskE.id='d2desk';foldE=E('div');foldE.id='d2fold';
   main.append(head,tabs,body);body.append(sc,side);sc.append(deskE,foldE,views);const foot=q1(':scope>.src',main);if(foot)sc.append(foot);
   tk=E('div');tk.id='d2tk';tk.setAttribute('role','dialog');tk.setAttribute('aria-hidden','true');main.append(tk);
-  const bg=E('div');bg.id='d2bg';bg.setAttribute('aria-hidden','true');bg.innerHTML=[96,96,96,96].map(n=>`<canvas width="${n}" height="${n}"></canvas>`).join('')+'<canvas class="md up" width="64" height="64"></canvas><canvas class="md dn" width="64" height="64"></canvas><canvas class="lt" width="64" height="64"></canvas>';document.body.prepend(bg);lights(bg);
+  const bg=E('div');bg.id='d2bg';bg.setAttribute('aria-hidden','true');bg.innerHTML=[96,96,96,96].map(n=>`<canvas width="${n}" height="${n}"></canvas>`).join('')+'<canvas class="md up" width="64" height="64"></canvas><canvas class="md dn" width="64" height="64"></canvas>';document.body.prepend(bg);lights();
   pop=E('div');pop.id='d2pop';toastE=E('div');toastE.id='d2toast';toastE.setAttribute('role','status');document.body.append(pop,toastE);
   let z=0;new ResizeObserver(()=>{clearTimeout(z);z=setTimeout(()=>{if(on()){resize();mapFit();}},160);}).observe(sc);
 }
 // The light behind the glass: a few pictures of about 100 by 100 dots, painted once per color set and stretched, so they cost no memory and
-// only ever move. A soft glow follows the mouse, one circle takes the color of the day, and all of it rests when you look away.
+// only ever move. One circle takes the color of the day, and all of it rests when you look away.
 function lightPaint(){const bg=id('d2bg'),v=n=>getComputedStyle(document.body).getPropertyValue(n).trim();if(!bg||bg._l===LOOK||!document.body.classList.contains('lq'))return;bg._l=LOOK;
   const orb=(c,col,a,k,m,more)=>{const x=c.getContext('2d'),n=c.width/2;x.clearRect(0,0,n*2,n*2);const g=x.createRadialGradient(n,n,0,n,n,n);g.addColorStop(0,`rgba(${col},${a})`);g.addColorStop(m,`rgba(${more||col},${k})`);g.addColorStop(1,`rgba(${more||col},0)`);x.fillStyle=g;x.fillRect(0,0,n*2,n*2);},C=bg.children;
-  orb(C[0],v('--b1'),.44,.16,.46);orb(C[1],v('--b2'),.38,.13,.48);orb(C[2],v('--b3'),.36,.12,.46);orb(C[3],v('--b4'),.24,.08,.48);orb(C[4],'38,214,120',.3,.15,.5);orb(C[5],'255,82,82',.3,.15,.5);orb(C[6],'255,255,255',.11,.05,.5,v('--acc'));}
-function lights(bg){const l=q1('.lt',bg);let x=IW/2,y=innerHeight/3,tx=x,ty=y,r=0;const st=()=>{x+=(tx-x)*.09;y+=(ty-y)*.09;l.style.transform=`translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0)`;r=Math.abs(tx-x)+Math.abs(ty-y)>.6?requestAnimationFrame(st):0;};
-  addEventListener('pointermove',e=>{if(e.pointerType==='touch'||!on()||calm()||!document.body.classList.contains('lq'))return;tx=e.clientX;ty=e.clientY;l.classList.add('on');if(!r)r=requestAnimationFrame(st);},{passive:true});
-  document.documentElement.addEventListener('pointerleave',()=>l.classList.remove('on'));const rest=v=>document.documentElement.classList.toggle('d2rest',v);addEventListener('blur',()=>rest(true));addEventListener('focus',()=>rest(false));setInterval(()=>{if(idle())rest(true);else if(document.hasFocus())rest(false);},30000);}
+  orb(C[0],v('--b1'),.44,.16,.46);orb(C[1],v('--b2'),.38,.13,.48);orb(C[2],v('--b3'),.36,.12,.46);orb(C[3],v('--b4'),.24,.08,.48);orb(C[4],'38,214,120',.3,.15,.5);orb(C[5],'255,82,82',.3,.15,.5);}
+function lights(){const rest=v=>document.documentElement.classList.toggle('d2rest',v);addEventListener('blur',()=>rest(true));addEventListener('focus',()=>rest(false));setInterval(()=>{if(idle())rest(true);else if(document.hasFocus())rest(false);},30000);}
 function moodLight(q){const s=(q||[]).find(x=>x.t==='^GSPC'),v=s&&s.chg;if(bad(v))return;q1('#d2bg .up').classList.toggle('on',v>.15);q1('#d2bg .dn').classList.toggle('on',v<-.15);}
 // A highlight that moves like a drop: it stretches toward the new place, thins out, and settles there.
 function glide(s,to){const a=s._at;s._at=to;s.style.width=to.w+'px';s.style.height=to.h+'px';s.style.transform=`translate(${to.x}px,${to.y}px)`;s.style.transition='opacity .2s';if(!a||!s.animate||calm()||!a.w)return;const dx=to.x-a.x,dy=to.y-a.y,far=Math.hypot(dx,dy);if(far<1&&Math.abs(a.w-to.w)<1)return;

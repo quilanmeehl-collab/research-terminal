@@ -10434,6 +10434,8 @@ def filter_page(t="", a="", raw="", **kw):
 
 # ------------------------------------------------------------------ WHATSNEW: release notes shown once after an update
 CHANGELOG = [
+    ["0.22.1", "2026-12-23", [("Fixed: the More menu on iPhones", "Home at the top of the menu sat under the clock and could not be tapped. With a group open, Settings and Sign out hid behind the bar at the bottom."),
+        ("Calmer background", "The light that followed the mouse or your finger is gone.")]],
     ["0.22.0", "2026-12-23", [("Alerts straight to your phone", "No other app needed. Open Alerts and turn them on once: price levels, new filings and the morning digest then come to your phone or computer, also when the site is closed. On an iPhone, put the site on your Home Screen first, the page shows how.", "ALRT"),
                               ("Weekly moves", "How far options think 40 of the most traded stocks and funds can go until Friday, next to how far they usually go in that time.", "WEEK"),
                               ("One option in plain words", "Tap a price in any option chain. You see what it costs, what the stock has to do, the chance, and what the option is worth at every price on the way.", "NVDA OPTION"),
