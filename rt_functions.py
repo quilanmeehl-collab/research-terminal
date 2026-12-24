@@ -1832,6 +1832,44 @@ def _heat_name(t):
 
 
 # ------------------------------------------------------------------ DES: company snapshot
+CUR_SMALL = {"GBp": "GBP", "GBX": "GBP", "ILA": "ILS", "ZAc": "ZAR", "ZAC": "ZAR"}  # prices given in hundredths: pence, agorot, cents
+CUR_WORDS = {"USD": "dollars", "EUR": "euros", "GBP": "British pounds", "JPY": "Japanese yen", "CNY": "Chinese yuan", "TWD": "Taiwan dollars", "KRW": "Korean won", "HKD": "Hong Kong dollars",
+             "CAD": "Canadian dollars", "AUD": "Australian dollars", "CHF": "Swiss francs", "DKK": "Danish kroner", "SEK": "Swedish kronor", "NOK": "Norwegian kroner", "INR": "Indian rupees",
+             "BRL": "Brazilian reais", "MXN": "Mexican pesos", "ILS": "Israeli shekels", "ZAR": "South African rand", "SGD": "Singapore dollars", "IDR": "Indonesian rupiah", "ARS": "Argentine pesos"}
+
+
+def cur_iso(c):
+    return CUR_SMALL.get(str(c or ""), str(c or "").upper())
+
+
+def cur_per(c):
+    """How many of the units a price is given in make one of its currency: 100 for London pence, otherwise 1."""
+    return 100 if str(c or "") in CUR_SMALL else 1
+
+
+def cur_words(c):
+    c = cur_iso(c)
+    return CUR_WORDS.get(c, c)
+
+
+def div_yield(t, i):
+    """Dividend yield in %. Yahoo's trailing yield is off for many foreign companies (the dividend is in the home currency, the price is not),
+    so when it cannot be trusted: what was really paid in the last year, from the dividend history, or else Yahoo's own forward yield."""
+    old, new = pct(i.get("trailingAnnualDividendYield")), num(i.get("dividendYield"))  # yfinance 1.9: the first is a fraction, the second already in %
+    rate, px = num(i.get("dividendRate")), num(i.get("currentPrice")) or num(i.get("regularMarketPrice"))
+    if new and (rate and px and 50 < rate / px * 100 / new < 200 or old and 50 < old / new < 200):
+        new *= 100  # half an answer from Yahoo: then it is a fraction as well
+    odd = cur_iso(i.get("currency")) != cur_iso(i.get("financialCurrency") or i.get("currency")) or cur_per(i.get("currency")) > 1 or bool(old and new and not 0.67 < old / new < 1.5)
+    if not odd and (old or 0) <= 15:
+        return old or new
+    d = cache_peek(("divd2", t))
+    if d is None:
+        _bg(("dividends", t), lambda: div_data(t))  # there for the next look
+    paid = (div_summary(t, d) or {}).get("yield") if d else None
+    y = paid if odd and paid else new if odd else old
+    return None if y and y > 15 and not (paid and 0.7 < paid / y < 1.4) else y
+
+
 def metrics(t):
     i = info(t)
     px = num(i.get("currentPrice")) or num(i.get("regularMarketPrice")) or num(i.get("previousClose"))
@@ -1842,8 +1880,8 @@ def metrics(t):
             "nm": pct(i.get("profitMargins")), "roe": pct(i.get("returnOnEquity")), "roa": pct(i.get("returnOnAssets")),
             "revg": pct(i.get("revenueGrowth")), "epsg": pct(i.get("earningsGrowth")), "rev": num(i.get("totalRevenue")), "ebitda": num(i.get("ebitda")),
             "fcf": num(i.get("freeCashflow")), "ocf": num(i.get("operatingCashflow")), "cash": num(i.get("totalCash")), "debt": num(i.get("totalDebt")),
-            "de": num(i.get("debtToEquity")), "beta": num(i.get("beta")), "dy": pct(i.get("trailingAnnualDividendYield")),
-            "shares": num(i.get("sharesOutstanding")), "hi": num(i.get("fiftyTwoWeekHigh")), "lo": num(i.get("fiftyTwoWeekLow")),
+            "de": num(i.get("debtToEquity")), "beta": num(i.get("beta")), "dy": div_yield(t, i),
+            "shares": num(i.get("marketCap")) / px * cur_per(i.get("currency")) if num(i.get("marketCap")) and px else num(i.get("sharesOutstanding")), "cur": i.get("currency"), "hi": num(i.get("fiftyTwoWeekHigh")), "lo": num(i.get("fiftyTwoWeekLow")),
             "tgt": num(i.get("targetMeanPrice")), "rec": i.get("recommendationKey"), "nan": num(i.get("numberOfAnalystOpinions")),
             "si": pct(i.get("shortPercentOfFloat")), "eps": num(i.get("trailingEps")), "feps": num(i.get("forwardEps")),
             "sector": i.get("sector"), "industry": i.get("industry"), "ikey": i.get("industryKey"), "qtype": i.get("quoteType")} | fx_fix(i)
@@ -1851,7 +1889,7 @@ def metrics(t):
 
 def fx_rate(frm, to):
     """How many `to` per one `frm` (for example TWD to USD), from Yahoo, cached a day."""
-    frm, to = str(frm or "").upper(), str(to or "").upper()
+    frm, to = cur_iso(frm), cur_iso(to)
     if not frm or not to or frm == to:
         return 1.0
     def load():
@@ -1865,16 +1903,23 @@ def fx_rate(frm, to):
 def fx_fix(i):
     """Foreign companies (TSM, BABA, ASML...) report cash flow, cash and debt in their own currency while the price is in dollars.
     Convert those to the price's currency so per-share maths (DCF, FCF yield) is not off by the exchange rate."""
-    fin, cur = (i.get("financialCurrency") or "").upper(), (i.get("currency") or "").upper()
+    fin, cur = cur_iso(i.get("financialCurrency")), cur_iso(i.get("currency"))
+    pe, fpe = num(i.get("trailingPE")), num(i.get("forwardPE"))
+    pence = {"fpe": fpe / 100} if cur_per(i.get("currency")) > 1 and pe and fpe and fpe > 20 * pe > 0 else {}  # price in pence, profit in pounds
     if not fin or not cur or fin == cur:
-        return {}
+        return pence
+    keys = (("rev", "totalRevenue"), ("ebitda", "ebitda"), ("fcf", "freeCashflow"), ("ocf", "operatingCashflow"), ("cash", "totalCash"), ("debt", "totalDebt"))
     try:
         r = fx_rate(fin, cur)
     except Exception:
-        return {"fx_bad": f"Reports in {fin}, trades in {cur}, and the exchange rate could not be loaded."}
-    out = {k_: num(i.get(src)) * r if num(i.get(src)) is not None else None
-           for k_, src in (("rev", "totalRevenue"), ("ebitda", "ebitda"), ("fcf", "freeCashflow"), ("ocf", "operatingCashflow"), ("cash", "totalCash"), ("debt", "totalDebt"))}
-    out["fx_note"] = f"Reported in {fin}; money figures converted to {cur} at {r:.4g} {cur} per {fin}."
+        return {**{k_: None for k_ in ("ev", "evrev", "evebitda", "ps", "pb", *(x[0] for x in keys))}, **pence,
+                "fx_bad": f"Reports in {cur_words(fin)}, trades in {cur_words(cur)}, and the exchange rate could not be loaded."}
+    out = {k_: num(i.get(src)) * r if num(i.get(src)) is not None else None for k_, src in keys}
+    # Yahoo divides a price in one currency by sales in the other, so these are worked out here
+    cap, rev, eb = num(i.get("marketCap")), out["rev"], out["ebitda"]
+    ev = cap + (out["debt"] or 0) - (out["cash"] or 0) if cap and (out["debt"] is not None or out["cash"] is not None) else None
+    out.update(ev=ev, ps=cap / rev if cap and rev and rev > 0 else None, evrev=ev / rev if ev is not None and rev and rev > 0 else None, evebitda=ev / eb if ev is not None and eb and eb > 0 else None, pb=None, **pence)
+    out["fx_note"] = f"Reports in {cur_words(fin)}. Money figures are converted to {cur_words(cur)} at {r:.4g} {cur} per {fin}."
     return out
 
 
@@ -1914,7 +1959,7 @@ def des(t="", a="", **kw):
     blocks = [grid(val, prof), grid(bal, street)]
     if i.get("longBusinessSummary"):
         blocks.append({"type": "text", "title": "Business", "text": i["longBusinessSummary"]})
-    return {"title": f"{t} DES", "sub": f"{m['name']} · {m['sector'] or ''} · {m['industry'] or ''}", "ctx": t, "kpis": k, "blocks": blocks,
+    return {"notes": [m[k_] for k_ in ("fx_note", "fx_bad") if m.get(k_)], "title": f"{t} DES", "sub": f"{m['name']} · {m['sector'] or ''} · {m['industry'] or ''}", "ctx": t, "kpis": k, "blocks": blocks,
             "next": [f"{t} GP", f"{t} FA", f"{t} RV", f"{t} DCF", f"{t} EE", f"{t} N", f"{t} INS", f"{t} HDS", f"{t} OMON"],
             "source": "Yahoo Finance via yfinance. Analyst figures are Yahoo's consensus and can be thin."}
 
@@ -2075,10 +2120,17 @@ def rv(t="", a="", peers="", **kw):
     if not ms:
         raise RuntimeError("Yahoo is slow with company numbers right now. Try again in a moment.")
     px = closes([m["t"] for m in ms], "1y").ffill()
-    rows = []
+    rows, home, fx_n = [], next((m["cur"] for m in ms if m["t"] == t), "USD"), 0
     for m in ms:
+        fcfy = m["fcf"] / m["mcap"] * 100 if m["fcf"] and m["mcap"] else None
+        fx_n += bool(m.get("fx_note"))
+        if m["mcap"] and cur_iso(m["cur"]) != cur_iso(home):
+            try:
+                m["mcap"] *= fx_rate(m["cur"], home)
+            except Exception:
+                m["mcap"] = None
         s = px[m["t"]].dropna() if m["t"] in px else pd.Series(dtype=float)
-        rows.append({**m, "y1": ret(s, len(s) - 1) if len(s) > 2 else None, "fcfy": m["fcf"] / m["mcap"] * 100 if m["fcf"] and m["mcap"] else None,
+        rows.append({**m, "y1": ret(s, len(s) - 1) if len(s) > 2 else None, "fcfy": fcfy,
                      "_cmd": f"{m['t']} DES", "_cls": "total" if m["t"] == t else ""})
     keys = ["pe", "fpe", "evebitda", "ps", "gm", "om", "nm", "roe", "revg", "fcfy", "y1"]
     med = {"t": "Median", "name": "", "_cls": "abs"}
@@ -2099,6 +2151,8 @@ def rv(t="", a="", peers="", **kw):
     notes = ["Peers were picked automatically: same industry or sector, closest in size. Change them in the box."] if auto else []
     if late:
         notes.append(f"Still waiting for {', '.join(late)}." if _fast_on() else f"No numbers from Yahoo for {', '.join(late)}.")
+    if fx_n or any(cur_iso(m["cur"]) != cur_iso(home) for m in ms):
+        notes.append(f"Foreign companies are converted to {cur_words(home)} first, so the ratios can be compared.")
     return {"title": f"{t} RV", "sub": "relative value", "ctx": t, "notes": notes, "params": {"peers": " ".join(n_ for n_ in names if n_ != t)},
             "blocks": blocks, "source": "Yahoo Finance via yfinance"}
 
@@ -2190,7 +2244,7 @@ def dcf(t="", a="", r="", g="", gt="", fcf="", mode="", **kw):
     ahead("rate10y", rate10y)
     m = metrics(t)
     dcf_guard(t, m)
-    price, shares = m["price"], m["shares"]
+    price, shares = m["price"], m["mcap"] / m["price"] if m["mcap"] and m["price"] else m["shares"]  # every share class, and in the unit of the price (pence in London)
     base = m["fcf"] or ((fcf_ttm(t) or 0) * fx_rate(info(t).get("financialCurrency"), info(t).get("currency")) or None)
     fcf_in = pick(fcf, 3)
     f0 = fcf_in * 1e6 if fcf_in else base
@@ -2267,7 +2321,7 @@ def dcf_reverse(t="", a="", r="", gt="", **kw):
     gt = (num(gt) if num(gt) is not None else (ar[1] if len(ar) > 1 and ar[1] is not None else 2.5)) / 100
     m = metrics(t)
     dcf_guard(t, m)
-    fcf, price, shares = m["fcf"], m["price"], m["shares"]
+    fcf, price, shares = m["fcf"], m["price"], m["mcap"] / m["price"] if m["mcap"] and m["price"] else m["shares"]
     if not fcf:
         fcf = (fcf_ttm(t) or 0) * fx_rate(info(t).get("financialCurrency"), info(t).get("currency")) or None
     if not (fcf and price and shares):
@@ -2643,7 +2697,9 @@ def fa(t="", a="", stmt="", freq="ANNUAL", src="", **kw):
                 r_ = fa_yahoo(t, stmt, freq)
                 return r_[0], r_[1], r_[2], r_[3] + f" (SEC path failed: {type(e).__name__} {str(e)[:80]})"
         return fa_yahoo(t, stmt, freq)
+    ahead(("info", t), lambda: info(t))
     rows, pcols, name, source = cached(("fa3", t, stmt, freq, src), 3600, load)
+    fin = cur_iso(info(t).get("financialCurrency") or "USD")
     blocks = []
     if stmt == "IS":
         def find(keys):
@@ -2661,7 +2717,8 @@ def fa(t="", a="", stmt="", freq="ANNUAL", src="", **kw):
     return {"title": f"{t} FA", "sub": STMT[stmt].lower(), "ctx": t, "notes": notes,
             "tabs": [{"param": "stmt", "options": list(STMT), "current": stmt}, {"param": "freq", "options": ["ANNUAL", "QUARTERLY"], "current": freq},
                      {"param": "src", "options": ["SEC", "YAHOO"], "current": src}],
-            "blocks": blocks, "source": f"USD millions, except per-share figures. {source}"}
+            "cur": "" if fin == "USD" else cur_words(fin), "blocks": blocks,
+            "source": f"{'USD millions' if fin == 'USD' else 'In millions of ' + cur_words(fin)}, except per-share figures. {source}"}
 
 
 @fn("cf", "Company filings with links to the documents", "AAPL CF [10-K 10-Q 8-K 4]")
@@ -5590,24 +5647,54 @@ DIV_UNIVERSE = ["AAPL", "MSFT", "JPM", "JNJ", "PG", "KO", "PEP", "XOM", "CVX", "
                 "ADP", "PAYX", "ITW", "EMR", "SWK", "GPC", "LEG", "WBA", "CVS", "ABT", "MDT", "TROW", "BEN", "ARCC", "MAIN", "SCHD", "VYM", "JEPI", "SPY"]
 
 
+def div_gap(days):
+    """The usual number of days between payments, or None. Special payments in between do not move it."""
+    d = [dt.date.fromisoformat(x) for x in days]
+    mid = lambda n_: (lambda g: g[len(g) // 2] if g else None)(sorted((b_ - a_).days for a_, b_ in zip(d, d[n_:])))
+    return 182 if 330 <= (mid(2) or 0) <= 400 else mid(1)  # twice a year is often a small one and a large one, four and eight months apart
+
+
+def div_freq(gap):
+    """Payments a year for that gap. One known payment counts as once a year."""
+    return next((n_ for top, n_ in ((10, 52), (20, 24), (45, 12), (75, 6), (135, 4), (270, 2)) if gap and gap <= top), 1)
+
+
+def div_years(hist):
+    """{year: [usual payment times payments a year, all payments added up]} of the whole history. The first one is not the sum: a payment that slides
+    over New Year, or a first year that began in autumn, would look like a cut or a raise."""
+    by = {}
+    for ds, v in hist:
+        by.setdefault(ds[:4], []).append((ds, v))
+    out, gap = {}, None
+    for y in sorted(by):
+        before = [ds for ds, _ in hist if ds < y][-1:]
+        gap = div_gap(before + [ds for ds, _ in by[y]]) or gap
+        v = sorted(x for _, x in by[y])
+        out[y] = [(v[len(v) // 2] + v[(len(v) - 1) // 2]) / 2 * div_freq(gap), sum(v)]
+    return out
+
+
 def div_data(t):
     def load():
         ahead(("info", t), lambda: info(t))
         s = yft(t).dividends
         d = info(t) or {}
-        hist = [[pd.Timestamp(i).strftime("%Y-%m-%d"), float(v)] for i, v in s.items()] if s is not None and len(s) else []
+        hist = [[pd.Timestamp(i).strftime("%Y-%m-%d"), float(v)] for i, v in s.items() if v and v > 0] if s is not None and len(s) else []
+        name = d.get("longName") or d.get("shortName") or t
+        prop = d.get("sector") == "Real Estate" or "REIT" in (d.get("industry") or "") or bool(re.search(r"\bL\.? ?P\.?$|\bPartners\b", name))
         return {"name": d.get("shortName") or d.get("longName") or t, "price": num(d.get("currentPrice") or d.get("regularMarketPrice") or d.get("navPrice") or d.get("previousClose")),
-                "payout": num(d.get("payoutRatio")), "exdiv": d.get("exDividendDate"), "hist": hist[-90:], "type": d.get("quoteType") or "EQUITY"}
-    return cached(("divd", t), 24 * 3600, load, disk=True, swr=7 * 86400)
+                "payout": num(d.get("payoutRatio")), "exdiv": d.get("exDividendDate"), "hist": hist[-60:], "years": div_years(hist), "prop": prop, "cur": d.get("currency") or "USD",
+                "type": d.get("quoteType") or "EQUITY"}
+    return cached(("divd2", t), 24 * 3600, load, disk=True, swr=7 * 86400)
 
 
 def div_cash(t):
-    """Free cash flow and dividends paid, last full year."""
+    """Free cash flow, cash from operations and dividends paid, last full year."""
     def load():
         c = yft(t).cashflow
         pick = lambda names_: next((num(c.loc[n_].iloc[0]) for n_ in names_ if n_ in c.index), None)
-        return {"fcf": pick(["Free Cash Flow"]), "paid": pick(["Cash Dividends Paid", "Common Stock Dividend Paid"])}
-    return cached(("divcf", t), 86400, load, disk=True, swr=7 * 86400)
+        return {"fcf": pick(["Free Cash Flow"]), "ocf": pick(["Operating Cash Flow"]), "paid": pick(["Cash Dividends Paid", "Common Stock Dividend Paid"])}
+    return cached(("divcf2", t), 86400, load, disk=True, swr=7 * 86400)
 
 
 def div_summary(t, d):
@@ -5615,11 +5702,14 @@ def div_summary(t, d):
     if not hist:
         return None
     today = dt.date.today()
-    yr = [v for ds, v in hist if ds >= ago(372)]
-    if not yr:
-        return None
-    freq = len(yr)
     last_d = hist[-1][0]
+    last = dt.date.fromisoformat(last_d)
+    gap = div_gap([ds for ds, _ in hist[-13:]])
+    freq = div_freq(gap)
+    step = gap or 365
+    if (today - last).days > step * 1.5 + 20:
+        return None  # it stopped paying
+    annual = sum(v for ds, v in hist if (last - dt.date.fromisoformat(ds)).days < 365 - 180 / freq)  # one year of payments: never the same one twice
     nxt, confirmed = None, False
     ex = d.get("exdiv")
     if isinstance(ex, (int, float)) and ex > 0:
@@ -5627,18 +5717,16 @@ def div_summary(t, d):
         if exd > last_d:
             nxt, confirmed = exd, True
     if not nxt:
-        step = max(28, round(365 / freq))
-        n_ = dt.date.fromisoformat(last_d)
-        while n_ <= today - dt.timedelta(days=3):
+        n_ = last
+        while n_ < today or n_ == last:
             n_ += dt.timedelta(days=step)
         nxt = n_.isoformat()
-    annual = sum(yr)
-    price = d.get("price")
+    price, pay = d.get("price"), d.get("payout")
     return {"annual": annual, "freq": freq, "last_amt": hist[-1][1], "last_ex": last_d, "next": nxt, "confirmed": confirmed,
-            "yield": annual / price * 100 if price else None, "payout": d.get("payout") * 100 if d.get("payout") is not None else None}
+            "yield": annual / price * 100 if price else None, "payout": pay * 100 if pay and pay > 0 and not d.get("prop") else None}
 
 
-FREQ_WORD = {1: "once a year", 2: "twice a year", 4: "every quarter", 12: "every month"}
+FREQ_WORD = {1: "once a year", 2: "twice a year", 4: "every quarter", 12: "every month", 52: "every week"}
 
 
 def _div_names():
@@ -5652,7 +5740,7 @@ def div_fill(budget=40):
     for n_ in DIV_UNIVERSE:
         if time.time() - t0 > budget:
             return
-        if cache_peek(("divd", n_)) is None:
+        if cache_peek(("divd2", n_)) is None:
             try:
                 div_data(n_)
             except Exception as e:
@@ -5669,7 +5757,7 @@ def divcal(t="", a="", view="", **kw):
     mine, names = _div_names()
     rows, waiting, fetched = [], 0, 0
     for n_ in names:
-        d = cache_peek(("divd", n_))
+        d = cache_peek(("divd2", n_))
         if d is None and (n_ in mine or (not hosted() and fetched < 12)):
             try:
                 d = div_data(n_)
@@ -5710,57 +5798,68 @@ def div(t="", a="", **kw):
     if not s:
         return {"title": f"{t} DIV", "sub": "dividends", "ctx": t, "blocks": [{"type": "text", "text": f"{t} does not pay a regular dividend right now."}],
                 "next": [f"{t} SCORE", "DIVCAL"], "source": "Yahoo Finance"}
-    by = {}
-    for ds, v in d["hist"]:
-        by[ds[:4]] = by.get(ds[:4], 0) + v
+    years = d.get("years") or {}
     this_year = str(dt.date.today().year)
-    full = sorted(y for y in by if y < this_year)
+    full = sorted(y for y in years if y < this_year)
+    rate = {y: years[y][0] for y in full}
     streak = 0
     for i in range(len(full) - 1, 0, -1):
-        if by[full[i]] > by[full[i - 1]] * 1.001:
+        if rate[full[i]] > rate[full[i - 1]] * 1.001 and int(full[i]) - int(full[i - 1]) == 1:
             streak += 1
         else:
             break
-    cuts = [y for i, y in enumerate(full) if i and by[y] < by[full[i - 1]] * 0.9 and int(y) >= int(this_year) - 10]
-    checks = []
+    cuts = [y for i, y in enumerate(full) if i and (rate[y] < rate[full[i - 1]] * 0.9 or int(y) - int(full[i - 1]) > 1) and int(y) >= int(this_year) - 10]
+    checks, known = [], False
     p = s["payout"]
-    if p is not None:
-        checks.append(flag_row("Payout ratio (share of profit paid out)", f"{p:.0f}%", "OK" if 0 < p <= 60 else ("Look" if 0 < p <= 85 else "Risk"),
-                               "Under 60% leaves room to keep paying in a bad year." if 0 < p <= 60 else
-                               "Most of the profit goes to the dividend, so there is little cushion." if 0 < p <= 85 else
-                               "Paying out more than it earns (or earning nothing) cannot last without borrowing. REITs and partnerships are the exception: they report profit differently."))
+    cf_ = {}
     try:
         cf_ = div_cash(t)
-        if cf_.get("fcf") is not None and cf_.get("paid"):
-            cover = cf_["fcf"] / abs(cf_["paid"])
-            checks.append(flag_row("Cash cover (free cash flow / dividends)", f"{cover:.1f}x", "OK" if cover >= 1.5 else ("Look" if cover >= 1 else "Risk"),
-                                   "Cash coming in easily pays the dividend." if cover >= 1.5 else "Cash covers the dividend, but only just." if cover >= 1 else
-                                   "The company paid out more cash than it made last year."))
     except Exception:
         pass
+    if d.get("prop") and cf_.get("ocf") and cf_["ocf"] > 0 and cf_.get("paid"):
+        known, p = True, abs(cf_["paid"]) / cf_["ocf"] * 100
+        checks.append(flag_row("Payout (share of the cash from operations)", f"{p:.0f}%", "OK" if p <= 85 else ("Look" if p <= 100 else "Risk"),
+                               ("Leaves some cash after the dividend. " if p <= 85 else "Nearly all the cash goes to the dividend. " if p <= 100 else "It paid out more than the business brought in. ") +
+                               "Real estate companies and partnerships are judged by cash here, because their buildings and pipes lose value on paper and make profit look too small."))
+    elif p is not None:
+        known = True
+        checks.append(flag_row("Payout ratio (share of profit paid out)", f"{p:.0f}%", "OK" if p <= 60 else ("Look" if p <= 85 else "Risk"),
+                               "Under 60% leaves room to keep paying in a bad year." if p <= 60 else
+                               "Most of the profit goes to the dividend, so there is little cushion." if p <= 85 else
+                               "Paying out nearly everything it earns, or more, leaves no cushion." if p <= 100 else "Paying out more than it earns cannot last without borrowing."))
+    if not d.get("prop") and cf_.get("fcf") is not None and cf_.get("paid"):
+        known = True
+        cover = cf_["fcf"] / abs(cf_["paid"])
+        checks.append(flag_row("Cash cover (free cash flow / dividends)", f"{cover:.1f}x", "OK" if cover >= 1.5 else ("Look" if cover >= 1 else "Risk"),
+                               "Cash coming in easily pays the dividend." if cover >= 1.5 else "Cash covers the dividend, but only just." if cover >= 1 else
+                               "The company paid out more cash than it made last year."))
     checks.append(flag_row("Years of raises in a row", str(streak), "OK" if streak >= 10 else ("Look" if streak >= 3 else "n/a"),
                            "A long record of raises means management treats the dividend as a priority." if streak >= 10 else
                            "Some history of raises." if streak >= 3 else "No steady raising record yet."))
     checks.append(flag_row("Cuts in the last 10 years", ", ".join(cuts) if cuts else "None", "Risk" if cuts else "OK",
-                           "A cut happened before, so it can happen again. A one-time special dividend the year before can also look like a cut." if cuts else
+                           "The usual payment was lower than the year before, or left out. It can happen again." if cuts else
                            "No cuts found in the last 10 years."))
     inf = info(t) or {}
     td, tc, eb = num(inf.get("totalDebt")), num(inf.get("totalCash")), num(inf.get("ebitda"))
     if td is not None and tc is not None and eb and eb > 0:
         nd = (td - tc) / eb
-        checks.append(flag_row("Debt (net debt / yearly earnings)", "net cash" if nd <= 0 else f"{nd:.1f}x", "OK" if nd < 2.5 else ("Look" if nd < 4 else "Risk"),
-                               "Debt is low, so the dividend does not compete with lenders." if nd < 2.5 else
-                               "Moderate debt. In a downturn, lenders get paid before shareholders." if nd < 4 else "Heavy debt can squeeze the dividend if business slows."))
+        lo_, hi_ = (6, 8) if d.get("prop") else (2.5, 4)  # buildings and pipelines are bought with loans: about 5 to 6 times is usual there
+        checks.append(flag_row("Debt (net debt / yearly earnings)", "net cash" if nd <= 0 else f"{nd:.1f}x", "OK" if nd < lo_ else ("Look" if nd < hi_ else "Risk"),
+                               ("Usual for this kind of company, which buys with loans." if d.get("prop") and nd > 2.5 else "Debt is low, so the dividend does not compete with lenders.") if nd < lo_ else
+                               "Moderate debt. In a downturn, lenders get paid before shareholders." if nd < hi_ else "Heavy debt can squeeze the dividend if business slows."))
     risks, looks = sum(1 for c_ in checks if c_["s"] == "Risk"), sum(1 for c_ in checks if c_["s"] == "Look")
-    verdict = "At risk" if risks >= 2 else ("Watch" if risks or looks >= 2 else "Looks safe")
-    k = [kpi("Dividend yield", s["yield"], "pct2"), kpi("Per share, last 12 months", s["annual"], "money"), kpi("Payout ratio", s["payout"], "pct0"),
+    verdict = "Not enough data" if not known else "At risk" if risks >= 2 else ("Watch" if risks or looks >= 2 else "Looks safe")
+    usd = d.get("cur", "USD") == "USD"
+    amt = f"${s['last_amt']:.3f}" if usd else f"{s['last_amt']:.3f} {'pence' if d['cur'] == 'GBp' else d['cur']}"
+    k = [kpi("Dividend yield", s["yield"], "pct2"), kpi("Per share, last 12 months", s["annual"], "money" if usd else "num3"), kpi("Paid out of cash from operations" if d.get("prop") else "Payout ratio", p, "pct0"),
          kpi("Years of raises", streak, "num0"), kpi("Next ex-dividend" + ("" if s["confirmed"] else " (est.)"), s["next"], "text"), kpi("Safety", verdict, "text")]
     yrs = full[-12:]
     blocks = [table(checks, FLAG_COLS, "Dividend safety checks"),
-              chart([{"type": "bar", "x": yrs, "y": [round(by[y], 4) for y in yrs], "name": "Dividends per share", "marker": {"color": "rgba(61,220,132,.7)"}}],
-                    {"xaxis": {"type": "category"}, "yaxis": {"title": "$ per share"}}, 240, "Dividends paid per share each year")]
+              chart([{"type": "bar", "x": yrs, "y": [round(years[y][1], 4) for y in yrs], "name": "Dividends per share", "marker": {"color": "rgba(61,220,132,.7)"}}],
+                    {"xaxis": {"type": "category"}, "yaxis": {"title": "$ per share" if usd else "per share"}}, 240, "Dividends paid per share each year")]
     return {"title": f"{t} DIV", "sub": f"dividends · {d.get('name', t)}", "ctx": t, "kpis": k,
-            "notes": [f"Pays {FREQ_WORD.get(s['freq'], str(s['freq']) + ' times a year')}, ${s['last_amt']:.3f} a share last time (ex-dividend {s['last_ex']}). Verdict: {verdict}. "
+            "notes": [f"Pays {FREQ_WORD.get(s['freq'], str(s['freq']) + ' times a year')}, {amt} a share last time (ex-dividend {s['last_ex']}). Verdict: {verdict}. "
+                      + ("Neither the payout nor the cash behind it is known, so there is no verdict on safety. " if not known else "") +
                       "This is a quick screen, not a promise: companies can change dividends at any board meeting."],
             "blocks": blocks, "next": [f"{t} SCORE", "DIVCAL", f"{t} FA"],
             "source": "Yahoo Finance dividend history, payout ratio, cash flow statement and balance sheet."}
@@ -5826,7 +5925,11 @@ def score(t="", a="", **kw):
     fcf, ni = num(d.get("freeCashflow")), num(d.get("netIncomeToCommon"))
     if fcf is not None:
         conv = fcf / ni if ni and ni > 0 else None
-        checks.append(flag_row("Cash: free cash flow", ("$" + (f"{fcf / 1e9:.1f}B" if abs(fcf) >= 1e9 else f"{fcf / 1e6:.0f}M")) + (f", {conv * 100:.0f}% of profit" if conv else ""),
+        fx_ = fx_fix(d)
+        cu = cur_iso(d.get("financialCurrency") if fx_.get("fx_bad") else d.get("currency")) or "USD"
+        cu = "$" if cu == "USD" else cu + " "
+        fcf = fx_.get("fcf") or fcf
+        checks.append(flag_row("Cash: free cash flow", (cu + (f"{fcf / 1e9:.1f}B" if abs(fcf) >= 1e9 else f"{fcf / 1e6:.0f}M")) + (f", {conv * 100:.0f}% of profit" if conv else ""),
                                "OK" if fcf > 0 and (conv is None or conv >= 0.8) else ("Look" if fcf > 0 else "Risk"),
                                "Profits turn into real cash." if fcf > 0 and (conv is None or conv >= 0.8) else
                                "Makes cash, but less than its reported profit." if fcf > 0 else "Burns cash: it needs outside money or savings to keep going."))
@@ -8355,6 +8458,8 @@ def sheet(t="", full="", **kw):
     except Exception as e:
         loop_log("sheet stats", e)
     if (out["type"] or "EQUITY") == "EQUITY":
+        fin = cur_iso((info(t) or {}).get("financialCurrency"))
+        out["cur"] = "" if fin in ("", "USD") else cur_words(fin)  # the currency of sales and profit, in words, when it is not dollars
         try:
             sc = score(t)
             rows = sc["blocks"][0]["rows"]
