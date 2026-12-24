@@ -1642,7 +1642,7 @@ def wl(t="", a="", **kw):
             del d["lists"][nm]
             if d["active"] == nm:
                 d["active"] = next(iter(d["lists"]))
-            msg = f"Deleted the list {nm}."
+            msg = f"Deleted the list {nm}." + (" It is not shared any more either." if unshare(nm) else "")
         wls_save(d)
     elif not ar and lst and lst in d["lists"] and lst != d["active"]:
         d["active"] = lst
@@ -6686,10 +6686,33 @@ def glock(name):
         return
     with open(glock_path(name), "a") as fh:
         fcntl.flock(fh, fcntl.LOCK_EX)
+        was, _CHANGING.on = getattr(_CHANGING, "on", False), name in SHARED_LOCKS
         try:
             yield
         finally:
+            _CHANGING.on = was
             fcntl.flock(fh, fcntl.LOCK_UN)
+
+
+# Members' shared things. A file of these that cannot be read counts as empty when a page is shown, but never when it is about to be written again:
+# one unreadable moment would then wipe what everybody else has there.
+SHARED_LOCKS = {"ideas", "paper_names", "paper_share", "shared_lists", "banned", "discord_links", "word_filter"}
+_CHANGING = threading.local()
+
+
+def shared_read(name, default):
+    try:
+        v = json.loads((DATA / name).read_text(encoding="utf-8"))
+        if default is not None and type(v) is not type(default):
+            raise ValueError("not what belongs there")
+        return v
+    except FileNotFoundError:
+        return default
+    except Exception as e:
+        if getattr(_CHANGING, "on", False):
+            loop_log(f"shared file {name}", RuntimeError(type(e).__name__))
+            raise RuntimeError("A file on the server cannot be read right now, so nothing was changed. Try again in a few minutes.") from None
+        return default
 
 
 def paper_file(u=None):
@@ -6867,11 +6890,7 @@ def paper_splits(p, today):
 
 
 def paper_names():
-    f = DATA / "paper_names.json"
-    try:
-        return json.loads(f.read_text(encoding="utf-8"))
-    except Exception:
-        return {}
+    return shared_read("paper_names.json", {})
 
 
 # Who may see a paper account. Nobody but its owner, until the owner says otherwise. A public name alone (for ideas and shared lists) shows nothing of it.
@@ -6879,8 +6898,7 @@ SHARE = {"NOBODY": 0, "RETURN": 1, "STOCKS": 2}  # 1: name and return on the lea
 
 
 def paper_shares():
-    d = _f13_json_path(DATA / "paper_share.json")
-    return d if isinstance(d, dict) else {}
+    return shared_read("paper_share.json", {})
 
 
 def paper_share(u=None):
@@ -7117,7 +7135,8 @@ def paper_set_name(name, raw=""):
             wjson(DATA / "paper_names.json", names)
             with glock("paper_share"):
                 wjson(DATA / "paper_share.json", {k_: v for k_, v in paper_shares().items() if k_ != me})
-            return "Your public name is gone, and only you can see your paper account." if mine else "You had no public name."
+            n = unshare()
+            return ("Your public name is gone, and only you can see your paper account" + (" and your watchlists." if n else ".")) if mine else "You had no public name."
         if not NAME_RE.match(shown):
             raise ValueError("Public names are 3 to 20 letters, numbers or _ (no spaces).")
         if clean_text(shown.replace("_", " "), "name")[1] or clean_text(shown, "name")[1]:
@@ -7128,6 +7147,8 @@ def paper_set_name(name, raw=""):
         hidden = set((_f13_json_path(DATA / "paper_hidden.json") or []))
         if shown.lower() in hidden:
             raise ValueError("That name is not allowed. Pick another name.")
+        if not mine:  # what was shared under a name given up earlier does not come back with the new one
+            unshare()
         for n_ in mine:
             names.pop(n_)
         names[shown] = me
@@ -7334,10 +7355,7 @@ def name_form(cmd, why):
 
 
 def _gread(name, default):
-    try:
-        return json.loads((DATA / name).read_text(encoding="utf-8"))
-    except Exception:
-        return default
+    return shared_read(name, default)
 
 
 # ---------- LEARN
@@ -7750,6 +7768,25 @@ def _lists():
     return _gread("shared_lists.json", {})
 
 
+def unshare(name=None):
+    """Take back the lists this person shares: the one with that name, or all of them. How many there were."""
+    me = uid() or "local"
+    mine = lambda v: v.get("owner") == me and name in (None, v.get("list"))
+    if not any(mine(v) for v in _lists().values()):
+        return 0
+    with glock("shared_lists"):
+        L = _lists()
+        keep = {k_: v for k_, v in L.items() if not mine(v)}
+        wjson(DATA / "shared_lists.json", keep)
+    return len(L) - len(keep)
+
+
+def _open_lists():
+    """The shared lists people may see: only of members who have a public name now and are not banned."""
+    seen_, bn = set(paper_names().values()), banned()
+    return {k_: v for k_, v in _lists().items() if v.get("owner") in seen_ and v.get("owner") not in bn}
+
+
 def _list_tickers(rec):
     tok = S.USER.set(None if rec["owner"] == "local" else rec["owner"])
     try:
@@ -7812,7 +7849,7 @@ def lists(t="", a="", raw="", **kw):
             wjson(DATA / "shared_lists.json", L)
         msg, ar = "List unshared.", []
     if ar[:1] == ["COPY"] and len(ar) > 1:
-        L = _lists()
+        L = _open_lists()
         rec = L.get(ar[1])
         if not rec:
             raise ValueError("No shared list with that number.")
@@ -7835,7 +7872,7 @@ def lists(t="", a="", raw="", **kw):
                 L[ar[1]]["copies"] = L[ar[1]].get("copies", 0) + 1
                 wjson(DATA / "shared_lists.json", L)
         msg, ar = f"Copied into your watchlists as {new}. Switch to it on the WL page.", [ar[1]]
-    L = _lists()
+    L = _open_lists()
     names = paper_names()
     by_user = {u_: n_ for n_, u_ in names.items()}
     if ar and ar[0] in L:
@@ -7927,16 +7964,16 @@ def forget_user(u):
     """Called when an account is deleted: remove its posts, public name, leaderboard setting, Discord link and shared lists."""
     if not u:
         return
-    with glock("ideas"):
-        wjson(DATA / "ideas.json", [x for x in _ideas() if x.get("u") != u])
-    with glock("paper_names"):
-        wjson(DATA / "paper_names.json", {n_: v for n_, v in paper_names().items() if v != u})
-    with glock("paper_share"):
-        wjson(DATA / "paper_share.json", {k_: v for k_, v in paper_shares().items() if k_ != u})
-    with glock("discord_links"):
-        wjson(DATA / "discord_links.json", {k_: v for k_, v in _dlinks().items() if v != u})
-    with glock("shared_lists"):
-        wjson(DATA / "shared_lists.json", {k_: v for k_, v in _lists().items() if v.get("owner") != u})
+    for lock, name, left in (("ideas", "ideas.json", lambda: [x for x in _ideas() if x.get("u") != u]),
+                             ("paper_names", "paper_names.json", lambda: {n_: v for n_, v in paper_names().items() if v != u}),
+                             ("paper_share", "paper_share.json", lambda: {k_: v for k_, v in paper_shares().items() if k_ != u}),
+                             ("discord_links", "discord_links.json", lambda: {k_: v for k_, v in _dlinks().items() if v != u}),
+                             ("shared_lists", "shared_lists.json", lambda: {k_: v for k_, v in _lists().items() if v.get("owner") != u})):
+        try:  # one file that cannot be read does not keep the others from being cleaned
+            with glock(lock):
+                wjson(DATA / name, left())
+        except Exception as e:
+            loop_log("forget a deleted account", e)
 
 
 # ---------- IDEAS: idea posts with the price when posted
