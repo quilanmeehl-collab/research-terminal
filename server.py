@@ -1039,7 +1039,7 @@ def export_data(request: Request):
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         if base is not None and base.exists():
             for f in base.rglob("*"):
-                if f.is_file() and f.name not in ("ntfy_topic.txt", "once.json") and f.suffix != ".lock":
+                if f.is_file() and f.name not in ("ntfy_topic.txt", "ntfy_on", "push.json", "a_day.json", "once.json") and f.suffix != ".lock":
                     z.write(f, f.relative_to(base))
         elif not HOSTED:
             for n in ("portfolio.csv", "data/watchlist.json", "data/watchlists.json", "data/alerts.json", "data/screens.json"):

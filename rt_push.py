@@ -133,7 +133,7 @@ def add(sub, name):
         assert good_address(ep) and len(p) == 65 and p[0] == 4 and len(a) == 16
         seal(b"x", p, a)                 # a point that is not on the curve is refused here, not when the first alert goes out
     except Exception:
-        raise ValueError("This browser gave an answer we cannot use for alerts. Update it, or use the ntfy app below.")
+        raise ValueError("This browser gave an answer we cannot use for alerts. Update it, or try another one.")
     k = tag(ep)
     with F.glock("push_owner"):
         own = F._gread("push_owner.json", {})
@@ -220,6 +220,26 @@ def push(t="", a="", sub=None, name="", **kw):
             raise ValueError("The test did not get through. Turn alerts off and on again on this device.")
         said = f"Sent to {n} device{'s' if n != 1 else ''}."
     return {"title": "PUSH", "said": said, **state()}
+
+
+def carry_over():
+    """Once, after the update that brought this file: whoever has alerts already gets them through the ntfy app, and that stays so until they turn
+    alerts on on a device or stop the app themselves. New people are only asked for the simple way."""
+    done = F.DATA / "ntfy_moved"
+    if not F.hosted() or done.exists():
+        return
+    with F.glock("ntfy_moved"):
+        if done.exists():
+            return
+        ud, n = F.DATA / "users", 0
+        for p in ud.iterdir() if ud.exists() else []:
+            if (p / "ntfy_topic.txt").exists() and any((p / x).exists() and (p / x).stat().st_size > 4 for x in ("alerts.json", "filing_alerts.json", "digest.json")):
+                (p / "ntfy_on").write_text("", encoding="utf-8")
+                n += 1
+        done.write_text(str(n), encoding="utf-8")
+
+
+F.JOBS[:] = [j for j in F.JOBS if j[0] != "push start"] + [("push start", carry_over)]
 
 
 def state():

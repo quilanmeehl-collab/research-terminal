@@ -34,7 +34,7 @@ body.paper .rch{--rch-line:#1668c4}
 .rch-was small{font-size:12px;color:var(--dim)}.rch-was small:last-child,.rch-was span:nth-child(2){text-align:right}
 .rch-in{display:grid;grid-template-columns:repeat(2,minmax(0,200px));gap:12px;margin-bottom:12px}
 .rch-in label{display:flex;flex-direction:column;justify-content:flex-end;gap:5px;font-size:12.5px;color:var(--dim)}
-.rch-in input{width:100%;min-width:0;box-sizing:border-box;height:44px;border-radius:11px;border:1px solid var(--line);background:color-mix(in srgb,var(--bg,#000) 45%,transparent);color:var(--text);font:600 16px inherit;font-family:inherit;padding:0 12px;outline:none}
+.rch-in input{width:100%;min-width:0;box-sizing:border-box;height:44px;border-radius:11px;border:1px solid var(--line);background:color-mix(in srgb,var(--bg,#000) 45%,transparent);color:var(--text);font-family:inherit;font-weight:600;font-size:16px;padding:0 12px;outline:none}
 .rch-in input:focus{border-color:color-mix(in srgb,var(--text) 55%,transparent)}
 .rch-chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12.5px;color:var(--dim);margin-bottom:20px}
 .rch-chip{display:inline-flex;align-items:center;min-height:32px;padding:0 13px;border-radius:999px;border:1px solid var(--line);font:inherit;font-size:12.5px;background:none;color:var(--text);cursor:pointer}

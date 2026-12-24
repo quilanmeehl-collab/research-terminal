@@ -8,7 +8,7 @@ const CSS=`
 .pst-r{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}
 .pst-c{all:unset;box-sizing:border-box;cursor:pointer;min-height:38px;padding:0 15px;display:inline-flex;align-items:center;border-radius:999px;border:1px solid var(--line);font-size:13.5px;font-weight:600;color:var(--text);font-variant-numeric:tabular-nums}
 .pst-c.on{border-color:var(--text);background:color-mix(in srgb,var(--text) 12%,transparent)}.pst-c:focus-visible{outline:2px solid var(--text);outline-offset:2px}
-.pst-r input{width:138px;box-sizing:border-box;height:38px;border-radius:999px;border:1px solid var(--line);background:color-mix(in srgb,var(--bg,#000) 45%,transparent);color:var(--text);font:600 13.5px inherit;font-family:inherit;padding:0 15px;outline:none}
+.pst-r input{width:138px;box-sizing:border-box;height:38px;border-radius:999px;border:1px solid var(--line);background:color-mix(in srgb,var(--bg,#000) 45%,transparent);color:var(--text);font-family:inherit;font-weight:600;font-size:13.5px;padding:0 15px;outline:none}
 .pst-r input:focus{border-color:color-mix(in srgb,var(--text) 55%,transparent)}.pst-r input::placeholder{font-weight:500;color:var(--dim)}
 .pst .go{all:unset;box-sizing:border-box;cursor:pointer;min-height:42px;padding:0 20px;border-radius:12px;background:var(--text);color:var(--bg,#0b0d16);font-size:14px;font-weight:650;display:inline-flex;align-items:center;justify-content:center}
 .pst .go[hidden]{display:none}.pst .go.sure{background:#ff7a70;color:#2a0806}.pst .go:focus-visible{outline:2px solid var(--text);outline-offset:3px}.pst .go[disabled]{opacity:.55}

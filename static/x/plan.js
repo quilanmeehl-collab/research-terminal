@@ -52,7 +52,7 @@ body.paper .gpl{--gpl-average:#1668c4;--gpl-options:#7b46c4}
 .gpl-size{grid-area:size;border-top:1px solid var(--line);padding-top:18px;min-width:0}
 .gpl-in{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .gpl-in label{display:flex;flex-direction:column;justify-content:flex-end;gap:5px;font-size:12.5px;color:var(--dim)}
-.gpl-in input{width:100%;min-width:0;box-sizing:border-box;height:44px;border-radius:11px;border:1px solid var(--line);background:color-mix(in srgb,var(--bg,#000) 45%,transparent);color:var(--text);font:600 16px inherit;font-family:inherit;padding:0 12px;outline:none}
+.gpl-in input{width:100%;min-width:0;box-sizing:border-box;height:44px;border-radius:11px;border:1px solid var(--line);background:color-mix(in srgb,var(--bg,#000) 45%,transparent);color:var(--text);font-family:inherit;font-weight:600;font-size:16px;padding:0 12px;outline:none}
 .gpl-in input:focus{border-color:color-mix(in srgb,var(--text) 55%,transparent)}
 .gpl-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;align-items:center;font-size:12px;color:var(--dim)}
 .gpl-chip{display:inline-flex;align-items:center;gap:6px;min-height:30px;padding:0 11px;border-radius:999px;border:1px solid var(--line);font-size:12px}

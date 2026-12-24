@@ -167,7 +167,7 @@ button.tab{background:none;font-family:inherit}
 .aios>button{all:unset;cursor:pointer;display:inline-flex;align-items:center;min-height:30px;font-size:13px;color:var(--dim);text-decoration:underline;text-underline-offset:3px}.aios>button:hover{color:var(--text)}.aios>button:focus-visible{outline:2px solid var(--text)}@media(max-width:820px){.aios>button{min-height:44px}}
 .lnk{padding:11px 0;border-bottom:1px solid var(--line)}.lnk a{text-decoration:none;font-size:15px;color:var(--text);font-weight:600}.lnk a:hover{color:var(--amber)}
 .lnk .m{color:var(--dim);font-size:12px;margin-top:3px}.lnk .x{color:var(--body);margin-top:4px;line-height:1.45}
-.form{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:14px}
+.form{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:14px}.pbody>form.form{margin-top:12px}
 .form label{display:flex;flex-direction:column;gap:4px;color:var(--dim);font-size:12px;flex:1;min-width:120px}
 .form input{background:var(--bg);border:1px solid var(--line);border-radius:8px;color:var(--text);font:inherit;padding:8px 10px;outline:none;text-transform:none}
 .form input:focus{border-color:var(--amber)}
@@ -1227,7 +1227,7 @@ function phoneHelp(){const p={fn:'HELP',t:'',a:'',params:{}};mk(p);V.forEach(x=>
    ${q('Member ideas and lists','Post a bull or bear take on a stock, like the good ones, and copy watchlists other members share. Keep it clean: no ads, links or slurs.','IDEAS|Open ideas')}
    ${q('Charts','Pinch or tap + to zoom, swipe sideways to move. Drag the price axis on the right to stretch prices, then drag the chart any way. Reset or double tap fits it again.','SPY GP|Open a chart')}
    ${q('Is the price live?','The dot next to a page title says it: Live, Delayed (futures run 10 to 15 minutes behind) or Market closed. Charts and quotes refresh every minute while the market is open.','')}
-   ${q('Alerts','Price alerts go to your phone through the free ntfy app. Settings shows your private channel name and how to subscribe.','ALRT|Open alerts')}
+   ${q('Alerts','Price alerts come straight to your phone or computer, also when the site is closed. Open Alerts and turn them on once.','ALRT|Open alerts')}
    <p class="dim" style="margin:14px 2px">Research and education only, not financial advice. On a computer, Help has the full guide with every page.</p></div>`;}
 function help(){if(IW<=820)return phoneHelp();const p={fn:'HELP',t:'',a:'',params:{}};mk(p);clearHome();V.forEach(x=>x.el.remove());V=[p];split=false;views.classList.remove('split');views.appendChild(p.el);
   const T_=/^[A-Z0-9.^=&\/-]{1,20}$/.test(ctx||'')?ctx:'AAPL';const row=(a,b,c)=>`<tr><td>${a}</td><td>${b}</td><td class="try" data-run="${esc(c)}">try it</td></tr>`;
@@ -1296,7 +1296,7 @@ function help(){if(IW<=820)return phoneHelp();const p={fn:'HELP',t:'',a:'',param
   <tr><th class="l" colspan="3">Portfolio</th></tr>
   ${row('My portfolio','Your holdings, profit and loss, and risk. Add positions right on the page. The Report card tab grades it against simply owning SPY.','PORT')}
   ${row('Watchlist','Up to 10 lists (for example swings or earnings plays). The one you pick runs in the moving strip at the top.','WL')}
-  ${row('Alerts','Phone notifications when a price hits your level or a company files with the SEC, plus an optional morning digest before the open. One-time phone setup is explained on the page.','ALRT')}
+  ${row('Alerts','A message on your phone or computer when a price hits your level or a company files with the SEC, plus a morning digest before the open if you like.','ALRT')}
   ${row('Scorecard','Five plain checks on any company: growth, profit, debt, cash and price. Try AAPL SCORE.','AAPL SCORE')+row('Dividend safety','Is the dividend covered and growing? Try KO DIV.','KO DIV')+row('Fund owners','Which famous funds own a stock and who bought or sold. Try AAPL OWN.','AAPL OWN')+row('10-K changes','New and removed risk warnings in a company annual report vs last year. Try AAPL DIFF.','AAPL DIFF')+row('ETF holdings','What is inside a fund, and how much two funds overlap. Try QQQ ETF VGT.','QQQ ETF VGT')+row('Calendar','Upcoming earnings for the biggest companies and your own stocks, Fed decisions, economic data and Treasury auctions, tagged by impact.','CAL')+row('Jump to any page','Press Ctrl+K on a computer (Cmd+K on a Mac), type what you want, press Enter. Also under Help, All pages.','PAGES')+row('Quick tour','A one-minute walk through the terminal.','TOUR')}
   ${row('Latest filings','New SEC filings from the companies you follow, in plain English.','FEED')}
   <tr><th class="l" colspan="3">Tools</th></tr>
@@ -1479,7 +1479,7 @@ function settings(){if(V.length===1&&V[0].fn==='SETTINGS')return;window.__prevVi
   <div class="row"><span>Headline crawl</span><select id="s_news">${opt([['on','Show'],['off','Hide']],PREFS.news||'on')}</select></div>
   <div class="msg" id="s_m1"></div>
   <h2>Notifications</h2>
-  <div class="row"><span>Phone alerts</span><span class="tab" data-run="ALRT">Open alerts and phone setup</span><span class="tab" id="s_test">Send a test alert</span></div>
+  <div class="row"><span>Alerts</span><span class="tab" data-run="ALRT">Turn them on for this phone or computer</span></div>
   <div class="row"><span>Morning digest (weekdays)</span><input id="s_dt" value="07:30" size="6" title="Central time, HH:MM"><span class="dim">Central time</span><button class="btn" id="s_don">Turn on / change time</button><span class="tab" id="s_doff">Turn off</span></div>
   <div class="msg" id="s_nmsg"></div>
   <div id="s_acct"></div>
@@ -1510,7 +1510,6 @@ function settings(){if(V.length===1&&V[0].fn==='SETTINGS')return;window.__prevVi
   $('s_strip').onchange=e=>{savePref({strip:e.target.value});m1.textContent='Saved.';if(e.target.value!=='off')tick();};
   $('s_news').onchange=e=>{savePref({news:e.target.value});newsKey='';m1.textContent='Saved.';if(e.target.value!=='off')tick();};
   const say=(el,d)=>{el.textContent=d.error?d.error.replace(/^(ValueError|RuntimeError): /,''):((d.notes||[])[0]||'Done.');};
-  $('s_test').onclick=async()=>{m2.textContent='Sending...';say(m2,await call('alrt',{a:'TEST'}));};
   $('s_don').onclick=async()=>{m2.textContent='Saving...';say(m2,await call('alrt',{a:'DIGEST ON '+$('s_dt').value.trim()}));};
   $('s_doff').onclick=async()=>{say(m2,await call('alrt',{a:'DIGEST OFF'}));};
   seenDraw();
@@ -2001,6 +2000,7 @@ body.m2 #sec .sh,body.m2 #sec .sx{padding-left:14px;padding-right:14px}body.m2 .
 body.m2 .ptitle .btns span[data-a="s"],body.m2 .ptitle .btns span[data-a="d"]{display:none}
 body.m2 .pbody{padding-left:4px;padding-right:4px;display:flex;flex-direction:column}
 body.m2 .pbody>form.form{order:60;margin-top:14px;padding:14px;border-radius:18px;background:#161a28}
+body.m2[data-m2fn="ALRT"] .pbody>*{order:0!important}body.m2[data-m2fn="ALRT"] .pbody>form.form{margin:10px 0 4px}
 body.m2 .pbody>.note:not(.warn){order:70;font-size:12.5px;color:#9aa3b8;background:transparent;border:none;padding:8px 2px}
 .m2hub,.m2home{display:block!important;min-width:0;width:100%;max-width:100%;overflow:hidden;box-sizing:border-box}
 .m2h1{margin:0;font-size:26px;font-weight:700;letter-spacing:-.4px}

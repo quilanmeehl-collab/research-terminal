@@ -11078,6 +11078,11 @@ def falerts_save(d):
     wjson(falerts_file(), d)
 
 
+def devices_on():
+    import rt_push
+    return bool(rt_push.devices())
+
+
 def check_filing_alerts_user():
     d = falerts_load()
     if not d:
@@ -11095,19 +11100,29 @@ def check_filing_alerts_user():
             new.append(f)
         if not fl or not new:
             continue
+        lost = False
         if st.get("last"):
             for f in [x for x in new if x["form"].replace("/A", "") in KEY_FORMS][:3][::-1]:
                 try:
-                    notify(f"{tk} filed {f['form']}", f"{filing_what(f)}. Filed {f['date']}.\n{filing_url(st['cik'], f['acc'], f['doc'])}", "page_facing_up")
-                except Exception:
+                    notify(f"{tk} filed {f['form']}", f"{filing_what(f)}. Filed {f['date']}." + (f"\n{filing_url(st['cik'], f['acc'], f['doc'])}" if not devices_on() else ""), "page_facing_up", f"{tk} CF", f["acc"])
+                    st["last"], changed = f["acc"], True
+                except ValueError:  # about this one person: no device, or enough for today
                     pass
-        st["last"], changed = fl[0]["acc"], True
+                except Exception as e:  # nobody took it: once more in the next round, for about an hour
+                    loop_log("filing alert", e)
+                    lost = True
+                    break
+        st["tries"] = st.get("tries", 0) + 1 if lost else 0
+        if lost and st["tries"] < 6:
+            changed = True
+            continue
+        st["last"], st["tries"], changed = fl[0]["acc"], 0, True
     if changed:
         with S.LOCK:
             cur = falerts_load()
             for tk, st in d.items():
                 if tk in cur:
-                    cur[tk]["last"] = st.get("last")
+                    cur[tk]["last"], cur[tk]["tries"] = st.get("last"), st.get("tries", 0)
             falerts_save(cur)
 
 
@@ -11180,7 +11195,7 @@ def opt(t="", a="", **kw):
     return {"title": "OPT " + " ".join(ar), "sub": "European option", "kpis": k, "notes": notes, "blocks": [f_, c], "source": f"Black-Scholes-Merton, rate {rate:g}%, dividend yield {div:g}%"}
 
 
-# ------------------------------------------------------------------ ALRT: price alerts through ntfy
+# ------------------------------------------------------------------ ALRT: price alerts
 
 
 def ntfy_topic():
@@ -11240,7 +11255,43 @@ def ntfy_test_ok():
         raise ValueError(f"You have sent {NTFY_TESTS} test messages today. Your alerts keep working, the next test is possible tomorrow.")
 
 
-def notify(title, msg, tags="chart_with_upwards_trend"):
+class NoDevice(ValueError):
+    """There is nobody to send it to: no phone or computer is set up for alerts."""
+
+
+PUSH_EACH = 60  # alerts one person gets on their own devices in a day
+
+
+def ntfy_on():
+    """Does this person get alerts through the ntfy app? Whoever had alerts before the site could send them itself does (rt_push.carry_over),
+    everybody else only after asking for it on the Alerts page."""
+    if not hosted():
+        return True
+    if not (DATA / "ntfy_moved").exists():
+        import rt_push
+        rt_push.carry_over()
+    return (udir() / "ntfy_on").exists()
+
+
+def notify(title, msg, tags="chart_with_upwards_trend", page="ALRT", mark=""):
+    """To this person's own phones and computers. The ntfy app is the second way, for those who use it. page opens when the alert is tapped,
+    a newer alert with the same mark takes the place of the older one."""
+    import rt_push
+    if rt_push.devices():
+        if uid() and not a_day("push", PUSH_EACH, look=True):
+            raise ValueError(f"You had {PUSH_EACH} alerts today, the most for one account. The next ones come tomorrow.")
+        if rt_push.send(title, msg, page, mark):
+            if uid():
+                a_day("push", PUSH_EACH)
+            return
+    if ntfy_on():
+        return _ntfy(title, msg, tags)
+    if rt_push.devices():
+        raise RuntimeError("The alert service of the browser did not take it.")
+    raise NoDevice("No phone or computer is set up for alerts yet. Turn them on at the top of this page.")
+
+
+def _ntfy(title, msg, tags="chart_with_upwards_trend"):
     if hosted() and uid() and not a_day("ntfy", NTFY_EACH, look=True):
         raise ValueError(f"You had {NTFY_EACH} phone messages today, the most for one account. The next ones come tomorrow.")
     r = requests.post(f"https://ntfy.sh/{ntfy_topic()}", data=msg.encode("utf-8"), headers={"Title": title, "Tags": tags, "Priority": "high"}, timeout=20)
@@ -11378,7 +11429,10 @@ def check_digest_user():
     d["last"] = n.date().isoformat()
     digest_save(d)
     title, body = build_digest()
-    notify(title, body, tags="sunrise")
+    try:
+        notify(title, body, "sunrise", "PREP", "digest")
+    except NoDevice:
+        pass
 
 
 _WARM = {"last": 0.0, "busy": False, "lists": 0.0, "clean": 0.0}
@@ -12241,6 +12295,7 @@ def _check_alerts_user(px=None):
             al["last"], al["checked"] = p, now
             if (p >= al["level"]) if al["op"] == "above" else (p <= al["level"]):
                 al["active"], al["triggered"] = False, now
+                al.pop("error", None)
                 hits.append(al)
         try:
             save_alerts(alerts)  # written down as done before anything is sent
@@ -12255,8 +12310,11 @@ def _check_alerts_user(px=None):
                 _SENT.clear()
             _SENT.add(k)
             try:
-                notify(f"{al['ticker']} {al['op']} {al['level']:g}", f"{al['ticker']} is at {al['last']:.2f}, {al['op']} your level {al['level']:g}." + ALRT_LATE.get(al["ticker"][-2:], ""))
+                notify(f"{al['ticker']} {al['op']} {al['level']:g}", f"{al['ticker']} is at {al['last']:.2f}, {al['op']} your level {al['level']:g}." + ALRT_LATE.get(al["ticker"][-2:], ""),
+                       page=f"{al['ticker']} GP", mark=f"{al['ticker']} {al['op']} {al['level']:g}")
                 al.pop("error", None)
+            except NoDevice:  # reached, but there is nobody to tell: the Alerts page says so, and it is not tried again
+                al["error"], again = "no device", True
             except Exception as e:  # not sent: it stays on and is tried again
                 _SENT.discard(k)
                 al["active"], al["error"], again = True, str(e)[:120], True
@@ -12351,14 +12409,14 @@ def disk_free():
         return None
 
 
-@fn("alrt", "Price alerts to your phone through ntfy", "AAPL ALRT 300 · ALRT · ALRT TEST · ALRT DEL 1 · ALRT CLEAR", ticker=False, group="Portfolio")
+@fn("alrt", "Price alerts to your phone or computer", "AAPL ALRT 300 · ALRT · ALRT TEST · ALRT DEL 1 · ALRT CLEAR", ticker=False, group="Portfolio")
 def alrt(t="", a="", **kw):
     ar = args(a)
     msg = []
     t = (t or "").upper().strip()
     if ar and ar[0] == "TEST":
         ntfy_test_ok()
-        notify("Research terminal", "Test alert. Price levels will arrive like this.", "white_check_mark")
+        _ntfy("Research terminal", "Test alert. Price levels will arrive like this.", "white_check_mark")
         tp = ntfy_topic()
         msg.append(f"Test sent to your private channel {tp}. Nothing on your phone? Install the free ntfy app, tap +, and subscribe to {tp} exactly. "
                    "Every account has its own channel, so an older subscription will not get these.")
@@ -12386,25 +12444,41 @@ def alrt(t="", a="", **kw):
         with ulock():
             al = load_alerts()
             if sum(1 for x in al if x.get("active")) >= 25:
-                raise ValueError("You can watch up to 25 price levels. Remove one with ALRT DEL number.")
+                raise ValueError("You can watch up to 25 price levels. Remove one first.")
             al.append({"ticker": t, "op": op, "level": level, "active": True, "last": p, "created": dt.datetime.now().isoformat(timespec="seconds")})
             save_alerts(al)
         msg.append(f"Watching {t} for a move {op} {level:g} (now {p:.2f})." + ALRT_LATE.get(t[-2:], ""))
-    rows = [{"i": i + 1, "ticker": x["ticker"], "op": x["op"], "level": x["level"], "last": x.get("last"),
-             "dist": (x["level"] / x["last"] - 1) * 100 if x.get("last") else None,
-             "status": "watching" if x.get("active") else "triggered " + str(x.get("triggered", ""))[:16].replace("T", " "), "del": f"remove|ALRT DEL {i + 1}"} for i, x in enumerate(load_alerts())]
-    topic = ntfy_topic()
-    return {"title": "ALRT", "sub": "price alerts", "notes": msg + [f"Phone setup, once: install the free ntfy app, tap +, subscribe to topic {topic}. No account. Keep the topic private, anyone who knows it can read your alerts."],
-            "next": ["ALRT TEST", "ALRT CLEAR"],
-            "blocks": [form("{ticker} ALRT {level}", [("ticker", "Ticker", t), ("level", "Alert me when the price crosses", "")], "Add alert"), table(rows, [("i", "#", "num0"), ("ticker", "Ticker", "cmd"), ("op", "Trigger", "text"), ("level", "Level", "num2"), ("last", "Last", "num2"),
-                                    ("dist", "Distance", "spct1"), ("status", "Status", "text"), ("del", "", "cmdbtn")]) if rows else {"type": "text", "text": "No alerts yet."}],
+    lv = lambda v: f"{v:,.2f}" if abs(v) >= 1 else f"{v:g}"
+    rows = [{"ticker": x["ticker"], "op": f"{x['op']} {lv(x['level'])}", "last": x.get("last"), "dist": f"{abs(x['level'] / x['last'] - 1) * 100:.1f}% away" if x.get("last") and x.get("active") else "",
+             "status": alrt_state(x), "del": f"remove|ALRT DEL {i + 1}"} for i, x in enumerate(load_alerts())]
+    return {"title": "ALRT", "sub": "price alerts", "notes": msg, "next": ["ALRT CLEAR"] if any(not x["active"] for x in load_alerts() if "active" in x) else [],
+            "blocks": [form("{ticker} ALRT {level}", [("ticker", "Ticker", t), ("level", "Alert me when the price crosses", "")], "Add alert"), table(rows, [("ticker", "Ticker", "cmd"), ("op", "Tell me when it is", "text"), ("last", "Price", "num2"), ("dist", "Still to go", "text"),
+                                    ("status", "Status", "text"), ("del", "", "cmdbtn")]) if rows else {"type": "text", "text": "No alerts yet."}],
             "source": "Checked every 60 seconds while the terminal is running."}
+
+
+def alrt_state(x):
+    """What an alert is doing, in words."""
+    if x.get("active"):
+        return "watching" + (", the last try to send it failed" if x.get("error") else "")
+    try:
+        d = dt.datetime.fromisoformat(str(x.get("triggered", "")))
+        when = f"reached {d:%b} {d.day}, {(d.hour - 1) % 12 + 1}:{d:%M} {'am' if d.hour < 12 else 'pm'}"
+    except ValueError:
+        when = "reached"
+    return when + (", not sent: no device was set up" if x.get("error") == "no device" else "")
+
+
+def _hour_on(hhmm, by):
+    """The digest is kept in Central time, the pages speak New York time."""
+    hh, mm = (int(x) for x in str(hhmm).split(":"))
+    return f"{(hh + by) % 24:02d}:{mm:02d}"
 
 
 _alrt_price = alrt  # the price-alert panel above is reused: the function below wraps it and adds filing alerts
 
 
-@fn("alrt", "Alerts to your phone: price levels and new SEC filings", "AAPL ALRT 300 · AAPL ALRT FILINGS · ALRT · ALRT TEST · ALRT DEL 1 · ALRT FDEL AAPL", ticker=False, group="Portfolio")
+@fn("alrt", "Alerts on your phone or computer: price levels, new SEC filings and a morning digest", "AAPL ALRT 300 · AAPL ALRT FILINGS · ALRT · ALRT DEL 1 · ALRT FDEL AAPL", ticker=False, group="Portfolio")
 def alrt_all(t="", a="", **kw):
     ar = args(a)
     tk = (t or "").upper().strip()
@@ -12433,6 +12507,15 @@ def alrt_all(t="", a="", **kw):
             d.pop(ar[1], None)
             falerts_save(d)
         t, a = "", ""
+    elif ar and ar[0] == "NTFY":
+        f_ = udir() / "ntfy_on"
+        if ar[1:] == ["OFF"]:
+            f_.unlink(missing_ok=True)
+            extra.append("Alerts do not go to the ntfy app any more.")
+        elif ar[1:] == ["ON"]:
+            f_.write_text("", encoding="utf-8")
+            extra.append("Alerts go to the ntfy app when no device of yours takes them. Follow the two steps on this page.")
+        t, a = "", ""
     elif ar and ar[0] == "DIGEST":
         dg = digest_load()
         sub_ = ar[1] if len(ar) > 1 else "ON"
@@ -12440,22 +12523,25 @@ def alrt_all(t="", a="", **kw):
             dg["on"] = False
             extra.append("Morning digest is off.")
         elif sub_ == "TEST":
-            ntfy_test_ok()
+            if not devices_on():
+                ntfy_test_ok()
+            elif hosted() and not a_day("digest_test", 5):
+                raise ValueError("You have sent yourself five digests today. The next try is possible tomorrow.")
             title, body = build_digest()
-            notify(title, body, tags="sunrise")
-            extra.append("Sent a digest to your phone just now. If nothing arrived, finish the phone setup above first.")
+            notify(title, body, "sunrise", "PREP", "digest")
+            extra.append("Sent a digest just now. If nothing arrived, look at the top of this page.")
         else:
-            tm = ar[2] if sub_ == "ON" and len(ar) > 2 else (sub_ if ":" in sub_ else dg.get("time", "07:30"))
+            said = ar[2] if sub_ == "ON" and len(ar) > 2 else sub_ if ":" in sub_ else ""
             try:
-                hh, mm = (int(x) for x in tm.split(":"))
+                hh, mm = (int(x) for x in (_hour_on(said, -1) if said else dg.get("time", "07:30")).split(":"))
                 assert 0 <= hh <= 20 and 0 <= mm <= 59
             except Exception:
-                raise ValueError("Give the time as HH:MM in Central time, for example ALRT DIGEST ON 07:30")
+                raise ValueError("Give the time as HH:MM in New York time, for example ALRT DIGEST ON 08:30")
             dg.update({"on": True, "time": f"{hh:02d}:{mm:02d}"})
             n_ = now_ct()
             if (n_.hour, n_.minute) > (hh, mm):
                 dg["last"] = n_.date().isoformat()  # already past today's time: start tomorrow
-            extra.append(f"Morning digest is on: weekdays at {hh:02d}:{mm:02d} Central (your futures, your movers, earnings today, the Fed and new filings).")
+            extra.append(f"Morning digest is on: weekdays at {_hour_on(dg['time'], 1)} New York time (your futures, your movers, earnings today, the Fed and new filings).")
         digest_save(dg)
         t, a = "", ""
     out = _alrt_price(t, a, **kw)
@@ -12463,17 +12549,20 @@ def alrt_all(t="", a="", **kw):
     rows = [{"t": k_, "since": v.get("added", ""), "del": f"remove|ALRT FDEL {k_}"} for k_, v in sorted(d.items())]
     out["title"], out["sub"] = "ALRT", "alerts"
     out["notes"] = extra + out.get("notes", [])
-    out["blocks"] = [{"type": "text", "title": "Price alerts", "text": "Get a push when a price crosses your level. Stocks and funds: from 9:30 to 4:00 New York only. Futures prices are 10 to 15 minutes late. "
+    import rt_push
+    way = {"on": ntfy_on(), "topic": ntfy_topic() if ntfy_on() else ""}
+    out["blocks"] = [{"type": "x", "x": "push", **rt_push.state(), "ntfy": way},
+                     {"type": "text", "title": "Price alerts", "text": "Get a message when a price crosses your level. Stocks and funds: from 9:30 to 4:00 New York only. Futures prices are 10 to 15 minutes late. "
                                                                          "We look once a minute, so a quick touch in between can be missed."}] + out.get("blocks", []) + [
-        {"type": "text", "title": "Filing alerts", "text": "Get a push when a company files something new with the SEC: earnings, announcements, insider trades, offerings."},
+        {"type": "text", "title": "Filing alerts", "text": "Get a message when a company files something new with the SEC: earnings, announcements, insider trades, offerings."},
         form("{ticker} ALRT FILINGS", [("ticker", "Ticker", tk if ar and ar[0] == "FILINGS" else "")], "Watch filings"),
         table(rows, [("t", "Ticker", "cmd"), ("since", "Watching since", "date"), ("del", "", "cmdbtn")]) if rows else {"type": "text", "text": "No filing alerts yet."}]
     dg = digest_load()
     on = bool(dg.get("on"))
     out["blocks"] += [
-        {"type": "text", "title": "Morning digest", "text": (f"On: weekdays at {dg.get('time', '07:30')} Central. " if on else "Off. ") +
-         "One push before the open with futures, your biggest movers, your stocks reporting earnings today, a Fed decision if there is one, and new SEC filings from companies you follow."},
-        form("ALRT DIGEST ON {time}", [("time", "Send time, Central (HH:MM)", dg.get("time", "07:30"))], "Turn on" if not on else "Change time")]
+        {"type": "text", "title": "Morning digest", "text": (f"On: weekdays at {_hour_on(dg.get('time', '07:30'), 1)} New York time. " if on else "Off. ") +
+         "One message before the open with futures, your biggest movers, your stocks reporting earnings today, a Fed decision if there is one, and new SEC filings from companies you follow."},
+        form("ALRT DIGEST ON {time}", [("time", "Send time, New York (HH:MM)", _hour_on(dg.get("time", "07:30"), 1))], "Turn on" if not on else "Change time")]
     out["next"] = [n_ for n_ in out.get("next", [])] + (["ALRT DIGEST TEST", "ALRT DIGEST OFF"] if on else ["ALRT DIGEST TEST"])
     out["source"] = "Prices checked every minute, filings every 10 minutes, the digest once each weekday morning, while the terminal is running."
     return out

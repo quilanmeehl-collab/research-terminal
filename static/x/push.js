@@ -5,13 +5,14 @@ const CSS=`
 .psh h3{margin:0 0 6px;font-size:16px;font-weight:650;color:var(--text)}
 .psh p{margin:0 0 14px;font-size:13.5px;line-height:1.55;color:var(--body,var(--text));max-width:62ch;text-wrap:pretty}
 .psh ol{margin:0 0 14px;padding-left:22px;font-size:14px;line-height:1.75;color:var(--text)}
-.psh-go{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 20px;border-radius:999px;border:0;background:var(--text);color:var(--bg,#000);font:600 14px inherit;font-family:inherit;cursor:pointer}
+.psh-go{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 20px;border-radius:999px;border:0;background:var(--text);color:var(--bg,#000);font-family:inherit;font-weight:600;font-size:14px;cursor:pointer}
 .psh-go[disabled]{opacity:.5;cursor:default}
-.psh-b{display:inline-flex;align-items:center;min-height:36px;padding:0 14px;border-radius:999px;border:1px solid var(--line);background:none;color:var(--text);font:500 13px inherit;font-family:inherit;cursor:pointer}
+.psh-b{display:inline-flex;align-items:center;min-height:36px;padding:0 14px;border-radius:999px;border:1px solid var(--line);background:none;color:var(--text);font-family:inherit;font-weight:500;font-size:13px;cursor:pointer}
 .psh-r{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .psh-d{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 0;border-top:1px solid var(--line);font-size:13.5px;color:var(--text)}
 .psh-d small{display:block;font-size:12px;color:var(--dim)}.psh-l{margin-top:16px}
-.psh-say{font-size:13px;color:var(--dim);margin:12px 0 0!important;min-height:18px}
+.psh-n{border-top:1px solid var(--line);padding-top:12px;margin:14px 0 0!important;font-size:13px!important;color:var(--dim)!important}.psh-n b{color:var(--text);font-weight:600;overflow-wrap:anywhere}.psh-n .psh-b{min-height:0;padding:0;border:0;text-decoration:underline;text-underline-offset:3px;font-size:13px;margin-left:4px}
+.psh-say:empty{display:none}.psh-say{font-size:13px;color:var(--dim);margin:12px 0 0!important;min-height:18px}
 @media (max-width:820px){.psh{padding:16px}.psh-b{min-height:44px}.psh-go{width:100%}}`;
 const un=s=>{const b=atob((s+'==='.slice((s.length+3)%4)).replace(/-/g,'+').replace(/_/g,'/')),a=new Uint8Array(b.length);for(let i=0;i<b.length;i++)a[i]=b.charCodeAt(i);return a;};
 const UA=navigator.userAgent,iOS=/iPhone|iPad|iPod/.test(UA)||(/Macintosh/.test(UA)&&navigator.maxTouchPoints>1);
@@ -44,10 +45,13 @@ function draw(S){
   const others=L.filter(x=>x.id!==S.id);let h='';
   if(here)h=`<h3>Alerts are on for this device</h3><p>They come in even when the site is closed.</p><div class="psh-r"><button type="button" class="psh-b" data-do="test">Send a test</button><button type="button" class="psh-b" data-do="off" data-id="${esc(S.id)}">Turn off here</button></div>`;
   else if(iOS&&!alone())h=`<h3>Get alerts on this iPhone</h3><p>Apple allows alerts only for a site on your Home Screen. It takes a minute, once:</p><ol><li>Tap Share, then <b>Add to Home Screen</b>.</li><li>Open Terminal from your Home Screen and sign in.</li><li>Come back to this page there and turn alerts on.</li></ol>`;
-  else if(!can())h=`<h3>Get alerts</h3><p>This browser cannot show alerts. Chrome, Edge, Firefox and Safari can, or use the ntfy app below.</p>`;
+  else if(!can())h=`<h3>Get alerts</h3><p>This browser cannot show alerts. Chrome, Edge, Firefox and Safari can.</p>`;
   else if(perm==='denied')h=`<h3>Alerts are blocked for this site</h3><p>You said no to alerts earlier, so the browser does not ask again. Open the site settings of your browser (the icon left of the address), allow notifications, and reload this page.</p>`;
   else h=`<h3>Get alerts on this ${/iPhone|iPad|Android/.test(UA)||iOS?'phone':'computer'}</h3><p>One tap, no other app needed. Your price levels, filings and the morning digest come in even when the site is closed.</p><button type="button" class="psh-go" data-do="on">Turn on alerts</button>`;
   if(others.length)h+=`<div class="psh-l">${others.map(x=>`<div class="psh-d"><span>${esc(x.name)}<small>since ${new Date(x.at*1000).toLocaleDateString('en-US',{month:'short',day:'numeric'})}</small></span><button type="button" class="psh-b" data-do="off" data-id="${esc(x.id)}" aria-label="Turn off alerts on ${esc(x.name)}">Turn off</button></div>`).join('')}</div>`;
+  const N=S.b.ntfy||{};   // the second way, for browsers that cannot do this and for whoever used it before
+  h+=N.on?`<p class="psh-n">${L.length?'If no device of yours takes an alert, it goes':'Until then alerts go'} to the free ntfy app: install it, tap +, and subscribe to <b>${esc(N.topic)}</b>. Keep that name to yourself, whoever knows it can read your alerts.<br><button type="button" class="psh-b" style="margin-left:0" data-do="ntest">Test the app</button> <button type="button" class="psh-b" data-run="ALRT NTFY OFF">Stop using it</button></p>`
+    :!can()||perm==='denied'||(iOS&&!alone())?`<p class="psh-n">Another way is the free ntfy app.<button type="button" class="psh-b" data-run="ALRT NTFY ON">Set it up</button></p>`:'';
   S.el.innerHTML=h+`<p class="psh-say" role="status">${esc(S.said||'')}</p>`;
 }
 window.RTX.push=(el,b)=>{
@@ -57,8 +61,9 @@ window.RTX.push=(el,b)=>{
     if(!(S.b.devices||[]).some(x=>x.id===id)&&Notification.permission==='granted'&&S.b.lost!==0)S.id='';draw(S);}).catch(()=>{});
   S.el.addEventListener('click',async e=>{const t=e.target.closest('[data-do]');if(!t||S.busy)return;S.busy=true;t.disabled=true;
     try{if(t.dataset.do==='on')await on(S);else if(t.dataset.do==='off')await off(S,t.dataset.id);
+      else if(t.dataset.do==='ntest'){const d=await call('alrt',{a:'TEST'});say(S,d.error?d.error.replace(/^\w+Error: /,''):'Sent to the ntfy app. Nothing there? Check that you subscribed to exactly the name above.');}
       else{const d=await call('push',{a:'TEST'});say(S,d.error?d.error.replace(/^\w+Error: /,''):d.said);}}
-    catch(x){say(S,'That did not work in this browser. Use the ntfy app below instead.');}
+    catch(x){say(S,'That did not work in this browser. Try Chrome, Edge, Firefox or Safari.');}
     S.busy=false;t.disabled=false;});
   return {update(nb){S.b={...S.b,...nb};draw(S);}};
 };
