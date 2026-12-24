@@ -7252,6 +7252,8 @@ def research_jobs():
 
 # ------------------------------------------------------------------ PAPER: paper trading with $100,000 of pretend money, plus a leaderboard
 PAPER_START = 100000.0
+PAPER_SIZES = (300, 1000, 5000, 25000, 100000)  # start amounts to pick with one tap. Any whole amount between the two below works as well
+PAPER_LEAST, PAPER_MOST = 100, 1000000
 PAPER_MAX_POS = 50
 PAPER_MAX_OPEN = 20
 PAPER_MIN_TRADES = 3  # trades before someone shows on the leaderboard
@@ -7372,8 +7374,8 @@ def paper_file(u=None):
     return (DATA / "users" / u / "paper.json") if u else (udir() / "paper.json")
 
 
-def paper_new():
-    return {"cash": PAPER_START, "start": PAPER_START, "created": dt.datetime.now().isoformat(timespec="seconds"), "pos": {}, "orders": [], "trades": [],
+def paper_new(start=PAPER_START):
+    return {"cash": float(start), "start": float(start), "created": dt.datetime.now().isoformat(timespec="seconds"), "pos": {}, "orders": [], "trades": [],
             "hist": [], "resets": 0, "next_id": 1}
 
 
@@ -7430,9 +7432,31 @@ def paper_value(p, px=None):
     return p["cash"] + pos_v
 
 
+def paper_size(p):
+    """The block where people pick what they start with (static/x/pstart.js)."""
+    return {"type": "x", "x": "pstart", "start": p["start"], "n": len(p["trades"]) + len(p["orders"]), "sizes": list(PAPER_SIZES), "least": PAPER_LEAST, "most": PAPER_MOST}
+
+
+def paper_part(x):
+    """Shares to four places, rounded down, so an amount of money never buys more than it can pay for."""
+    return math.floor(x * 10000 + 1e-6) / 10000
+
+
+def paper_when(ts):
+    """A saved time in words: Dec 23, 9:14 pm."""
+    a_ = dt.datetime.fromisoformat(ts)
+    return f"{a_:%b} {a_.day}, {a_.hour % 12 or 12}:{a_:%M} {'am' if a_.hour < 12 else 'pm'}"
+
+
+def paper_n(x):
+    """A number of shares the way people write it: 3, 0.2659, 1,250."""
+    t_ = f"{x:,.4f}"
+    return t_.rstrip("0").rstrip(".")
+
+
 def paper_reserved(p):
     """Cash set aside for open buy orders, so you cannot spend it twice."""
-    return sum(o["sh"] * (o.get("limit") or o.get("ref") or 0) for o in p["orders"] if o["side"] == "BUY")
+    return sum(o.get("usd") or o["sh"] * (o.get("limit") or o.get("ref") or 0) for o in p["orders"] if o["side"] == "BUY")
 
 
 def paper_fill(p, o, price):
@@ -7442,20 +7466,20 @@ def paper_fill(p, o, price):
         cost = sh * price
         others = paper_reserved({"orders": [x for x in p["orders"] if x is not o]})
         if cost > p["cash"] - others + 1e-6:
-            return f"Not enough cash: {sh:g} {t_} at {price:,.2f} costs {cost:,.2f}, you have {p['cash'] - others:,.2f} free."
+            return f"Not enough cash: {paper_n(sh)} {t_} at {price:,.2f} costs {cost:,.2f}, you have {p['cash'] - others:,.2f} free."
         if t_ not in p["pos"] and len(p["pos"]) >= PAPER_MAX_POS:
             return f"You can hold up to {PAPER_MAX_POS} different stocks."
         cur = p["pos"].get(t_, {"sh": 0, "cost": 0.0})
-        tot = cur["sh"] + sh
+        tot = round(cur["sh"] + sh, 4)
         p["pos"][t_] = {"sh": tot, "cost": (cur["sh"] * cur["cost"] + cost) / tot}
         p["cash"] -= cost
     else:
         cur = p["pos"].get(t_)
         if not cur or cur["sh"] < sh:
-            return f"You only own {cur['sh'] if cur else 0:g} {t_}."
+            return f"You only own {paper_n(cur['sh'] if cur else 0)} {t_}."
         p["cash"] += sh * price
         realized = (price - cur["cost"]) * sh
-        cur["sh"] -= sh
+        cur["sh"] = round(cur["sh"] - sh, 4)
         if cur["sh"] <= 0:
             p["pos"].pop(t_)
         o["realized"] = realized
@@ -7497,7 +7521,11 @@ def paper_try_orders(p, px, now=None):
         if not hit:
             keep.append(o)
             continue
-        err = paper_fill(p, o, price)
+        if o.get("usd"):  # an amount of money: how many shares that is follows from the price it gets
+            o["sh"] = paper_part(o["usd"] / price)
+            if o["side"] == "SELL":
+                o["sh"] = min(o["sh"], p["pos"].get(o["t"], {}).get("sh", 0))
+        err = paper_fill(p, o, price) if o["sh"] > 0 else f"{o['t']} costs more than that for the smallest part of a share."
         if err:
             o["status"] = "Canceled: " + err
         done.append(o)
@@ -7621,7 +7649,7 @@ def paper_splits(p, today, splits):
             words = paper_split(p, t_, d, r, today)
             old = [o for o in p["orders"] if o["t"] == t_ and et_day(o["ts"]) < d]
             for o in old:
-                o["sh"] = math.floor(o["sh"] * r + 1e-6)
+                o["sh"] = paper_part(o["sh"] * r)
                 for k_ in ("limit", "ref"):
                     if o.get(k_):
                         o[k_] = o[k_] / r
@@ -7702,7 +7730,7 @@ def paper_set_share(ar, raw=""):
     return "You are on the leaderboard now." if p.get("created") and paper_ready(p) else f"Saved. You show up on the leaderboard {PAPER_WAIT}."
 
 
-@fn("paper", "Paper trading: practice with $100,000 of pretend money", "PAPER · PAPER BUY AAPL 10 · PAPER BUY AAPL 10 180 (limit) · PAPER SELL AAPL ALL · PAPER CANCEL 3 · PAPER SHOW NOBODY (or RETURN, or STOCKS)",
+@fn("paper", "Paper trading: practice with $100,000 of pretend money, or with the amount you would really have", "PAPER · PAPER BUY AAPL 10 · PAPER BUY AAPL $50 · PAPER BUY AAPL 10 180 (limit) · PAPER SELL AAPL ALL · PAPER CANCEL 3 · PAPER SHOW NOBODY (or RETURN, or STOCKS)",
     ticker=False, group="Portfolio")
 def paper(t="", a="", view="", raw="", **kw):
     if hosted() and not uid():
@@ -7721,7 +7749,7 @@ def paper(t="", a="", view="", raw="", **kw):
             if filled:
                 wjson(paper_file(), p)
                 msg = (msg + " " if msg else "") + " ".join(
-                    (f"Filled: {o['side'].lower()} {o['sh']:g} {o['t']} at {o['fill']:,.2f}." if not o.get("status") else f"Order {o['id']} {o['status']}") for o in filled)
+                    (f"Filled: {o['side'].lower()} {paper_n(o['sh'])} {o['t']} at {o['fill']:,.2f}." if not o.get("status") else f"Order {o['id']} {o['status']}") for o in filled)
     val = paper_value(p, px)
     ret = (val / p["start"] - 1) * 100
     day = 0.0
@@ -7750,23 +7778,24 @@ def paper(t="", a="", view="", raw="", **kw):
                   f"The market is closed. Orders you place now fill when it opens ({next_open_text()}), at the price then.")
                  + " Prices can be a few minutes behind. No fees, no shorting, no borrowing. Dividends are not paid in.")
     if not p["trades"]:
-        notes.append("New here? You have $100,000 of pretend money. Buy a stock below and watch how it does. "
+        notes.append(f"New here? You have ${p['start']:,.0f} of pretend money. Buy a stock and watch how it does. "
                      "Nothing here is real money and nothing is advice.")
-    buy = form("PAPER BUY {ticker} {shares} {limit}", [("ticker", "Ticker", ""), ("shares", "Shares", ""), ("limit", "Limit price (optional)", "")], "Buy", "Buy")
-    sell = form("PAPER SELL {ticker} {shares} {limit}", [("ticker", "Ticker", ""), ("shares", "Shares or ALL", ""), ("limit", "Limit price (optional)", "")], "Sell", "Sell")
+    buy = form("PAPER BUY {ticker} {shares} {limit}", [("ticker", "Ticker", ""), ("shares", "Shares, or dollars like $50", ""), ("limit", "Limit price (optional)", "")], "Buy", "Buy")
+    sell = form("PAPER SELL {ticker} {shares} {limit}", [("ticker", "Ticker", ""), ("shares", "Shares, dollars or ALL", ""), ("limit", "Limit price (optional)", "")], "Sell", "Sell")
     blocks = [{"type": "share", "level": paper_share(), "text": share_words(p)}, grid(buy, sell)]
-    blocks.append(table(rows, [("t", "Ticker", "cmd"), ("sh", "Shares", "num0"), ("cost", "Avg cost", "num2"), ("px", "Price", "num2"), ("mv", "Value", "money"),
+    some = lambda rows_: "num0" if all(r_["sh"] == int(r_["sh"]) for r_ in rows_) else "num4"
+    blocks.append(table(rows, [("t", "Ticker", "cmd"), ("sh", "Shares", some(rows)), ("cost", "Avg cost", "num2"), ("px", "Price", "num2"), ("mv", "Value", "money"),
                                ("w", "Weight %", "num1"), ("pnl", "P&L", "smoney"), ("pnlp", "P&L %", "spct1"), ("sell", "", "cmdbtn")], "Holdings")
                   if rows else {"type": "text", "title": "Holdings", "text": f"No stocks yet. All ${p['cash']:,.2f} is cash."})
     if p["orders"]:
-        orows = [{"id": o["id"], "side": o["side"].title(), "t": o["t"], "sh": o["sh"], "type": f"Limit {o['limit']:,.2f}" if o.get("limit") else "Market (at the open)",
-                  "px": px.get(o["t"]), "ts": o["ts"][:16].replace("T", " "), "x": f"cancel|PAPER CANCEL {o['id']}"} for o in p["orders"]]
-        blocks.append(table(orows, [("id", "#", "num0"), ("side", "Side", "text"), ("t", "Ticker", "text"), ("sh", "Shares", "num0"), ("type", "Order", "text"),
+        orows = [{"id": o["id"], "side": o["side"].title(), "t": o["t"], "sh": o["sh"], "type": f"Limit {o['limit']:,.2f}" if o.get("limit") else f"${o['usd']:,.2f} at the open" if o.get("usd") else "Market (at the open)",
+                  "px": px.get(o["t"]), "ts": paper_when(o["ts"]), "x": f"cancel|PAPER CANCEL {o['id']}"} for o in p["orders"]]
+        blocks.append(table(orows, [("id", "#", "num0"), ("side", "Side", "text"), ("t", "Ticker", "text"), ("sh", "Shares", some(orows)), ("type", "Order", "text"),
                                     ("px", "Price now", "num2"), ("ts", "Placed", "text"), ("x", "", "cmdbtn")], "Open orders"))
     if p["trades"]:
-        trows = [{"ts": x["ts"][:16].replace("T", " "), "side": x["side"].title(), "t": x["t"], "sh": x["sh"], "px": x["px"], "value": x["value"], "r": x.get("realized")}
+        trows = [{"ts": paper_when(x["ts"]), "side": x["side"].title(), "t": x["t"], "sh": x["sh"], "px": x["px"], "value": x["value"], "r": x.get("realized")}
                  for x in reversed(p["trades"][-50:])]
-        blocks.append(table(trows, [("ts", "When", "text"), ("side", "Side", "text"), ("t", "Ticker", "text"), ("sh", "Shares", "num0"), ("px", "Price", "num2"),
+        blocks.append(table(trows, [("ts", "When", "text"), ("side", "Side", "text"), ("t", "Ticker", "text"), ("sh", "Shares", some(trows)), ("px", "Price", "num2"),
                                     ("value", "Value", "money"), ("r", "Gain on sale", "smoney")], "Trade history"))
     if p.get("log"):
         blocks.append(table([{"d": x[0], "w": x[1]} for x in reversed(p["log"][-20:])], [("d", "When", "date"), ("w", "What happened", "text")], "Splits"))
@@ -7774,9 +7803,8 @@ def paper(t="", a="", view="", raw="", **kw):
         h_ = p["hist"]
         blocks.append(chart([{"x": [x[0] for x in h_], "y": [x[1] for x in h_], "type": "scatter", "mode": "lines", "name": "Account value"}],
                             {"yaxis": {"tickprefix": "$"}}, 260, "Account value, end of each day"))
-    blocks.append({"type": "text", "title": "Start over", "text": "Want a clean slate? This puts you back to $100,000 and clears your trades. "
-                   "Your leaderboard return starts again from zero."})
-    blocks.append(table([{"x": "Start over|PAPER RESET CONFIRM"}], [("x", "", "cmdbtn")]))
+    size = paper_size(p)
+    blocks.insert(1 if not size["n"] else len(blocks), size)  # on top as long as nothing was traded, at the end after that
     return {"title": "PAPER", "sub": "paper trading", "kpis": k, "notes": notes, "blocks": blocks, "next": ["LEADERS", "PORT", "SCREEN"],
             "source": "Prices from Yahoo Finance, may be delayed. Pretend money only. Not advice."}
 
@@ -7792,12 +7820,15 @@ def paper_cmd(ar, raw=""):
         p = paper_read() or paper_new()
         if op == "RESET":
             if len(ar) < 2 or ar[1] != "CONFIRM":
-                return "To start over type PAPER RESET CONFIRM. This clears your trades and puts you back to $100,000."
-            n = p.get("resets", 0) + 1
-            p = paper_new()
+                return "To start over type PAPER RESET CONFIRM and the amount you want to start with. This clears your practice trades."
+            to = num(re.sub(r"[$,]", "", ar[2])) if len(ar) > 2 else p["start"]
+            if to is None or to != int(to) or not PAPER_LEAST <= to <= PAPER_MOST:
+                raise ValueError(f"Pick an amount from ${PAPER_LEAST:,} to ${PAPER_MOST:,}, without cents.")
+            n = p.get("resets", 0) + bool(p["trades"] or p["orders"])
+            p = paper_new(to)
             p["resets"] = n
             wjson(paper_file(), p)
-            return "Reset done. You have $100,000 again."
+            return f"Ready. You have ${to:,.0f} of pretend money."
         if op == "CANCEL":
             oid = num(ar[1]) if len(ar) > 1 else None
             before = len(p["orders"])
@@ -7808,24 +7839,29 @@ def paper_cmd(ar, raw=""):
             return f"Canceled {before - len(p['orders'])} order(s)."
         # BUY / SELL
         if len(ar) < 3:
-            raise ValueError("Usage: PAPER BUY AAPL 10  (add a price at the end for a limit order, e.g. PAPER BUY AAPL 10 180)")
+            raise ValueError("Say how much: PAPER BUY AAPL 10 for ten shares, PAPER BUY AAPL $50 for fifty dollars. A price at the end makes it a limit order.")
         t_ = ar[1]
         if not paper_ok_ticker(t_):
             raise ValueError(f"{t_}: paper trading covers US stocks and ETFs only (no crypto, futures, currencies or indexes).")
+        pending = sum(o["sh"] for o in p["orders"] if o["side"] == "SELL" and o["t"] == t_)
+        usd = num(ar[2][1:].replace(",", "")) if ar[2].startswith("$") else None  # an amount of money instead of a number of shares
         if op == "SELL" and ar[2] == "ALL":
-            pending = sum(o["sh"] for o in p["orders"] if o["side"] == "SELL" and o["t"] == t_)
-            sh = p["pos"].get(t_, {}).get("sh", 0) - pending
+            sh = round(p["pos"].get(t_, {}).get("sh", 0) - pending, 4)
         else:
-            sh = num(ar[2])
-        if not sh or sh <= 0 or (sh != int(sh) and ar[2] != "ALL"):  # a split can leave a part of a share, and ALL sells that too
-            raise ValueError("Shares must be a whole number above zero." if op == "BUY" or ar[2] != "ALL" else f"You do not own any {t_} that is not already in a sell order.")
-        sh = int(sh) if sh == int(sh) else sh
+            sh = None if ar[2].startswith("$") else num(ar[2].replace(",", ""))
+        if ar[2].startswith("$"):
+            if usd is None or usd < 1:
+                raise ValueError("Enter at least $1.")
+        elif not sh or sh <= 0:
+            raise ValueError("Enter a number of shares above zero." if ar[2] != "ALL" else f"You do not own any {t_} that is not already in a sell order.")
+        elif abs(sh - round(sh, 4)) > 1e-9:
+            raise ValueError("Parts of a share can have up to four places after the point.")
         lim = num(ar[3]) if len(ar) > 3 and ar[3] != "-" else None
         if lim is not None and lim <= 0:
             raise ValueError("A limit price must be above zero.")
         now = time.time()
         recent = p.get("last_cmd") or {}
-        sig = f"{op} {t_} {sh} {lim}"
+        sig = f"{op} {t_} {ar[2]} {lim}"
         if recent.get("sig") == sig and now - recent.get("at", 0) < 10:
             return "That order was already received (ignored the repeat)."
         try:
@@ -7843,37 +7879,44 @@ def paper_cmd(ar, raw=""):
             raise ValueError(f"That limit price is far from today's {price:,.2f}. Check the number.")
         if len(p["orders"]) >= PAPER_MAX_OPEN:
             raise ValueError(f"You can have up to {PAPER_MAX_OPEN} open orders. Cancel one first.")
-        if op == "SELL":
-            pending = sum(o["sh"] for o in p["orders"] if o["side"] == "SELL" and o["t"] == t_)
-            have = p["pos"].get(t_, {}).get("sh", 0)
-            if sh > have - pending:
-                raise ValueError(f"You own {have:g} {t_}" + (f" and {pending:g} are already in sell orders." if pending else ".") + " No shorting here.")
+        have = p["pos"].get(t_, {}).get("sh", 0)
+        if usd:
+            sh = paper_part(usd / (lim or price))
+            if op == "SELL" and have - pending > 0 and usd <= (have - pending) * (lim or price) * 1.002 + 0.01:
+                sh = min(sh, round(have - pending, 4))  # everything, typed as its value from a moment ago
+        if sh <= 0 or sh * (lim or price) < 0.995:
+            raise ValueError("An order has to be worth at least $1.")
+        if op == "SELL" and sh > have - pending + 1e-9:
+            raise ValueError(f"You own {paper_n(have)} {t_}" + (f" and {paper_n(pending)} are already in sell orders." if pending else "") + (f", worth ${have * price:,.2f}." if usd and not pending else "" if pending else ".") + " No shorting here.")
         o = {"id": p.get("next_id", 1), "side": op, "t": t_, "sh": sh, "limit": lim, "ref": price, "ts": dt.datetime.now().isoformat(timespec="seconds")}
         open_ = market_open()
         first = first_minute()
         if not open_ or first:
             o["at_open"] = True
+            if usd and lim is None:
+                o["usd"] = usd
         p["next_id"] = o["id"] + 1
         p["last_cmd"] = {"sig": sig, "at": now}
         if op == "BUY":
-            need = sh * (lim or price)
+            need = usd if o.get("usd") else sh * (lim or price)
             free = p["cash"] - paper_reserved(p)
             if need > free + 1e-6:
-                raise ValueError(f"Not enough cash: {sh:g} {t_} at about {lim or price:,.2f} is {need:,.2f}, you have {free:,.2f} free.")
+                raise ValueError(f"Not enough cash: {paper_n(sh)} {t_} at about {lim or price:,.2f} is {need:,.2f}, you have {free:,.2f} free.")
         hit = lim is None or (price <= lim if op == "BUY" else price >= lim)
         if open_ and hit and not first:
             err = paper_fill(p, o, price)
             if err:
                 raise ValueError(err)
             wjson(paper_file(), p)
-            return f"Done: {'bought' if op == 'BUY' else 'sold'} {sh:g} {t_} at {price:,.2f}."
+            return f"Done: {'bought' if op == 'BUY' else 'sold'} {paper_n(sh)} {t_} at {price:,.2f}."
         p["orders"].append(o)
         wjson(paper_file(), p)
+        what = f"{op.lower()} ${usd:,.2f} of {t_}" if o.get("usd") else f"{op.lower()} {paper_n(sh)} {t_}"
         if lim is None and first:
-            return f"Order {o['id']} placed: {op.lower()} {sh:g} {t_}. The market opened a moment ago, so it fills at the opening price in a minute."
+            return f"Order {o['id']} placed: {what}. The market opened a moment ago, so it fills at the opening price in a minute."
         if lim is None:
-            return f"Order {o['id']} placed: {op.lower()} {sh:g} {t_}. The market is closed, so it fills at the open ({next_open_text()})."
-        return f"Order {o['id']} placed: {op.lower()} {sh:g} {t_} if the price reaches {lim:,.2f} (now {price:,.2f}). It stays open until it fills or you cancel it."
+            return f"Order {o['id']} placed: {what}. The market is closed, so it fills at the open ({next_open_text()})."
+        return f"Order {o['id']} placed: {what} if the price reaches {lim:,.2f} (now {price:,.2f}). It stays open until it fills or you cancel it."
 
 
 def paper_set_name(name, raw=""):
@@ -7978,7 +8021,7 @@ def seen(t="", a="", **kw):
             "lists": [v["list"] for v in _lists().values() if v.get("owner") == me] if nm else []}
 
 
-@fn("leaders", "Paper trading leaderboard: who is up the most with their $100,000", "LEADERS", ticker=False, group="Portfolio")
+@fn("leaders", "Paper trading leaderboard: who is up the most with pretend money", "LEADERS", ticker=False, group="Portfolio")
 def leaders(t="", a="", **kw):
     ar = args(a)
     if ar[:1] == ["HIDE"] and len(ar) > 1:
@@ -8014,7 +8057,7 @@ def leaders(t="", a="", **kw):
         if r.get("pos") is not None:
             x["_cmd"] = f"LEADERS {r['name'].upper()}"
         out.append(x)
-    notes = ["Everyone starts with $100,000 of pretend money and is ranked by return. Paper accounts are private: whoever is here switched it on. Click somebody who shows their stocks to see all of them.",
+    notes = ["Pretend money, ranked by return, whatever amount somebody practices with. Paper accounts are private: whoever is here switched it on. Click somebody who shows their stocks to see all of them.",
              f"After you switch it on under Paper account, you show up {PAPER_WAIT}. A reset starts the clock again and is shown. Updated every few minutes."]
     if b and b.get("waiting"):
         notes.append(f"{b['waiting']} more traders will appear once they meet those rules.")
@@ -9193,7 +9236,7 @@ def ptab(**kw):
     rows = (_paper_board_read() or {}).get("rows", [])
     rank = next((i + 1 for i, r in enumerate(rows) if me and r["name"] == me), None)
     return {"signed": True, "log": [{"d": x[0], "w": x[1]} for x in p.get("log", [])[-10:]][::-1], "val": val, "ret": (val / p["start"] - 1) * 100, "gain": val - p["start"], "cash": p["cash"], "name": me, "share": paper_share(), "words": share_words(p), "rank": rank, "of": len(rows), "open": market_open(),
-            "hist": [[str(x[0])[:10], round(float(x[1]), 2)] for x in p.get("hist", [])[-250:]], "pos": pos, "orders": [{"id": o["id"], "side": o["side"], "t": o["t"], "sh": o["sh"], "limit": o.get("limit")} for o in p["orders"]],
+            "hist": [[str(x[0])[:10], round(float(x[1]), 2)] for x in p.get("hist", [])[-250:]], "pos": pos, "orders": [{"id": o["id"], "side": o["side"], "t": o["t"], "sh": o["sh"], "limit": o.get("limit"), "usd": o.get("usd")} for o in p["orders"]], "size": paper_size(p),
             "trades": [{"ts": x["ts"][:10], "side": x["side"], "t": x["t"], "sh": x["sh"], "px": x["px"]} for x in p["trades"][-20:]][::-1]}
 
 
@@ -9289,7 +9332,7 @@ def today(**kw):
             rank = next((i + 1 for i, r in enumerate(rows) if nm and r["name"] == nm), None)
             out["paper"] = {"val": val, "ret": (val / p["start"] - 1) * 100, "n": len(p["pos"]), "rank": rank, "of": len(rows), "name": nm, "share": paper_share()}
         else:
-            out["paper"] = {"none": True, "share": paper_share()}
+            out["paper"] = {"none": True, "share": paper_share(), "start": (p or {}).get("start", PAPER_START)}
     except Exception as e:
         loop_log("today paper", e)
     # lessons
@@ -11071,7 +11114,7 @@ def discord_lb_payload(n=10, title="Paper trading leaderboard"):
         return None
     lines = [f"`{i + 1:>2}.` **{r['name']}**  {r['ret']:+.1f}%  (${r['val']:,.0f})" + (f"  · biggest: {r['top']}" if r.get("top") else "") for i, r in enumerate(rows)]
     return {"embeds": [{"title": title, "url": site_url("LEADERS"), "color": 0xF5B544,
-                        "description": "\n".join(lines) + f"\n\nEveryone starts with $100,000 of pretend money. [Start trading]({site_url('PAPER')})",
+                        "description": "\n".join(lines) + f"\n\nPretend money, ranked by return. [Start trading]({site_url('PAPER')})",
                         "footer": {"text": "Paper trading only, not real money or advice. Ranked by return since start or last reset."}}]}
 
 

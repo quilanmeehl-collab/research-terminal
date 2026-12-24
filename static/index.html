@@ -1136,7 +1136,7 @@ function todayDraw(root,d,old){if(!root.isConnected||!d||d.error)return;root.cla
   const set=(k,v,sub,cmd)=>{const c=root.querySelector(`[data-hk="${k}"]`);if(!c)return;const hv=c.querySelector('.hv'),hs=c.querySelector('.hs');if(hv._h!==v)hv.innerHTML=hv._h=v;if(hs._h!==sub)hs.innerHTML=hs._h=sub;if(cmd)c.dataset.run=cmd;c.classList.add('ready');};
   if(!d.signed){['paper','learn','idea'].forEach(k=>set(k,'Sign in','Free. Your account, lessons and ideas follow you.'));root.querySelectorAll('.hcard').forEach(c=>c.onclick=()=>location.href='/login');root.classList.remove('skel');return;}
   const pp=d.paper;
-  if(!pp||pp.none)set('paper','$100,000','of pretend money, ready. Make your first practice trade.','PAPER');
+  if(!pp||pp.none)set('paper','$'+nf(pp&&pp.start||100000,0),'of pretend money, ready. Make your first practice trade.','PAPER');
   else set('paper',`$${nf(pp.val,0)} <small class="${Math.abs(pp.ret)<.005?'dim':pp.ret>0?'up':'dn'}">${Math.abs(pp.ret)<.005?'':pp.ret>0?'+':'−'}${nf(Math.abs(pp.ret),2)}%</small>`,
     pp.rank?`Rank #${pp.rank} of ${pp.of} on the leaderboard`:pp.share?`${pp.n} stock${pp.n===1?'':'s'} · on the leaderboard soon`:`${pp.n} stock${pp.n===1?'':'s'} · only you can see it`,'PAPER');
   const L=d.learn;
@@ -1598,7 +1598,7 @@ document.addEventListener('click',e=>{
   if(!e.target.closest('.search'))sug.style.display='none';});
 const TB={};
 document.addEventListener('click',e=>{const r=e.target.closest('[data-run^="PAPER "]');if(!r)return;const m=r.dataset.run.match(/^PAPER SELL (\S+) ALL$/);
-  const q=m?`Sell all your ${m[1]}?`:r.dataset.run==='PAPER RESET CONFIRM'?'Start over? This clears your practice trades and puts you back to $100,000.':'';
+  const q=m?`Sell all your ${m[1]}?`:/^PAPER RESET CONFIRM/.test(r.dataset.run)?'Start over? This clears your practice trades.':'';
   if(q&&!confirm(q)){e.stopImmediatePropagation();e.preventDefault();}},true);
 function csv(id){const b=TB[id];if(!b)return;const q=v=>{if(v==null)return '';v=String(v);if(/\|/.test(v)&&/^[^|]*\|[A-Z0-9 =^.-]+$/.test(v))v=v.split('|')[0];return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;};
   const cols=b.cols.filter(c=>c.fmt!=='cmdbtn'&&c.fmt!=='link');const out=[cols.map(c=>q(c.label||c.k)).join(',')].concat(b.rows.map(r=>cols.map(c=>q(typeof r[c.k]==='number'?Math.round(r[c.k]*10000)/10000:r[c.k])).join(',')));
@@ -2039,6 +2039,8 @@ body.m2 .pbody>.note:not(.warn){order:70;font-size:12.5px;color:#9aa3b8;backgrou
 .shtrade{position:absolute;left:0;right:0;bottom:0;z-index:4;background:#161a28;border-top:1px solid #262b3d;border-radius:22px 22px 0 0;padding:18px 18px calc(18px + env(safe-area-inset-bottom));transform:translateY(105%);transition:transform 300ms cubic-bezier(.2,.9,.25,1)}
 .shtrade.open{transform:translateY(0)}.shtrade h3{margin:0 0 4px;font-size:18px}.shtrade .d{font-size:13px;color:#9aa3b8;margin-bottom:12px}
 .shtrade input{width:100%;box-sizing:border-box;font:inherit;font-size:22px;font-weight:600;padding:12px 14px;border-radius:14px;border:1px solid #262b3d;background:#0b0d16;color:#f2f4f8}
+.shun{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px;font-size:13px;color:#9aa3b8}.shun .pills{display:flex;gap:4px;padding:3px;border-radius:999px;background:rgba(255,255,255,.07)}
+.shun button{all:unset;box-sizing:border-box;cursor:pointer;min-height:38px;padding:0 15px;display:inline-flex;align-items:center;border-radius:999px;font-size:13.5px;font-weight:600;color:#c6ccdb}.shun button.on{background:#f2f4f8;color:#0b0d16}
 .shtrade .own{font-size:13.5px;margin:-4px 0 12px;display:flex;align-items:center;justify-content:space-between;gap:10px}.shtrade .own:empty{display:none}
 .shtrade .own button{all:unset;box-sizing:border-box;cursor:pointer;min-height:44px;min-width:64px;text-align:center;border:1px solid #3a4157;border-radius:999px;padding:0 16px;font-weight:600}
 .shtrade.done label,.shtrade.done input,.shtrade.done .est,.shtrade.done .own{display:none}
@@ -2419,7 +2421,7 @@ function ensureSheet(){if(sheetEl)return sheetEl;sheetEl=document.createElement(
     <div class="shmenu" id="sh_menu"><div data-a="share">Copy link</div><div data-a="alert">Set a price alert</div><div data-a="refresh">Refresh</div></div>
     <div class="shbody" id="sh_body"></div>
     <div class="shcta"><button class="b" id="sh_buy">Paper buy</button><button class="s" id="sh_sell">Paper sell</button></div>
-    <div class="shtrade" id="sh_trade"><h3 id="sh_th"></h3><div class="d" id="sh_td"></div><div class="own" id="sh_own"></div><label for="sh_qty" style="font-size:13px;color:#9aa3b8">Number of shares</label><input id="sh_qty" inputmode="decimal" autocomplete="off" placeholder="Shares"><div class="est" id="sh_est"></div><div class="msg" id="sh_msg"></div><button class="go" id="sh_go"></button><button class="x" id="sh_tx">Cancel</button></div></div>`;
+    <div class="shtrade" id="sh_trade"><h3 id="sh_th"></h3><div class="d" id="sh_td"></div><div class="own" id="sh_own"></div><div class="shun"><label for="sh_qty" id="sh_ul">Number of shares</label><span class="pills" id="sh_un" role="group" aria-label="Shares or dollars"><button type="button" data-u="sh">Shares</button><button type="button" data-u="usd">Dollars</button></span></div><input id="sh_qty" inputmode="decimal" autocomplete="off" placeholder="Shares"><div class="est" id="sh_est"></div><div class="msg" id="sh_msg"></div><button class="go" id="sh_go"></button><button class="x" id="sh_tx">Cancel</button></div></div>`;
   document.body.appendChild(sheetEl);if(lq())ltPaint(sheetEl.firstChild);
   const sh=sheetEl.querySelector('.sh'),body=sheetEl.querySelector('#sh_body');
   sheetEl.addEventListener('click',e=>{if(e.target===sheetEl||e.target.classList.contains('m2bg2'))sheetClose();});const glow=sheetEl.querySelector('.m2bg2');
@@ -2437,12 +2439,12 @@ function ensureSheet(){if(sheetEl)return sheetEl;sheetEl=document.createElement(
   sheetEl.querySelector('#sh_star').onclick=async()=>{const t=M2.t,on=(M2.wl||[]).includes(t);try{await call('wl',{a:(on?'DEL ':'ADD ')+t});M2.wl=on?(M2.wl||[]).filter(x=>x!==t):(M2.wl||[]).concat(t);starPaint();toast(on?'Removed from your watchlist':'Added to your watchlist');}catch(e){toast('Could not update your watchlist');}};
   sheetEl.querySelector('#sh_buy').onclick=()=>tradeOpen('BUY');sheetEl.querySelector('#sh_sell').onclick=()=>tradeOpen('SELL');
   sheetEl.querySelector('#sh_tx').onclick=()=>sheetEl.querySelector('#sh_trade').classList.remove('open');
-  sheetEl.querySelector('#sh_qty').oninput=tradeEst;sheetEl.querySelector('#sh_go').onclick=tradeGo;
+  sheetEl.querySelector('#sh_qty').oninput=tradeEst;sheetEl.querySelector('#sh_un').onclick=e=>{const b=e.target.closest('button');if(b){tradeUnit(b.dataset.u);try{localStorage.setItem('rt_unit',b.dataset.u);}catch(_){}sheetEl.querySelector('#sh_qty').focus();}};sheetEl.querySelector('#sh_go').onclick=tradeGo;
   body.addEventListener('click',e=>{const z=e.target.closest('[data-biz]');if(z){const o=z.parentNode.classList.toggle('open');M2.bizOpen=o?M2.t:null;z.textContent=o?'Less':'More';z.setAttribute('aria-expanded',o);return;}
     const r=e.target.closest('[data-shrun]');if(r){const c=r.dataset.shrun;sheetClose(true);run(c);return;}
     const g=e.target.closest('[data-rng]');if(g){M2.rng=g.dataset.rng;body.querySelectorAll('[data-rng]').forEach(x=>x.classList.toggle('on',x===g));segTo(g.parentNode,'rng');chartLoad();}});
   return sheetEl;}
-function toast(m){let t=document.getElementById('m2toast');if(!t){t=document.createElement('div');t.id='m2toast';t.style.cssText='position:fixed;left:50%;transform:translateX(-50%);bottom:170px;z-index:95;background:#262b3d;color:#f2f4f8;padding:10px 16px;border-radius:999px;font-size:14px;max-width:86vw;text-align:center;transition:opacity .2s';t.setAttribute('aria-live','polite');document.body.appendChild(t);}
+function toast(m){let t=document.getElementById('m2toast');if(!t){t=document.createElement('div');t.id='m2toast';t.style.cssText='pointer-events:none;position:fixed;left:50%;transform:translateX(-50%);bottom:170px;z-index:95;background:#262b3d;color:#f2f4f8;padding:10px 16px;border-radius:999px;font-size:14px;max-width:86vw;text-align:center;transition:opacity .2s';t.setAttribute('aria-live','polite');document.body.appendChild(t);}
   t.textContent=m;t.style.opacity='1';clearTimeout(toast.t);toast.t=setTimeout(()=>t.style.opacity='0',2200);}
 function starPaint(){const b=sheetEl&&sheetEl.querySelector('#sh_star');if(!b)return;const on=(M2.wl||[]).includes(M2.t);b.classList.toggle('on',on);b.setAttribute('aria-label',on?'Remove from watchlist':'Add to watchlist');}
 function sheetOpen(t){t=String(t||'').trim().toUpperCase();if(!t)return;ensureSheet();M2.t=t;document.body.classList.remove('navopen');
@@ -2548,17 +2550,20 @@ function tradeOpen(side){tside=side;const q=M2.q||{},el=sheetEl.querySelector('#
   el.querySelector('#sh_td').textContent=(open_?'Fills at the latest price'+(q.last?' (about '+nf(q.last,2)+').':'.'):'The market is closed. This waits and fills at the next open, at the price then'+(q.last?' (last price '+nf(q.last,2)+').':'.'))+' Nothing here uses real money.';
   el.classList.remove('done');el.querySelector('#sh_tx').textContent='Cancel';el.querySelector('#sh_own').textContent='';tradeOwn();
   const go=el.querySelector('#sh_go');go.textContent=side==='BUY'?'Buy':'Sell';go.style.background=side==='BUY'?'#3ddc84':'#ff7a70';go.style.color=side==='BUY'?'#06240f':'#2a0806';go.disabled=false;
-  el.querySelector('#sh_qty').value='';el.querySelector('#sh_msg').style.display='none';tradeEst();el.classList.add('open');setTimeout(()=>el.querySelector('#sh_qty').focus(),250);}
+  el.querySelector('#sh_qty').value='';el.querySelector('#sh_msg').style.display='none';let u='sh';try{u=localStorage.getItem('rt_unit')||'sh';}catch(_){}tradeUnit(u);el.classList.add('open');setTimeout(()=>el.querySelector('#sh_qty').focus(),250);}
 // what you hold of this stock and the cash left, so a sale or a size is not a guess
+let tunit='sh';const shs=v=>nf(v,4).replace(/\.?0+$/,'');   // shares: 3, 0.2659, 1,250
+function tradeUnit(u){tunit=u==='usd'?'usd':'sh';sheetEl.querySelectorAll('#sh_un button').forEach(b=>{const on=b.dataset.u===tunit;b.classList.toggle('on',on);b.setAttribute('aria-pressed',on);});
+  sheetEl.querySelector('#sh_ul').textContent=tunit==='usd'?'Amount in dollars':'Number of shares';sheetEl.querySelector('#sh_qty').placeholder=tunit==='usd'?'Dollars':'Shares';tradeEst();}
 async function tradeOwn(){const t=M2.t,el=sheetEl.querySelector('#sh_own');let d;try{d=await call('ptab',{});}catch(e){return;}
   if(M2.t!==t||!d||d.error||d.signed===false)return;const x=(d.pos||[]).find(p=>p.t===t),n=x?x.sh:0;
-  el.innerHTML=`<span>You own ${nf(n,n%1?2:0)}. Cash left $${nf(d.cash,0)}.</span>${tside==='SELL'&&n>0?'<button type="button">All</button>':''}`;
-  const b=el.querySelector('button');if(b)b.onclick=()=>{sheetEl.querySelector('#sh_qty').value=n;tradeEst();};}
-function tradeEst(){const q=M2.q||{},n=parseFloat(sheetEl.querySelector('#sh_qty').value);sheetEl.querySelector('#sh_est').textContent=n>0&&q.last?'About $'+nf(n*q.last,2):'';}
+  el.innerHTML=`<span>You own ${shs(n)}. Cash left $${nf(d.cash,d.cash<5000?2:0)}.</span>${tside==='SELL'&&n>0?'<button type="button">All</button>':''}`;
+  const b=el.querySelector('button');if(b)b.onclick=()=>{tradeUnit('sh');sheetEl.querySelector('#sh_qty').value=n;tradeEst();};}
+function tradeEst(){const q=M2.q||{},n=parseFloat(sheetEl.querySelector('#sh_qty').value);sheetEl.querySelector('#sh_est').textContent=n>0&&q.last?tunit==='usd'?'About '+shs(n/q.last)+' shares':'About $'+nf(n*q.last,2):'';}
 async function tradeGo(){const el=sheetEl.querySelector('#sh_trade'),msg=el.querySelector('#sh_msg'),n=parseFloat(el.querySelector('#sh_qty').value);const show=(m,ok)=>{msg.textContent=m;msg.style.display='block';msg.style.color=ok?'#3ddc84':'#ff7a70';};
   if(el.classList.contains('done')){sheetClose();run('PAPER');return;}
-  if(!(n>0)){show('Enter how many shares first.',false);return;}
-  const go=el.querySelector('#sh_go');go.disabled=true;let d;try{d=await call('paper',{a:`${tside} ${M2.t} ${n}`});}catch(e){d={error:String(e)};}go.disabled=false;
+  if(!(n>0)){show(tunit==='usd'?'Enter how many dollars first.':'Enter how many shares first.',false);return;}
+  const go=el.querySelector('#sh_go');go.disabled=true;let d;try{d=await call('paper',{a:`${tside} ${M2.t} ${tunit==='usd'?'$':''}${n}`});}catch(e){d={error:String(e)};}go.disabled=false;
   if(!d||d.error){show(String(d&&d.error||'That did not go through.').replace(/^\w+Error:\s*/,''),false);return;}
   const m=(d.msg||(d.notes||[])[0]||'Order placed.');show(m,true);sheetLoad(M2.t,true);
   if(/^(Done|Order \d)/.test(m)){el.classList.add('done');go.textContent='See my account';el.querySelector('#sh_tx').textContent='Close';}
@@ -2588,23 +2593,25 @@ async function trade(seg,fresh){seg=seg||M2.tseg||'Positions';M2.tseg=seg;setTab
 function tradeDraw(seg,d,old){const box=document.getElementById('m2tr');if(!box||M2.tseg!==seg)return;box.classList.toggle('wasold',!!old);
   if(d.error){box.innerHTML='<div class="m2card"><div class="d">Your account did not load. Tap Trade again to retry.</div></div>';return;}
   if(d.signed===false){box.innerHTML='<div class="m2card" onclick="location.href=\'/login\'"><div class="ch"><h3>Sign in to paper trade</h3></div><div class="d">Free. You get $100,000 of pretend money, and only you see how you do.</div></div>';return;}
-  M2.pt=d;const money=v=>'$'+nf(v,0);
+  M2.pt=d;const money=v=>'$'+nf(v,d.size&&d.size.start<5000?2:0);
   const segs=['Positions','Orders','History'];let list='';
-  if(seg==='Positions')list=d.pos.length?d.pos.map(x=>`<div class="m2row" data-sheet="${esc(x.t)}" role="button"><span class="m2av">${av(x.t)}</span><span class="mg"><b>${esc(x.t)}</b><small>${nf(x.sh,x.sh%1?2:0)} shares at ${nf(x.cost,2)}</small></span><span class="r"><b>${money(x.mv)}</b><small class="${cls(x.pnl)}">${x.pnl==null?'':mon(x.pnl)+' ('+sg(x.pnlp,1)+')'}</small></span></div>`).join('')
+  if(seg==='Positions')list=d.pos.length?d.pos.map(x=>`<div class="m2row" data-sheet="${esc(x.t)}" role="button"><span class="m2av">${av(x.t)}</span><span class="mg"><b>${esc(x.t)}</b><small>${shs(x.sh)} shares at ${nf(x.cost,2)}</small></span><span class="r"><b>${money(x.mv)}</b><small class="${cls(x.pnl)}">${x.pnl==null?'':mon(x.pnl)+' ('+sg(x.pnlp,1)+')'}</small></span></div>`).join('')
       :'<div class="m2card" style="margin:12px 0 0"><div class="d">No stocks yet. All of it is cash. Tap + to make your first practice trade.</div></div>';
-  if(seg==='Orders')list=d.orders.length?d.orders.map(o=>`<div class="m2row"><span class="mg"><b>${esc(o.side.charAt(0)+o.side.slice(1).toLowerCase())} ${nf(o.sh,0)} ${esc(o.t)}</b><small>${o.limit?'Limit '+nf(o.limit,2):'Fills when the market opens'}</small></span><button class="m2x" data-m2cancel="${o.id}" style="display:inline-block">Cancel</button></div>`).join('')
+  if(seg==='Orders')list=d.orders.length?d.orders.map(o=>`<div class="m2row"><span class="mg"><b>${esc(o.side.charAt(0)+o.side.slice(1).toLowerCase())} ${o.usd?'$'+nf(o.usd,o.usd%1?2:0)+' of':shs(o.sh)} ${esc(o.t)}</b><small>${o.limit?'Limit '+nf(o.limit,2):'Fills when the market opens'}</small></span><button class="m2x" data-m2cancel="${o.id}" style="display:inline-block">Cancel</button></div>`).join('')
       :'<div class="m2card" style="margin:12px 0 0"><div class="d">No open orders.</div></div>';
-  if(seg==='History')list=(d.log||[]).map(x=>`<div class="m2row"><span class="mg"><b>Split</b><small style="white-space:normal">${esc(x.d)}. ${esc(x.w)}</small></span></div>`).join('')+(d.trades.length?d.trades.map(x=>`<div class="m2row" data-sheet="${esc(x.t)}" role="button"><span class="mg"><b>${x.side==='BUY'?'Bought':'Sold'} ${nf(x.sh,x.sh%1?2:0)} ${esc(x.t)}</b><small>${esc(x.ts)}</small></span><span class="r"><b>${nf(x.px,2)}</b></span></div>`).join('')
+  if(seg==='History')list=(d.log||[]).map(x=>`<div class="m2row"><span class="mg"><b>Split</b><small style="white-space:normal">${esc(x.d)}. ${esc(x.w)}</small></span></div>`).join('')+(d.trades.length?d.trades.map(x=>`<div class="m2row" data-sheet="${esc(x.t)}" role="button"><span class="mg"><b>${x.side==='BUY'?'Bought':'Sold'} ${shs(x.sh)} ${esc(x.t)}</b><small>${esc(x.ts)}</small></span><span class="r"><b>${nf(x.px,2)}</b></span></div>`).join('')
       :'<div class="m2card" style="margin:12px 0 0"><div class="d">No trades yet.</div></div>');
   put(box,`<div class="m2big1"><small>Account value</small><b>${money(d.val)}</b><span class="${cls(d.ret)}">${mon(d.gain)} (${sg(d.ret)}) all time</span></div>
     <div class="m2two">${d.share?`<div data-run="LEADERS" role="button"><small>Leaderboard</small><b class="m2acc">${d.rank?'#'+d.rank+' of '+d.of:'Not ranked yet'}</b></div>`:'<div data-shareask="1" role="button"><small>Who can see it</small><b class="m2acc">Only you</b></div>'}<div><small>Cash to spend</small><b>${money(d.cash)}</b></div></div>
     <div class="m2tabs">${segs.map(x=>`<span class="${x===seg?'on':''}" data-m2tseg="${x}" role="button">${x}${x==='Orders'&&d.orders.length?' ('+d.orders.length+')':''}</span>`).join('')}</div>
     <div class="m2rows">${list}</div>
     <p style="font-size:12.5px;color:#9aa3b8;padding:14px 6px 0;margin:0">${d.open?'The market is open, so orders fill right away.':'The market is closed. Orders fill when it opens.'} Pretend money only. No fees, no shorting.</p><div style="padding:14px 6px 0">${shareLine(d.share||0,d.words||'Only you can see your paper account.')}</div>
-    <button class="m2fab" data-m2="buy" aria-label="New trade">${sv('plus')}</button>`);segTo(box.querySelector('.m2tabs'),'tseg');}
+    <button class="m2fab" data-m2="buy" aria-label="New trade">${sv('plus')}</button>`);segTo(box.querySelector('.m2tabs'),'tseg');
+  // your own start amount: on top until the first trade, at the end after that
+  const z=d.size;if(z){let e=document.getElementById('m2ps');const k=z.start+'|'+!!z.n;if(e&&e.dataset.k!==k){e.remove();e=null;}if(!e){e=document.createElement('div');e.id='m2ps';e.dataset.k=k;e.style.padding='0 6px';if(z.n)box.after(e);else box.before(e);xLib('pstart').then(()=>RTX.pstart(e,z,null)).catch(()=>{});}}}
 function buySheet(t){actOpen({title:'New practice trade',desc:'Fills at the latest price while the market is open. Pretend money only.',go:'Place order',
-  fields:[{id:'side',label:'Buy or sell',pills:[['BUY','Buy'],['SELL','Sell']]},{id:'t',label:'Ticker',ph:'NVDA',caps:1,v:t||''},{id:'n',label:'Number of shares',ph:'10',num:1}],
-  run:async v=>{need(v.t,'Type a ticker first.');need(parseFloat(v.n)>0,'Enter how many shares.');const d=await call('paper',{a:`${v.side} ${v.t.toUpperCase()} ${parseFloat(v.n)}`});if(d.error)return d;return {toast:(d.notes||[])[0]||'Order placed.'};},done:()=>trade(null,true)});}
+  fields:[{id:'side',label:'Buy or sell',pills:[['BUY','Buy'],['SELL','Sell']]},{id:'t',label:'Ticker',ph:'NVDA',caps:1,v:t||''},{id:'u',label:'How much',pills:[['sh','Shares'],['usd','Dollars']]},{id:'n',label:'Amount',ph:'10',num:1}],
+  run:async v=>{need(v.t,'Type a ticker first.');need(parseFloat(v.n)>0,v.u==='usd'?'Enter how many dollars.':'Enter how many shares.');const d=await call('paper',{a:`${v.side} ${v.t.toUpperCase()} ${v.u==='usd'?'$':''}${parseFloat(v.n)}`});if(d.error)return d;return {toast:(d.notes||[])[0]||'Order placed.'};},done:()=>trade(null,true)});}
 
 // ----- Community tab
 const LIKE='<path d="M7 11v9H4v-9zM7 11l4-8a2.5 2.5 0 0 1 2.5 2.5V9h5a2 2 0 0 1 2 2.300l-1.200 7A2 2 0 0 1 17.300 20H7"/>';
@@ -2619,7 +2626,7 @@ async function comm(seg){seg=seg||M2.cseg||'Ideas';M2.cseg=seg;setTab('Community
 function commDraw(seg,d,old){const box=document.getElementById('m2cm');if(!box||M2.cseg!==seg)return;box.classList.toggle('wasold',!!old);
   if(d.error){box.innerHTML='<div class="m2card"><div class="d">This did not load. Tap Community again to retry.</div></div>';return;}M2.cf=d;
   if(seg==='Leaderboard'){put(box,(d.board.length?`<div class="m2rows">${d.board.map((r,i)=>`<div class="m2row"${r.open?` data-run="LEADERS ${esc(r.name.toUpperCase())}" role="button"`:''}><span class="m2av" style="${i<3?'':'color:#9aa3b8'}">${i+1}</span><span class="mg"><b>${esc(r.name)}</b>${r.open?'<small>See what they hold</small>':''}</span><span class="r"><b class="${cls(r.ret)}">${sg(r.ret)}</b></span></div>`).join('')}</div>`
-      :'<div class="m2card"><div class="d">Nobody shows an account yet. Make a few practice trades, then switch it on.</div></div>')+`<p style="font-size:12.5px;color:#9aa3b8;padding:14px 6px 0;margin:0">Ranked by return on $100,000 of pretend money. ${d.traders} trader${d.traders===1?'':'s'} so far.</p><div style="padding:14px 6px 0">${d.words?shareLine(d.share,d.words):''}</div>`);return;}
+      :'<div class="m2card"><div class="d">Nobody shows an account yet. Make a few practice trades, then switch it on.</div></div>')+`<p style="font-size:12.5px;color:#9aa3b8;padding:14px 6px 0;margin:0">Pretend money, ranked by return, whatever amount somebody practices with. ${d.traders} trader${d.traders===1?'':'s'} so far.</p><div style="padding:14px 6px 0">${d.words?shareLine(d.share,d.words):''}</div>`);return;}
   const vc={Bullish:'#3ddc84',Bearish:'#ff7a70'};
   put(box,(d.feed.length?d.feed.map(x=>`<article class="m2idea"><div class="hd"><span class="m2av">${esc((x.name||'?').charAt(0).toUpperCase())}</span><span><b>${esc(x.name||'Member')}</b><small>${agoD(x.ts)}</small></span><span class="vw" style="color:${vc[x.v]||'#9aa3b8'}">${esc(x.v||'Watching')}</span></div>
       <div class="tk" data-sheet="${esc(x.t)}" role="button"><b>${esc(x.t)}</b>${x.ret==null?'':`<span class="${cls(x.ret)}">${sg(x.ret,1)} since posted</span>`}</div><p>${esc(x.text)}</p>${x.os?aiLine(x.id):''}
