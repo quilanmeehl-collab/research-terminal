@@ -10425,6 +10425,16 @@ def filter_page(t="", a="", raw="", **kw):
 
 # ------------------------------------------------------------------ WHATSNEW: release notes shown once after an update
 CHANGELOG = [
+    ["0.22.0", "2026-12-23", [("Alerts straight to your phone", "No other app needed. Open Alerts and turn them on once: price levels, new filings and the morning digest then come to your phone or computer, also when the site is closed. On an iPhone, put the site on your Home Screen first, the page shows how.", "ALRT"),
+                              ("Weekly moves", "How far options think 40 of the most traded stocks and funds can go until Friday, next to how far they usually go in that time.", "WEEK"),
+                              ("One option in plain words", "Tap a price in any option chain. You see what it costs, what the stock has to do, the chance, and what the option is worth at every price on the way.", "NVDA OPTION"),
+                              ("Day habits", "How days really go: does the gap close, when the high and the low are made, what the first hour says. Counted in years of prices, next to what pure chance would do.", "SPY HABITS"),
+                              ("How far it goes", "From the last turn, how far such a move usually runs, and how rare it is when it goes further.", "SPY REACH"),
+                              ("Practice with the money you really have", "Start your paper account with any amount from $100 up, and buy for $20 or $50 instead of whole shares.", "PAPER"),
+                              ("Charts for day traders", "On 1D and 5D you pick how long one candle is, from 1 minute to 1 hour, and stocks can show the hours before the open and after the close.", "NVDA GP"),
+                              ("Funds explained", "Open any ETF: what is in it, what it costs you a year in dollars, and what it gained.", "SPY DES"),
+                              ("Options for futures", "NQ, ES and RTY now show gamma levels, the chain and the rest, taken from the options on their index and moved to fit the future.", "NQ=F GEX"),
+                              ("Fixed, after checking every page", "Yields and price ratios of foreign companies, expected moves, position size for futures, dividend streaks, times that were an hour or more off, and many words that were hard to understand. When a source does not answer, the site now says so and shows how old a price is.")]],
     ["0.21.3", "2026-12-23", [("Fixed: today's move", "The move next to a stock's price was measured from the last trade after hours. Now it is measured from yesterday's close, the way everybody else does it. On most days the difference was small, after earnings it could be big."),
                               ("Safer links", "A link to this site only ever opens a page. It cannot change your settings, your paper account or your lists, no matter how it is written. A watchlist you shared stops being shared for everyone the moment you give up your public name or delete it."),
                               ("Fixed on the phone", "After a short message had shown up, a spot near the bottom of the screen did not react to taps any more.")]],
