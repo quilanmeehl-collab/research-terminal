@@ -306,7 +306,7 @@ h1{font-size:25px;font-weight:650;letter-spacing:-.4px;margin:12px 0 6px}p{color
 a.b,button{display:block;width:100%;box-sizing:border-box;margin:14px 0 10px;padding:13px 18px;border-radius:999px;border:0;background:linear-gradient(180deg,rgba(255,255,255,.95),rgba(226,231,246,.84));box-shadow:inset 0 1px 0 #fff,0 8px 24px rgba(0,0,0,.26);color:#10121c;font-family:inherit;font-size:16px;font-weight:650;line-height:1.3;text-align:center;text-decoration:none;cursor:pointer;transition:transform .35s cubic-bezier(.3,1.5,.5,1),filter .15s}
 button.q{margin-top:0;background:rgba(255,255,255,.1);box-shadow:inset 0 0 0 1px rgba(255,255,255,.14),inset 0 1px 0 rgba(255,255,255,.2);color:#fff}a.b:hover,button:hover{filter:brightness(1.07)}a.b:active,button:active{transform:scale(.97)}
 input{width:100%;box-sizing:border-box;padding:13px 16px;border-radius:16px;border:1px solid rgba(255,255,255,.14);background:rgba(0,0,0,.28);color:#f5f7fc;font-family:inherit;font-size:16px;line-height:1.3;outline:none;transition:border-color .2s,box-shadow .2s}input::placeholder{color:#a3acc2}input:focus{border-color:rgba(255,255,255,.5);box-shadow:0 0 0 4px rgba(255,255,255,.09)}
-a{color:#fff;text-underline-offset:3px}a:focus-visible,button:focus-visible{outline:2px solid rgba(255,255,255,.75);outline-offset:3px}#msg{min-height:22px;margin:8px 0;color:#ffd9d4}.lk{display:inline-block;padding:8px;color:#b9c1d4;font-size:14px}
+a{color:#fff;text-underline-offset:3px}a:focus-visible,button:focus-visible{outline:2px solid rgba(255,255,255,.75);outline-offset:3px}#msg{min-height:22px;margin:8px 0;color:#ffd9d4}.lk{display:inline-block;padding:13px 8px;color:#b9c1d4;font-size:14px}
 small{color:#a3acc2;font-size:13px;display:block;margin-top:16px;line-height:1.5}
 @media(prefers-reduced-motion:reduce){.g i{animation:none}a.b,button{transition:none}}</style></head><body><div class="g" aria-hidden="true"><i></i><i></i><i></i></div><div class="c">
 <script>try{Object.keys(localStorage).forEach(function(k){if(k.indexOf('rt_s_')===0||k==='rt_in'||k==='rt_pins')localStorage.removeItem(k);else if(k==='rt_ws3')localStorage.setItem(k,'{}')});sessionStorage.removeItem('rt_bounce')}catch(e){}if((window.name||'').charAt(0)==='[')window.name='';
@@ -317,12 +317,14 @@ function rtIn(){try{localStorage.setItem('rt_in','1')}catch(e){}}</script>
 
 
 @app.get("/login")
-def login(request: Request, e: str = "", reset: str = ""):
+def login(request: Request, e: str = "", reset: str = "", deleted: str = ""):
     if not HOSTED or (OPEN_LOGIN and not DEV_LOGIN) or (read_session(request) and not reset):
         return RedirectResponse("/", status_code=303)
     body = ""
     if e:
         body += '<p style="color:#ff7b72">Sign-in did not finish. Please try again.</p>'
+    if deleted:
+        body += '<p role="status">Your account was deleted.</p>'
     if LOGIN_MODE == "local":
         body += LOCAL_FORM.replace("__EMAIL__", "true" if EMAIL_ON else "false").replace("__SUPPORT__", SUPPORT_TEXT.replace("<", "&lt;"))
     elif LOGIN_MODE == "supabase":
@@ -852,7 +854,7 @@ def export_data(request: Request):
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         if base is not None and base.exists():
             for f in base.rglob("*"):
-                if f.is_file() and f.name not in ("ntfy_topic.txt", "once.json"):
+                if f.is_file() and f.name not in ("ntfy_topic.txt", "once.json") and f.suffix != ".lock":
                     z.write(f, f.relative_to(base))
         elif not HOSTED:
             for n in ("portfolio.csv", "data/watchlist.json", "data/watchlists.json", "data/alerts.json", "data/screens.json"):
@@ -862,6 +864,11 @@ def export_data(request: Request):
                 for f in (ROOT / "data" / "notes").rglob("*"):
                     if f.is_file():
                         z.write(f, f.relative_to(ROOT))
+        try:
+            for name, text in F.my_csvs(uid):
+                z.writestr(name, text)
+        except Exception as e:   # the raw files still download
+            F.loop_log("export csv", e)
     return Response(buf.getvalue(), media_type="application/zip", headers={"Content-Disposition": 'attachment; filename="research-terminal-my-data.zip"', "Cache-Control": "no-store"})
 
 
@@ -869,10 +876,11 @@ LOCAL_FORM = """<p id="nw" style="font-size:14px;margin:0">New here? Pick a user
 <div id="msg" role="status"></div>
 <div id="forms"><form id="f1" onsubmit="return go(event,'signin')"><input id="un" placeholder="Username" autocomplete="username" autocapitalize="none" required>
 <input id="pw" type="password" placeholder="Password (8+ characters)" autocomplete="current-password" required style="margin-top:8px">
-<input id="rc" placeholder="Recovery code (like ABCD-EFGH-JKLM-NPQR)" autocapitalize="characters" style="margin-top:8px;display:none">
+<input id="rc" placeholder="Recovery code" aria-label="Recovery code, like ABCD-EFGH-JKLM-NPQR" autocapitalize="characters" style="margin-top:8px;display:none">
 <button id="b1">Sign in</button></form>
 <button id="b2" class="q" onclick="go(event,'signup')">Create account</button>
-<a href="#" id="fg" class="lk" onclick="return forgot(event)">Forgot password?</a></div>
+<a href="#" id="fg" class="lk" onclick="return forgot(event)">Forgot password?</a>
+<a href="/login" id="bk" class="lk" style="display:none">Back to sign in</a></div>
 <div id="fpick" style="display:none;text-align:left">
  <div id="femail"><p style="margin:4px 0">Get a reset link by email (only works if you saved an email in Settings).</p>
  <input id="who" placeholder="Username or email" autocapitalize="none"><button onclick="sendLink(event)">Email me a reset link</button></div>
@@ -880,16 +888,18 @@ LOCAL_FORM = """<p id="nw" style="font-size:14px;margin:0">New here? Pick a user
  <p style="margin:10px 0 4px">Lost both? __SUPPORT__</p>
  <div style="text-align:center"><a href="/login" class="lk">Back to sign in</a></div></div>
 <div id="done" style="display:none"><p>Save this recovery code somewhere safe (a notes app or password manager). It resets your password if you forget it, and it is shown once.</p>
-<input id="code" readonly onclick="this.select()" style="text-align:center;font:600 17px ui-monospace,monospace;letter-spacing:1px"><a class="b" href="/?new=1">I saved it, open the terminal</a></div>
+<input id="code" readonly onclick="this.select()" style="text-align:center;font:600 17px ui-monospace,monospace;letter-spacing:1px"><button type="button" class="q" onclick="copyCode(this)">Copy the code</button><a class="b" href="/?new=1">I saved it, open the terminal</a></div>
 <script>
 const $=i=>document.getElementById(i);let resetMode=false,linkTok='';const EMAIL=__EMAIL__;function say(t){$('msg').textContent=t;}
 if(!EMAIL)$('femail').style.display='none';
 const rq=new URLSearchParams(location.search).get('reset');
 if(rq&&rq.includes('.')){const i=rq.indexOf('.');$('un').value=rq.slice(0,i);linkTok=rq.slice(i+1);$('nw').style.display='none';$('un').readOnly=true;$('pw').placeholder='New password (8+ characters)';
- $('pw').autocomplete='new-password';$('b1').textContent='Save new password';$('b2').style.display='none';$('fg').style.display='none';say('Choose a new password for '+$('un').value+'.');}
+ $('pw').autocomplete='new-password';$('b1').textContent='Save new password';$('b2').style.display='none';$('fg').style.display='none';say('Choose a new password for '+$('un').value+'.');$('bk').style.display='';}
 function forgot(e){e.preventDefault();$('nw').style.display='none';$('forms').style.display='none';$('fpick').style.display='block';say('');return false;}
 function useCode(e){e.preventDefault();resetMode=true;$('fpick').style.display='none';$('forms').style.display='block';$('rc').style.display='block';$('pw').placeholder='New password (8+ characters)';
- $('b1').textContent='Reset password';$('b2').style.display='none';$('fg').style.display='none';say('Enter your username, your recovery code and a new password.');return false;}
+ $('b1').textContent='Reset password';$('b2').style.display='none';$('fg').style.display='none';$('bk').style.display='';say('Enter your username, your recovery code and a new password.');return false;}
+function copyCode(b){const c=$('code'),no=()=>{c.select();b.textContent='Select the code and copy it';};
+ (navigator.clipboard?navigator.clipboard.writeText(c.value):Promise.reject()).then(()=>{b.textContent='Copied';},no);}
 async function sendLink(e){e.preventDefault();const who=$('who').value.trim();if(!who)return say('Type your username or email first.');say('Sending...');
  try{const r=await fetch('/auth/local/forgot',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({who})});const d=await r.json().catch(()=>({}));say(d.msg||d.error||'Try again.');}
  catch(x){say('Could not reach the server. Try again.');}}
