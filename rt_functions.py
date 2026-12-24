@@ -2382,6 +2382,15 @@ def fx_fix(i):
     return out
 
 
+def books_to(i):
+    """Up to which quarter a company's numbers go, in words, or ""."""
+    q = num((i or {}).get("mostRecentQuarter"))
+    if not q or not 9e8 < q < 4e9:
+        return ""
+    d = dt.datetime.fromtimestamp(q, dt.timezone.utc)
+    return f"Sales, margins, cash and debt go up to the quarter that ended {d:%b} {d.day}, {d.year}. "
+
+
 @fn("des", "Company snapshot: valuation, margins, growth, balance sheet", "AAPL DES")
 def des(t="", a="", **kw):
     t = resolve(" ".join(x for x in (t, a) if x) if a and not t else t)
@@ -2420,7 +2429,7 @@ def des(t="", a="", **kw):
         blocks.append({"type": "text", "title": "Business", "text": i["longBusinessSummary"]})
     return {"notes": [m[k_] for k_ in ("fx_note", "fx_bad") if m.get(k_)], "title": f"{t} DES", "sub": f"{m['name']} · {m['sector'] or ''} · {m['industry'] or ''}", "ctx": t, "kpis": k, "blocks": blocks,
             "next": [f"{t} GP", f"{t} FA", f"{t} RV", f"{t} DCF", f"{t} EE", f"{t} N", f"{t} INS", f"{t} HDS", f"{t} OMON"],
-            "source": "Yahoo Finance via yfinance. Analyst figures are Yahoo's consensus and can be thin."}
+            "source": books_to(i) + "Yahoo Finance via yfinance. Analyst figures are Yahoo's consensus and can be thin."}
 
 
 # ------------------------------------------------------------------ N: news
@@ -6929,7 +6938,7 @@ def score(t="", a="", **kw):
             "notes": ["Five quick checks a careful investor would run first. Green is a good sign, red is worth a closer look, not a verdict. "
                       "Always read why on the Financials and Valuation pages before deciding anything."],
             "blocks": [table(checks, FLAG_COLS, "Scorecard")], "next": [f"{t} FA", f"{t} DCF", f"{t} DIV", f"{t} OWN"],
-            "source": "Yahoo Finance company data and income statements. Not advice."}
+            "source": books_to(d) + "Yahoo Finance company data and income statements. Not advice."}
 
 
 # ---- CUSIP to ticker: from the SEC's own fails-to-deliver files (they list both), with a company-name fallback
@@ -10775,9 +10784,26 @@ def _sec_turn():
         wait = 0.4 - (time.time() - _SEC_LAST[0])
         if wait > 0:
             time.sleep(wait)
+        _sec_all()
         _SEC_LAST[0] = time.time()
     finally:
         _SEC_LOCK.release()
+
+
+def _sec_all(gap=0.15):
+    """All processes together: never two requests to the SEC closer than this, or it closes the door for everybody here."""
+    try:
+        with glock("sec_turn"):
+            f = DATA / "sec_turn"
+            try:
+                wait = gap - (time.time() - f.stat().st_mtime)
+            except OSError:
+                wait = 0
+            if 0 < wait <= gap:
+                time.sleep(wait)
+            f.touch()
+    except OSError:
+        pass  # a full disk or no file handle: the pause of this process has to do
 
 
 def sec_get(url, params=None, timeout=45, ok404=False):
