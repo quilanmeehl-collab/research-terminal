@@ -1308,7 +1308,28 @@ def gp_ind_text(items):
 
 
 GP_WARM = 260  # bars from before the picture, so a 200-bar average and the RSI are right from the first bar on
-GP_FETCH = {("1D", "5m"): "5d", ("5D", "30m"): "1mo"}
+GP_IV = {"1D": ("1m", "5m", "15m", "1h"), "5D": ("5m", "15m", "30m", "1h")}   # one candle; the first pick is what INTRA says
+GP_IV_NAME = {"1m": "1 min", "5m": "5 min", "15m": "15 min", "30m": "30 min", "1h": "1 hour"}
+GP_FETCH = {("1D", "1m"): "5d", ("1D", "5m"): "5d", ("1D", "15m"): "1mo", ("1D", "1h"): "3mo", ("5D", "5m"): "1mo", ("5D", "15m"): "1mo", ("5D", "30m"): "1mo", ("5D", "1h"): "3mo"}
+
+
+def gp_pick(t, period, bars="", iv="", ext=""):
+    """(one candle, with the hours before and after trading?) from what was clicked or remembered. bars: "1D:1m,5D:15m,ext"."""
+    if period not in INTRA:
+        return "", False
+    kept = dict(x.partition(":")[::2] for x in str(bars or "").split(","))
+    iv = next((x for x in (str(iv or ""), kept.get(period, ""), INTRA[period][1]) if x in GP_IV[period]))
+    return iv, gp_stock(t) and (str(ext) == "1" if str(ext) in ("0", "1") else "ext" in kept)
+
+
+def gp_stock(t):
+    return not (t.startswith("^") or t.endswith(("=F", "=X", "-USD")))
+
+
+def gp_regular(ix):
+    """Which bars are from 9:30 to 4:00 New York (1:00 on short days)."""
+    ix = ix.tz_convert("America/New_York") if ix.tz is not None else ix
+    return np.array([_trading_day(d.date()) and dt.time(9, 30) <= d.time() < (dt.time(13) if d.date().isoformat() in PAPER_EARLY else dt.time(16)) for d in ix], bool)
 
 
 def gp_days(df, t):
@@ -1319,20 +1340,34 @@ def gp_days(df, t):
     return [fut_day(d) for d in ix]
 
 
-def gp_bars(t, period, iv):
+def gp_bars(t, period, iv, ext=False):
     """Bars for 1D and 5D: (all of them with the stretch before the picture, the ones to draw). The picture is the last trading day, or the last five."""
     def first(df):
         days = gp_days(df, t)
         return days.index(sorted(set(days))[-(1 if period == "1D" else 5):][0])
 
     def load():
-        df = yft(t).history(period=GP_FETCH[(period, iv)], interval=iv, auto_adjust=False).rename(columns=str.lower)
+        df = yft(t).history(period=GP_FETCH[(period, iv)], interval=iv, prepost=ext, auto_adjust=False).rename(columns=str.lower)
         df = df[["open", "high", "low", "close", "volume"]].dropna(subset=["close"])
         return df.iloc[max(0, first(df) - GP_WARM):] if len(df) else df
-    df = cached(("gpbars", t, period, iv), 60, load)
+    df = cached(("gpbars", t, period, iv, ext), 60, load)
     if df.empty:
         raise ValueError(f"No price data for {t}")
     return df, df.iloc[first(df):]
+
+
+def gp_vwap(t, period, iv, df, ext):
+    """The average price paid since the day began, at the end of each bar. Always added up from bars of 5 minutes or less, so it is the same line on every
+    interval, and from regular hours only for stocks (Yahoo gives no volume for the others)."""
+    src = df if iv in ("1m", "5m") else gp_bars(t, period, "5m")[0]
+    if ext and src is df:
+        src = src[gp_regular(src.index)]
+    day = pd.Series(gp_days(src, t), index=src.index)
+    v = (((src["high"] + src["low"] + src["close"]) / 3 * src["volume"]).groupby(day).cumsum() / src["volume"].groupby(day).cumsum().replace(0, np.nan)).to_numpy()
+    ends = df.index + pd.Timedelta(minutes={"1m": 1, "5m": 5, "15m": 15, "30m": 30, "1h": 60}[iv])
+    at = src.index.searchsorted(ends) - 1
+    ok = (at >= 0) & (src.index[np.maximum(at, 0)] >= df.index) if len(src) else np.zeros(len(df), bool)
+    return pd.Series(np.where(ok, v[np.maximum(at, 0)] if len(src) else np.nan, np.nan), index=df.index)
 
 
 def gp_base(t, period, df, full=None):
@@ -1352,7 +1387,7 @@ GP_PERIODS = ["1D", "5D", "1M", "3M", "6M", "YTD", "1Y", "2Y", "5Y", "10Y", "MAX
 
 
 @fn("gp", "Price chart with volume, 50/200-day averages and RSI", "AAPL GP [1D 5D 1M 3M 6M YTD 1Y 2Y 5Y 10Y MAX]")
-def gp(t="", a="", period="", view="CANDLE", add="", vs="", ind="", **kw):
+def gp(t="", a="", period="", view="CANDLE", add="", vs="", ind="", bars="", iv="", ext="", **kw):
     t = T(t)
     ar = [x.upper() for x in args(a)]
     if "VS" in ar:
@@ -1377,7 +1412,8 @@ def gp(t="", a="", period="", view="CANDLE", add="", vs="", ind="", **kw):
     src = "yfinance"
     sma50 = sma200 = r = full = None
     if period in INTRA:
-        bdf, df = gp_bars(t, period, INTRA[period][1])
+        iv, ext = gp_pick(t, period, bars, iv, ext)
+        bdf, df = gp_bars(t, period, iv, ext)
     elif period in DAILY_DAYS:
         full, src = daily(t, 5)
         sma50, sma200, r = full["close"].rolling(50).mean(), full["close"].rolling(200).mean(), rsi(full["close"])
@@ -1435,8 +1471,7 @@ def gp(t="", a="", period="", view="CANDLE", add="", vs="", ind="", **kw):
         elif code == "VWAP":
             tp = (df["high"] + df["low"] + df["close"]) / 3
             if intra:
-                day = pd.Series(gp_days(df, t), index=df.index)
-                pv, vv = (tp * df["volume"]).groupby(day).cumsum(), df["volume"].groupby(day).cumsum()
+                pv, vv = gp_vwap(t, period, iv, df, ext), pd.Series(1.0, index=df.index)
                 nm = "VWAP (from 6 pm New York)" if t.endswith("=F") else "VWAP (resets daily)"
             else:
                 pv, vv = (tp * df["volume"]).cumsum(), df["volume"].cumsum()
@@ -1478,7 +1513,7 @@ def gp(t="", a="", period="", view="CANDLE", add="", vs="", ind="", **kw):
     if vs and vs != t:
         try:
             if period in INTRA:
-                vdf = gp_bars(vs, period, INTRA[period][1])[1]
+                vdf = gp_bars(vs, period, iv, ext and gp_stock(vs))[1]
                 o, vb = vdf["close"].reindex(df.index).ffill(), gp_base(vs, period, vdf)
             elif period in DAILY_DAYS:
                 vf = daily(vs, 5)[0]
@@ -1532,14 +1567,25 @@ def gp(t="", a="", period="", view="CANDLE", add="", vs="", ind="", **kw):
             k.append(kpi("vs 200d avg", (last / s200 - 1) * 100, "spct1"))
         if rv is not None:
             k.append(kpi("RSI 14", rv, "num1"))
+    tabs, extra, hint = [], {}, ""
+    if intra:
+        tabs = [{"param": "iv", "options": list(GP_IV[period]), "current": iv, "labels": GP_IV_NAME}]
+        if gp_stock(t):
+            tabs.append({"param": "ext", "options": ["0", "1"], "current": "1" if ext else "0", "toggle": "All hours"})
+        if t.endswith("=F") or ext:  # from when to when stocks trade, for a lighter background there
+            reg, part = gp_regular(df.index), {}
+            for x_, d_, r_ in zip(x, gp_days(df, t), reg):
+                if r_:
+                    part.setdefault(d_, [x_, x_])[1] = x_
+            extra, hint = {"rth": list(part.values())}, " · lighter: 9:30 to 4:00 New York" if part else ""
     return {"title": f"{t} GP", "sub": "", "ctx": t, "kpis": k, "kpis_after": True, "chg": chg, "chg_live": live,
             "tabs": [{"param": "period", "options": GP_PERIODS, "current": period},
-                     {"param": "view", "options": ["CANDLE", "LINE", "LOG"], "current": view}],
+                     {"param": "view", "options": ["CANDLE", "LINE", "LOG"], "current": view}] + tabs,
             "ind": {"current": gp_ind_text(items), "items": [{"code": c_, "n": n_, "name": GP_IND_MAP[c_][1]} for c_, n_ in items],
                     "catalog": [{"code": c_[0], "name": c_[1], "group": c_[2], "n": c_[3]} for c_ in GP_IND]},
             "params": {"vs": vs} if vs else {},
             "notes": notes_gp,
-            "blocks": [{**chart(traces, lay, 520), "kind": "price"}], "source": f"{src} · {len(df)} bars · last bar {x[-1]}"}
+            "blocks": [{**chart(traces, lay, 520), "kind": "price", **extra}], "source": f"{src} · {len(df)} bars · last bar {x[-1]}{hint}"}
 
 
 # ------------------------------------------------------------------ COMP: relative performance

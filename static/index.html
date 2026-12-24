@@ -664,8 +664,12 @@ function lwData(t){const cols=(t.marker||{}).color;
   return t.x.map((x,i)=>t.y[i]==null||isNaN(t.y[i])?{time:lwTime(x)}:{time:lwTime(x),value:+t.y[i]});}
 // New prices into a chart that is already on screen. Your zoom and position stay exactly where they are.
 function lwPatch(ch,b){const tr=recolor(b.traces);if(!ch.__s||ch.__s.length!==tr.length)return false;const ts=ch.timeScale(),r=ts.getVisibleLogicalRange();
-  tr.forEach((t,i)=>ch.__s[i].setData(lwData(t)));if(r)ts.setVisibleLogicalRange(r);if(ch.__show)ch.__show(null);return true;}
+  tr.forEach((t,i)=>ch.__s[i].setData(lwData(t)));if(ch.__hours)ch.__hours.r=b.rth||[];if(r)ts.setVisibleLogicalRange(r);if(ch.__show)ch.__show(null);return true;}
 function lwTime(x){return x.length>10?Math.floor(Date.parse(x.replace(' ','T')+':00Z')/1000):x;}
+// A slightly lighter background from 9:30 to 4:00, on charts that also show other hours
+function lwHours(ch,main,rth){const P=ch.__hours={r:rth||[],updateAllViews(){},paneViews:()=>[{zOrder:()=>'bottom',renderer:()=>({draw:g=>g.useBitmapCoordinateSpace(({context:c,bitmapSize:z,horizontalPixelRatio:k})=>{
+    const ts=ch.timeScale(),w=ts.options().barSpacing/2;c.save();c.globalAlpha=.055;c.fillStyle=css('--text');
+    P.r.forEach(([a,e])=>{const x=ts.timeToCoordinate(lwTime(a)),y=ts.timeToCoordinate(lwTime(e));if(x!=null&&y!=null)c.fillRect(Math.round((x-w)*k),0,Math.round((y-x+2*w)*k),z.height);});c.restore();})})}]};main.attachPrimitive(P);}
 function lwChart(id,b){const LW=window.LightweightCharts,el=$(id),tr=recolor(b.traces),lay=b.layout||{};
   const touch=matchMedia('(pointer: coarse)').matches;const intra=(tr[0].x[0]||'').length>10;
   const ch=LW.createChart(el,{autoSize:true,layout:{background:{type:'solid',color:'transparent'},textColor:css('--dim'),fontFamily:css('--font')||'Segoe UI,Arial,sans-serif',fontSize:12,panes:{separatorColor:css('--line')}},
@@ -695,6 +699,7 @@ function lwChart(id,b){const LW=window.LightweightCharts,el=$(id),tr=recolor(b.t
   const show=par=>{if(!leg)return;const out=legSeries.map(([n,s_,k])=>{const d=par&&par.seriesData?par.seriesData.get(s_):null;const last=d||s_.data()[s_.data().length-1];if(!last)return '';
       if(k==='ohlc'&&last.open!=null){const up=last.close>=last.open;return `<b>${esc(n)}</b> O <span class="${up?'up':'dn'}">${nf(last.open,2)}</span> H <span class="${up?'up':'dn'}">${nf(last.high,2)}</span> L <span class="${up?'up':'dn'}">${nf(last.low,2)}</span> C <span class="${up?'up':'dn'}">${nf(last.close,2)}</span>`;}
       return last.value==null?'':`<span class="dim">${esc(n)}</span> ${fmtv(last.value)}`;}).filter(Boolean);leg.innerHTML=out.join('&nbsp;&nbsp; ');};
+  if(intra&&main)lwHours(ch,main,b.rth);
   ch.subscribeCrosshairMove(show);show(null);ch.__show=show;
   (window.__lw=window.__lw||{})[id]=ch;
   ch.timeScale().fitContent();requestAnimationFrame(()=>requestAnimationFrame(()=>ch.timeScale().fitContent()));
@@ -887,7 +892,7 @@ function pgKeep(k,d){PGC.delete(k);PGC.set(k,{d,at:Date.now()});if(PGC.size>80)P
 const pgUse=h=>!!h&&Date.now()-h.at<(h.d._asof?18e5:432e5);
 const DOES=/^(WL|PORT|FOLLOW|SCREEN)$/;   // here a word behind the page can add or remove something
 const pgAsk=p=>({t:p.t,a:p.a,raw:p.raw,...p.params,fast:1});
-const gpParams=(fn,a,params)=>{params=params||{};if(fn==='GP'&&PREFS.chart_add&&!params.add&&!/\b(AVERAGES|BANDS|VWAP|MACD|EARNINGS)\b/i.test(a||''))params.add=PREFS.chart_add;if(fn==='GP'&&PREFS.chart_ind&&!params.ind&&!params.add&&!/\b(AVERAGES|BANDS|VWAP|MACD|EARNINGS|SMA|EMA|RSI|STOCH|ATR|OBV|BB|VOL|EARN)\b/i.test(a||''))params.ind=PREFS.chart_ind;return params;};
+const gpParams=(fn,a,params)=>{params=params||{};if(fn==='GP'&&PREFS.chart_iv)params.bars=PREFS.chart_iv;if(fn==='GP'&&PREFS.chart_add&&!params.add&&!/\b(AVERAGES|BANDS|VWAP|MACD|EARNINGS)\b/i.test(a||''))params.add=PREFS.chart_add;if(fn==='GP'&&PREFS.chart_ind&&!params.ind&&!params.add&&!/\b(AVERAGES|BANDS|VWAP|MACD|EARNINGS|SMA|EMA|RSI|STOCH|ATR|OBV|BB|VOL|EARN)\b/i.test(a||''))params.ind=PREFS.chart_ind;return params;};
 // You are about to open this page: fetch it now, so it is there when you do. Only pages that show market data, never anything you do.
 function soonP(p){if(XPAGE[p.fn])xLib(XPAGE[p.fn]).catch(()=>{});if(!FASTF.has(p.fn)||document.hidden||(p.a||'').trim()&&DOES.test(p.fn))return;const k=pgKey(p),h=PGC.get(k);if(PRE.has(k)||h&&Date.now()-h.at<45000||PRE.size>2)return;
   const q=callNet(p.fn.toLowerCase(),pgAsk(p)).then(d=>{if(d&&!d.error&&!d.redirect)pgKeep(k,d);return d;}).catch(()=>null).finally(()=>PRE.delete(k));PRE.set(k,q);}
@@ -895,7 +900,7 @@ function soon(line){const w=parseCmd(line);if(!w||window.d2Soon&&d2Soon(w.f,w.t)
 {let at=null,tm=0;
   // what a press here would open: a command, or this page with another tab
   const goal=e=>{const t=e.target;if(!t||!t.closest||t.closest('a[href],input,textarea,select,.mini,[data-d2],[data-tm]'))return null;let x;
-    if((x=t.closest('.tab[data-p],[data-gp],[data-p2]'))&&!x.classList.contains('on')){const el=x.closest('.panel'),p=V.find(q=>q.el===el),k=x.dataset.p||x.dataset.gp||x.dataset.p2;return p?{at:x,go:()=>soonP({...p,a:/^(WL|SCREEN)$/.test(p.fn)?'':p.a,raw:'',params:{...p.params,[k]:x.dataset.v}})}:null;}
+    if((x=t.closest('.tab[data-p],[data-gp],[data-p2]'))&&!x.classList.contains('on')){const el=x.closest('.panel'),p=V.find(q=>q.el===el),k=x.dataset.p||x.dataset.gp||x.dataset.p2;return p&&!(p.fn==='GP'&&/^(iv|ext)$/.test(k))?{at:x,go:()=>soonP({...p,a:/^(WL|SCREEN)$/.test(p.fn)?'':p.a,raw:'',params:{...p.params,[k]:x.dataset.v}})}:null;}
     const own=window.d2Cmd&&d2Cmd(t);let c='';if(own!=null)c=own;else if((x=t.closest('[data-run]')))c=x.dataset.run;else if((x=t.closest('.stab[data-f]')))c=(ctx?ctx+' ':'')+x.dataset.f;else if((x=t.closest('nav .i')))c=x.dataset.f==='COMP'?'':x.dataset.f;else if((x=t.closest('tr.click[data-cmd]')))c=x.dataset.cmd;
     return c?{at:c,go:()=>soon(c)}:null;};
   addEventListener('pointerover',e=>{if(e.pointerType!=='mouse')return;const g=goal(e),k=g&&g.at;if(k===at)return;at=k;clearTimeout(tm);if(g)tm=setTimeout(g.go,110);},{passive:true});   // resting on it for a tenth of a second
@@ -990,7 +995,7 @@ async function load(p,how){if(window.d2Load&&d2Load(p,how))return;if(XPAGE[p.fn]
     if(d._old&&!how)again=AGAIN;}
   p.busy=false;p.el.style.opacity=1;
   if(quiet&&(!p.el.isConnected||d.error||d.redirect))return;
-  p.lastInd=d.ind||null;p.asof=d._asof||0;p.stale=!!d._stale;p.old=again>0;if(d._mkt!=null)MKT_OPEN=!!d._mkt;if(d._sess)setSess(d._sess);fresh(p);
+  p.lastInd=d.ind||null;p.lastTabs=d.tabs||null;p.asof=d._asof||0;p.stale=!!d._stale;p.old=again>0;if(d._mkt!=null)MKT_OPEN=!!d._mkt;if(d._sess)setSess(d._sess);fresh(p);
   if(again)p.again=setTimeout(()=>{if(p.el.isConnected&&V.includes(p)&&!document.hidden)load(p,'quiet');else p.old=false;},again);
   if(quiet&&(pagePatch(p,d)||p.el.querySelector('[data-touched]')||typingIn(p.el)))return;
   if(d.open_url&&/^https:\/\//.test(d.open_url)){const l=document.createElement('a');l.href=d.open_url;l.target='_blank';l.rel='noopener';document.body.appendChild(l);l.click();l.remove();}
@@ -1004,7 +1009,7 @@ async function load(p,how){if(window.d2Load&&d2Load(p,how))return;if(XPAGE[p.fn]
   const charts=[];let h=window.d2Page?d2Page(p,d,charts):'';if(!h&&OWN[p.fn]&&!p.desk)try{h=OWN[p.fn](p,d,charts)||'';}catch(e){console.log('page',p.fn,e);h='';}const own=!!h;p.sig=pgSig(d);p.names=JSON.stringify((d.blocks||[]).map(b=>(b.traces||[]).map(x=>x.name+x.type)));
   if(!own){
   if(d.ind)h+=`<div class="indbar"><span class="indbtn" data-ind="open">${ICN['sliders']||''}Indicators</span>${d.ind.items.map((it,i)=>`<span class="indtag" data-ind="edit" data-i="${i}">${esc(indShort(it.name))}${it.n?' '+it.n:''}<b data-ind="del" data-i="${i}" aria-label="Remove" title="Remove">×</b></span>`).join('')}</div>`;
-  if(d.tabs&&d.tabs.length)h+=`<div class="tabsrow">${d.tabs.map(t=>`<div class="tabs">${t.options.map(o=>`<span class="tab${o===t.current?' on':''}" data-p="${esc(t.param)}" data-v="${esc(o)}">${esc(tabName(t,o))}</span>`).join('')}</div>`).join('')}</div>`;
+  if(d.tabs&&d.tabs.length)h+=`<div class="tabsrow">${d.tabs.map(t=>t.toggle?`<div class="tabs"><span class="tab${t.current==='1'?' on':''}" data-p="${esc(t.param)}" data-v="${t.current==='1'?'0':'1'}" title="Shows the hours before the open and after the close too">${esc(t.toggle)}</span></div>`:`<div class="tabs">${t.options.map(o=>`<span class="tab${o===t.current?' on':''}" data-p="${esc(t.param)}" data-v="${esc(o)}">${esc(tabName(t,o))}</span>`).join('')}</div>`).join('')}</div>`;
   const BEG=PREFS.beginner==='on';
   const K=d.kpis&&d.kpis.length?`<div class="kpis">${d.kpis.map(k=>{const gl=glossFor(k.k);return `<div class="kpi"><div class="k${gl?' gl':''}"${gl?` data-gl="${esc(gl)}" title="${esc(gl)}"`:''}>${esc(k.k)}</div><div class="v">${fmt(k.v,k.fmt||'num2')}</div>${BEG&&gl?`<div class="kx">${esc(gl)}</div>`:''}</div>`;}).join('')}</div>`:'';
   if(BEG&&FN[p.fn])h+=`<div class="note beg"><b>What this page is for:</b> ${esc(FN[p.fn].desc)}</div>`;
@@ -1084,6 +1089,11 @@ function startGet(){try{return JSON.parse(localStorage.getItem('rt_start')||'{}'
 function startMark(k){const st=startGet();if(st[k])return;st[k]=1;try{localStorage.setItem('rt_start',JSON.stringify(st));}catch(e){}}
 // ---------- Indicator picker (TradingView style): pick several, each with its own length; picks are remembered for every chart
 const indShort=n=>n.replace(/ \(.*\)$/,'').replace('Simple moving average','SMA').replace('Exponential moving average','EMA').replace('Bollinger bands','Bollinger').replace('On-balance volume','OBV');
+// One candle on 1D and 5D, and the hours around trading: remembered for every chart as "1D:1m,5D:15m,ext"
+const gpTabOf=(p,k)=>((p&&p.lastTabs)||[]).find(t=>t.param===k);
+function gpPick(p,k,v){const m=new Map(String(PREFS.chart_iv||'').split(',').filter(Boolean).map(x=>x.split(':')));
+  if(k==='ext')v==='1'?m.set('ext',''):m.delete('ext');else m.set((gpTabOf(p,'period')||{}).current||'1D',v);
+  const s=[...m].map(([a,b])=>b?a+':'+b:a).join(',');p.params.bars=s;delete p.params.iv;delete p.params.ext;savePref({chart_iv:s});load(p);}
 function indApply(p,items){const txt=items.map(it=>it.n?`${it.code}:${it.n}`:it.code).join(',');p.params.ind=txt||'SMA:50';delete p.params.add;savePref({chart_ind:p.params.ind});load(p);}
 function indPicker(p){const d=p.lastInd;if(!d)return;let items=d.items.map(x=>({...x}));document.querySelector('.indpick')?.remove();
   const m=document.createElement('div');m.className='indpick';
@@ -1593,6 +1603,7 @@ document.addEventListener('click',e=>{
   const st=e.target.closest('.stab');if(st){if(st.dataset.split)return toggleSplit();if(st.dataset.more){moreOpen=!moreOpen;return tabsBar();}return run((ctx?ctx+' ':'')+st.dataset.f);}
   const ni=e.target.closest('nav .i');if(ni){return run(ni.dataset.f==='COMP'&&ctx?`${ctx} SPY COMP`:ni.dataset.f);}
   const tab=e.target.closest('.tab');const pe=e.target.closest('.panel');const p=V.find(q=>q.el===pe);
+  if(tab&&p&&p.fn==='GP'&&/^(iv|ext)$/.test(tab.dataset.p||'')){gpPick(p,tab.dataset.p,tab.dataset.v);return;}
   if(tab&&p&&tab.dataset.p){p.params[tab.dataset.p]=tab.dataset.v;if(/^(wl|screen)$/i.test(p.fn))p.a='';load(p);return;}
   const tr=e.target.closest('tr.click');if(tr&&!e.target.closest('a,.mini'))run(tr.dataset.cmd);
   if(!e.target.closest('.search'))sug.style.display='none';});
@@ -2130,7 +2141,7 @@ body.m2[data-m2fn="GP"] #m2cbot{display:flex;position:fixed;left:12px;right:12px
 #m2hub .gr div.on{outline:1.5px solid #c9d0e2;color:#fff}#m2hub .gr div:active{opacity:.7}
 #m2hub .gr svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 #m2hub .wide{background:#1c2132;border-radius:14px;padding:16px;text-align:center;font-weight:600;cursor:pointer;margin-top:4px}
-#m2hub .tfr{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}#m2hub .tfr div{background:#1c2132;border-radius:12px;padding:13px 0;text-align:center;font-weight:600;font-size:14px;cursor:pointer}#m2hub .tfr div.on{background:#f2f4f8;color:#0b0d16}
+#m2hub .tfr{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}#m2hub .tfr.two{grid-template-columns:repeat(2,1fr)}#m2hub .tfr div{background:#1c2132;border-radius:12px;padding:13px 0;min-height:44px;box-sizing:border-box;text-align:center;font-weight:600;font-size:14px;cursor:pointer}#m2hub .tfr div.on{background:#f2f4f8;color:#0b0d16}
 .r,.m2ic .p,.m2ic .c,.m2big1 b,.m2big1 span,.hv,.mood,.shpx .big,.shpx .chg,.m2bar em{transition:opacity .25s}
 .wasold .r,.wasold .p,.wasold .c,.wasold.today .hv,.wasold.today .mood,.wasold .m2big1 b,.wasold .m2big1 span,.shpx.wasold .big,.shpx.wasold .chg,.wasold .m2bar em{opacity:.55}
 .shchart.wait::after{content:"";position:absolute;left:0;right:0;top:50%;height:2px;background:linear-gradient(90deg,transparent,#33406b,transparent);background-size:40% 100%;background-repeat:no-repeat;animation:m2wait 1.1s ease-in-out infinite}
@@ -2666,6 +2677,7 @@ let hubEl=null;
 function hubOpen(mode){const p=gpPanel();if(!p)return;if(!hubEl){hubEl=document.createElement('div');hubEl.id='m2hub';hubEl.setAttribute('role','dialog');document.body.appendChild(hubEl);
     hubEl.addEventListener('click',e=>{if(e.target===hubEl||e.target.closest('[data-hx]')){hubEl.classList.remove('open');return;}const d=e.target.closest('[data-h]');if(!d)return;const k=d.dataset.h,v=d.dataset.v,q=gpPanel();hubEl.classList.remove('open');if(!q)return;
       if(k==='tf'||k==='view'){const t=gpTab(k==='tf'?'period':'view',v);if(t)t.click();return;}
+      if(k==='iv'||k==='ext'){gpPick(q,k,v);return;}
       if(k==='ind'){const b=q.el.querySelector('.indbtn');if(b)b.click();return;}
       if(k==='reset'){const b=q.el.querySelector('[data-lwz="reset"]');if(b)b.click();return;}
       if(k==='alert'){run(q.t+' ALRT');return;}if(k==='paper'){sheetOpen(q.t);setTimeout(()=>{const b=document.getElementById('sh_buy');if(b&&b.offsetParent)b.click();},900);return;}
@@ -2674,14 +2686,16 @@ function hubOpen(mode){const p=gpPanel();if(!p)return;if(!hubEl){hubEl=document.
       if(k==='go'){run(q.t+' '+v);}});}
   const per=[...p.el.querySelectorAll('.tab[data-p="period"]')],cur=gpTab('period'),vw=gpTab('view'),view=vw?vw.dataset.v:'CANDLE';
   const tfs=`<div class="tfr">${per.map(x=>`<div data-h="tf" data-v="${esc(x.dataset.v)}" class="${x===cur?'on':''}" role="button">${esc(x.textContent)}</div>`).join('')}</div>`;
+  const ivT=gpTabOf(p,'iv'),exT=gpTabOf(p,'ext'),one=(k,t)=>`<div class="tfr${k==='ext'?' two':''}">${t.options.map(o=>`<div data-h="${k}" data-v="${esc(o)}" class="${o===t.current?'on':''}" role="button">${esc(k==='ext'?(o==='1'?'All hours':'Regular hours'):tabName(t,o))}</div>`).join('')}</div>`;
+  const bars=(ivT?'<h4>One candle</h4>'+one('iv',ivT):'')+(exT?'<h4>Hours</h4>'+one('ext',exT):'');
   const tile=(h,v,ic,label,on)=>`<div data-h="${h}" data-v="${v||''}" class="${on?'on':''}" role="button">${ci(ic)}${label}</div>`;
   const stock=typeof ctxType!=='undefined'&&['EQUITY','ETF'].includes(ctxType);
   const info=(typeof ctxType!=='undefined'&&ctxType&&ctxType!=='EQUITY'?NONEQ:EQ.concat(EQ_MORE)).filter(x=>!['GP','DES'].includes(x[0])&&(typeof FN==='undefined'||FN[x[0]]));
   hubEl.innerHTML=`<div class="hb"><div class="shgrab"><i></i></div><div class="hh"><h3>${mode==='tf'?'Time range':'Chart tools'}</h3><button class="m2ib" data-hx="1" aria-label="Close" style="background:#1c2132">${ci('x')}</button></div>`+
-    (mode==='tf'?tfs:`${stock?`<div class="wide" data-h="paper" role="button">Paper trade ${esc(p.t)}</div>`:''}
+    (mode==='tf'?tfs+bars:`${stock?`<div class="wide" data-h="paper" role="button">Paper trade ${esc(p.t)}</div>`:''}
      <h4>TOOLS</h4><div class="gr">${tile('ind','','ind','Indicators')}${tile('cmp','','cmp','Compare')}${tile('alert','','bell','Alerts')}${tile('reset','','reset','Reset view')}</div>
      <h4>CHART TYPE</h4><div class="gr t3">${tile('view','CANDLE','cand','Candles',view==='CANDLE')}${tile('view','LINE','line','Line',view==='LINE')}${tile('view','LOG','log','Log scale',view==='LOG')}</div>
-     <h4>TIME RANGE</h4>${tfs}
+     <h4>TIME RANGE</h4>${tfs}${bars}
      <h4>INFO</h4><div class="gr">${tile('details','','info','Symbol details')}${info.map(x=>`<div data-h="go" data-v="${x[0]}" role="button">${esc(x[1])}</div>`).join('')}</div>`)+'</div>';
   requestAnimationFrame(()=>hubEl.classList.add('open'));}
 
