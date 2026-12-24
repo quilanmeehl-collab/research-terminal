@@ -1774,16 +1774,19 @@ def quote(t="", **kw):
         def live():
             try:
                 fi = yft(t).fast_info
-                px["last"], px["prev"] = num(fi["last_price"]), num(fi["previous_close"])
+                px["last"] = num(fi["last_price"])
+                px["prev"] = num(fi["regular_market_previous_close"])  # not "previous_close": that one is the last trade after hours
             except Exception:
                 pass
         th = threading.Thread(target=live, daemon=True)  # both at once: the summary alone takes a second or more
         th.start()
         i = info(t)
         th.join(10)
-        last, prev = px.get("last"), px.get("prev")
-        last = last or num(i.get("currentPrice")) or num(i.get("regularMarketPrice"))
-        prev = prev or num(i.get("previousClose"))
+        last, prev, ylast, yprev = px.get("last"), px.get("prev"), num(i.get("regularMarketPrice")), num(i.get("regularMarketPreviousClose"))
+        last = last or num(i.get("currentPrice")) or ylast
+        if yprev and ylast and last and abs(ylast / last - 1) < 1e-5:  # Yahoo's own summary is from the same moment: use its close of the day before
+            prev = yprev
+        prev = prev or yprev or num(i.get("previousClose"))
         return {"t": t, "name": i.get("longName") or i.get("shortName") or NICE.get(t, t), "last": last,
                 "chg": (last / prev - 1) * 100 if last and prev else None, "abs": last - prev if last and prev else None,
                 "type": i.get("quoteType") or "", "cur": i.get("currency") or "", "exch": i.get("fullExchangeName") or i.get("exchange") or "",
