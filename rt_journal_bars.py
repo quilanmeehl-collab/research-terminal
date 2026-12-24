@@ -107,6 +107,6 @@ def bars(t):
         if during:
             lo, hi = min(r[3] for r in during), max(r[2] for r in during)
             if not lo - abs(lo) * 0.005 <= t["entry"] <= hi + abs(hi) * 0.005:
-                note = "Prices of another contract month"
+                note = "Prices of another contract month" if t["kind"] == "fut" else "Your price is outside the prices of those days. Check the price and date."
     far = reach(t, rows, step) if not note and not t.get("legs") else {}
     return {"step": step, "bars": shown, "sym": sym, "note": note, **far}

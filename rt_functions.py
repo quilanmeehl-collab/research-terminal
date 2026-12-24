@@ -2554,7 +2554,10 @@ def ins(t="", a="", **kw):
     if tx is not None:
         tx = tx.drop(columns=[c for c in ("URL", "Ownership") if c in tx.columns])
         order = [c for c in ("Start Date", "Insider", "Position", "Transaction", "Text", "Shares", "Value") if c in tx.columns]
-        blocks.append(df_table(tx[order + [c for c in tx.columns if c not in order]], "Recent transactions", max_rows=50, rename={"Start Date": "Date", "Text": "Detail"}))
+        tx = tx[order + [c for c in tx.columns if c not in order]]
+        said = [c for c in ("Text", "Transaction") if c in tx.columns]
+        tx.insert(0, "Bought / Sold / Gift", [ins_kind(" ".join(str(v) for v in r)) for r in tx[said].fillna("").values])
+        blocks.append(df_table(tx, "Recent transactions", max_rows=50, rename={"Start Date": "Date", "Text": "Detail"}))
     if d["insider_purchases"] is not None:
         x = d["insider_purchases"].copy()
         if "Shares" in x.columns:  # the last rows are shares of a whole, given as fractions
@@ -2568,6 +2571,16 @@ def ins(t="", a="", **kw):
         blocks = [{"type": "text", "text": "Yahoo has no insider transactions on file for this company right now. The original SEC forms are under the Filings tab."}]
     return {"title": f"{t} INS", "sub": "insider transactions", "ctx": t, "blocks": blocks,
             "source": "Yahoo Finance via yfinance (compiled from SEC Forms 3, 4, 5). The original forms are under the Filings tab."}
+
+
+def ins_kind(text):
+    """What an insider did, from Yahoo's sentence about it."""
+    s = text.lower()
+    for word, label in (("gift", "Gift"), ("purchase", "Bought"), ("sale", "Sold"), ("award", "Given as pay"), ("grant", "Given as pay"),
+                        ("exercise", "Used options"), ("conversion", "Used options")):
+        if word in s:
+            return label
+    return "Other"
 
 
 @fn("hds", "Top holders and short interest", "AAPL HDS")
@@ -2737,6 +2750,8 @@ def company(t):
 
 
 def need_identity(title, sub, t):
+    if uid():   # a member of a hosted site cannot edit settings.txt
+        return {**sec_setup(title, sub), "ctx": t}
     return {"title": title, "sub": sub, "ctx": t, "blocks": [{"type": "text", "title": "One-time setup needed", "text":
             "The SEC asks every program that reads its filings to say who is asking.\n\n"
             "1. Open the research-terminal folder and open settings.txt in Notepad.\n"
@@ -7742,7 +7757,7 @@ def paper(t="", a="", view="", raw="", **kw):
     blocks = [{"type": "share", "level": paper_share(), "text": share_words(p)}, grid(buy, sell)]
     blocks.append(table(rows, [("t", "Ticker", "cmd"), ("sh", "Shares", "num0"), ("cost", "Avg cost", "num2"), ("px", "Price", "num2"), ("mv", "Value", "money"),
                                ("w", "Weight %", "num1"), ("pnl", "P&L", "smoney"), ("pnlp", "P&L %", "spct1"), ("sell", "", "cmdbtn")], "Holdings")
-                  if rows else {"type": "text", "title": "Holdings", "text": "No stocks yet. All $100,000 is cash."})
+                  if rows else {"type": "text", "title": "Holdings", "text": f"No stocks yet. All ${p['cash']:,.2f} is cash."})
     if p["orders"]:
         orows = [{"id": o["id"], "side": o["side"].title(), "t": o["t"], "sh": o["sh"], "type": f"Limit {o['limit']:,.2f}" if o.get("limit") else "Market (at the open)",
                   "px": px.get(o["t"]), "ts": o["ts"][:16].replace("T", " "), "x": f"cancel|PAPER CANCEL {o['id']}"} for o in p["orders"]]
@@ -7759,8 +7774,9 @@ def paper(t="", a="", view="", raw="", **kw):
         h_ = p["hist"]
         blocks.append(chart([{"x": [x[0] for x in h_], "y": [x[1] for x in h_], "type": "scatter", "mode": "lines", "name": "Account value"}],
                             {"yaxis": {"tickprefix": "$"}}, 260, "Account value, end of each day"))
-    blocks.append({"type": "text", "title": "Start over", "text": "Want a clean slate? Type PAPER RESET CONFIRM. It puts you back to $100,000 and clears your trades. "
+    blocks.append({"type": "text", "title": "Start over", "text": "Want a clean slate? This puts you back to $100,000 and clears your trades. "
                    "Your leaderboard return starts again from zero."})
+    blocks.append(table([{"x": "Start over|PAPER RESET CONFIRM"}], [("x", "", "cmdbtn")]))
     return {"title": "PAPER", "sub": "paper trading", "kpis": k, "notes": notes, "blocks": blocks, "next": ["LEADERS", "PORT", "SCREEN"],
             "source": "Prices from Yahoo Finance, may be delayed. Pretend money only. Not advice."}
 
@@ -8749,6 +8765,50 @@ def _ideas():
     return _gread("ideas.json", [])
 
 
+def _cell(v):
+    """Text that starts like a formula stays text when a spreadsheet opens it."""
+    return "'" + v if isinstance(v, str) and v[:1] in ("=", "+", "-", "@") else v
+
+
+def my_csvs(me):
+    """For "Download everything": what this person posted, shared and practiced, as spreadsheets that open on a phone.
+    me is the member's id, or None on a computer of their own."""
+    import csv
+    import io
+    import rt_journal_core as J
+    out = []
+
+    def sheet_(name, head, rows):
+        if not rows:
+            return
+        b = io.StringIO()
+        w = csv.writer(b)
+        w.writerow(head)
+        w.writerows([[_cell(v) for v in r] for r in rows])
+        out.append((name, "\ufeff" + b.getvalue()))
+
+    own, tok = me or "local", S.USER.set(me)
+    try:
+        sheet_("my_ideas.csv", ["When", "Ticker", "View", "Price then", "Why"],
+               [[x.get("ts", ""), x.get("t", ""), x.get("v", ""), x.get("px", ""), x.get("text", "")] for x in _ideas() if x.get("u") == own])
+        mine = [x for x in _lists().values() if x.get("owner") == own]
+        if mine:
+            now = wls_load()["lists"]
+            sheet_("my_shared_lists.csv", ["List", "Tickers"], [[x.get("list", ""), " ".join(now.get(x.get("list"), []))] for x in mine])
+        p = paper_read(me) if me else paper_read()
+        sheet_("my_paper_trades.csv", ["When", "Side", "Ticker", "Shares", "Price", "Value", "Gain on sale"],
+               [[x.get("ts", ""), x.get("side", ""), x.get("t", ""), x.get("sh", ""), x.get("px", ""), x.get("value", ""), x.get("realized", "")] for x in (p or {}).get("trades", [])])
+        if J.path().exists():
+            with J.reading() as con:
+                sheet_("my_journal_trades.csv", ["Opened", "Closed", "Account", "Symbol", "Side", "Quantity", "Entry", "Exit", "Fees", "Net", "Setup", "Why", "Note"],
+                       [[t["entry_time"], t["exit_time"] or "", t["account"], t["symbol"], t["side"], t["qty"], round(t["entry"], 6), "" if t["exit"] is None else round(t["exit"], 6),
+                         round(t["fees"], 2), round(t["net"], 2), t["setup"] or "", t["why"], t["note"]] for t in J.load(con)])
+    finally:
+        J.let_go()
+        S.USER.reset(tok)
+    return out
+
+
 # ------------------------------------------------------------------ MAP: market heatmap (S&P 500, Nasdaq 100, my stocks)
 HEAT_SP_URL = "https://raw.githubusercontent.com/datasets/s-and-p-500-companies/main/data/constituents.csv"
 HEAT_NDX_URL = "https://en.wikipedia.org/wiki/Nasdaq-100"
@@ -9002,6 +9062,8 @@ def sheet(t="", full="", **kw):
                 ed = dt.datetime.fromtimestamp(float(ts), dt.timezone.utc).strftime("%b %-d")
         except Exception:
             pass
+        if i.get("longBusinessSummary"):
+            out["biz"] = str(i["longBusinessSummary"])[:900]
         st = [("Market cap", _big(m.get("mcap"))), ("P/E", f"{m['pe']:.1f}" if m.get("pe") and m["pe"] > 0 else None),
               ("52-week range", f"{m['lo']:,.0f} to {m['hi']:,.0f}" if m.get("lo") and m.get("hi") and m["hi"] >= 20 else (f"{m['lo']:.2f} to {m['hi']:.2f}" if m.get("lo") and m.get("hi") else None)),
               ("Volume", _big(vol)), ("Net debt / EBITDA", "net cash" if nd is not None and nd < 0 else (f"{nd:.1f}x" if nd is not None else None)), ("Next earnings", ed),

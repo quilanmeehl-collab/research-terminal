@@ -725,12 +725,13 @@ function lwChart(id,b){const LW=window.LightweightCharts,el=$(id),tr=recolor(b.t
   el.addEventListener('touchend',e=>{if(!g||e.touches.length>0)return;const tap=!g.multi&&!g.moved&&Date.now()-g.t<250;g=null;
     if(!tap){lastTap=0;return;}const n=Date.now();if(n-lastTap<300){ch.__reset();lastTap=0;}else lastTap=n;},{passive:true});
   return ch;}
-function layout(u,h){const AX={gridcolor:css('--grid'),linecolor:css('--line'),zerolinecolor:css('--line')};
+function layout(u,h,tr){const AX={gridcolor:css('--grid'),linecolor:css('--line'),zerolinecolor:css('--line')};
   const L={paper_bgcolor:css('--chart')||css('--panel'),plot_bgcolor:css('--chart')||css('--panel'),font:{color:css('--text'),family:css('--font')||'Segoe UI,Arial,sans-serif',size:12},margin:{l:56,r:18,t:10,b:34},
     xaxis:{...AX},yaxis:{...AX},showlegend:false,height:h,hoverlabel:{bgcolor:/rgba/.test(css('--panel2'))?'#161a2a':css('--panel2'),bordercolor:css('--amber'),font:{color:css('--text')}}};
   for(const k in (u||{})){if(/^[xy]axis/.test(k))L[k]={...AX,...(L[k]||{}),...u[k]};else if(k==='margin'||k==='legend')L[k]={...(L[k]||{}),...u[k]};else L[k]=u[k];}
   for(const k in L){if(/^yaxis/.test(k))L[k]={automargin:true,...L[k]};}   // long numbers on the axis get the room they need
-  if(IW<700){L.showlegend=false;L.margin={...L.margin,l:42,r:8};}
+  if(IW<700){const two=(tr||[]).filter(t=>t.name&&t.showlegend!==false&&t.type!=='pie').length>1&&(u||{}).showlegend!==false;
+    L.showlegend=two;L.margin={...L.margin,l:42,r:8};if(two)L.legend={orientation:'h',x:0,xanchor:'left',y:1.02,yanchor:'bottom',font:{size:11}};}
   return L;}
 function renderBlock(b,charts){
   if(!b)return '';
@@ -997,6 +998,7 @@ async function load(p,how){if(window.d2Load&&d2Load(p,how))return;if(XPAGE[p.fn]
   if(d.lost)p.a=p.raw='';   // nobody knows whether it went through: Refresh shows the page now, it does not do the same thing again
   if(d.error){const soft=/^(ValueError|RuntimeError): /.test(d.error);body.innerHTML=soft?`<div class="note">${esc(d.error.replace(/^(ValueError|RuntimeError): /,''))}</div>`:`<div class="err">Something went wrong loading this. Click Refresh to try again.\n\n${esc(d.error)}</div>`;tabsBar();return;}
   try{if(p.t&&FN[p.fn]&&FN[p.fn].ticker)startMark('stock');if(p.fn==='PAPER'&&/^(BUY|SELL)\b/i.test(p.a||''))startMark('trade');if(p.fn==='LEARN'&&/^ANSWER\b/i.test(p.a||''))startMark('lesson');}catch(_){}   // phone start-here checklist
+  if(p.fn==='PAPER'&&/^(BUY|SELL|CANCEL|RESET)\b/i.test(p.a||''))p.a=p.raw='';   // done: the page is the plain account again, and Refresh does not order twice
   if(d.ctx){p.t=d.ctx;setCtx(d.ctx);}if(d.params)Object.assign(p.params,d.params);
   p.el.querySelector('.t').textContent=title(p,d);{const n_=(NAME[p.fn]||'').toLowerCase(),s_=(d.sub||'');p.el.querySelector('.sub').textContent=(s_.toLowerCase()===n_||n_.includes(s_.toLowerCase()))?'':s_;}
   const charts=[];let h=window.d2Page?d2Page(p,d,charts):'';if(!h&&OWN[p.fn]&&!p.desk)try{h=OWN[p.fn](p,d,charts)||'';}catch(e){console.log('page',p.fn,e);h='';}const own=!!h;p.sig=pgSig(d);p.names=JSON.stringify((d.blocks||[]).map(b=>(b.traces||[]).map(x=>x.name+x.type)));
@@ -1036,7 +1038,7 @@ async function drawChart(p,id,b,touch){if(b.type==='x')return xDraw(p,id,b);cons
   if(b.kind==='heat'){heatPlot(id,b);return;}
   try{await plotLib(b.traces);}catch(e){const el=here();if(el){el.style.height='auto';el.innerHTML='<div class="note warn">The chart did not load. Check your connection and tap Refresh.</div>';}return;}
   if(!here())return;
-  let L=layout(recolor(b.layout),b.h||320);
+  let L=layout(recolor(b.layout),b.h||320,b.traces);
   if(touch){L={...L,dragmode:false,xaxis:{...(L.xaxis||{}),fixedrange:true},yaxis:{...(L.yaxis||{}),fixedrange:true}};if(L.yaxis2)L.yaxis2={...L.yaxis2,fixedrange:true};if(L.yaxis3)L.yaxis3={...L.yaxis3,fixedrange:true};}
   fitLabels(L,b.traces,here().clientWidth||IW);
   if(!touch&&!L.dragmode)L.dragmode='pan';
@@ -1136,7 +1138,7 @@ function todayDraw(root,d,old){if(!root.isConnected||!d||d.error)return;root.cla
   const pp=d.paper;
   if(!pp||pp.none)set('paper','$100,000','of pretend money, ready. Make your first practice trade.','PAPER');
   else set('paper',`$${nf(pp.val,0)} <small class="${Math.abs(pp.ret)<.005?'dim':pp.ret>0?'up':'dn'}">${Math.abs(pp.ret)<.005?'':pp.ret>0?'+':'−'}${nf(Math.abs(pp.ret),2)}%</small>`,
-    pp.rank?`Rank #${pp.rank} of ${pp.of} on the leaderboard`:pp.share?`${pp.n} stocks · on the leaderboard soon`:`${pp.n} stocks · only you can see it`,'PAPER');
+    pp.rank?`Rank #${pp.rank} of ${pp.of} on the leaderboard`:pp.share?`${pp.n} stock${pp.n===1?'':'s'} · on the leaderboard soon`:`${pp.n} stock${pp.n===1?'':'s'} · only you can see it`,'PAPER');
   const L=d.learn;
   if(L)set('learn',L.next?esc(L.title):'All done',
     (L.streak?`<span class="fire">${L.streak} day${L.streak>1?'s':''} in a row</span> · `:'')+(L.next?`${L.done} of ${L.of} lessons done`:`You finished all ${L.of} lessons`),L.next?'LEARN '+L.next:'LEARN');
@@ -1464,8 +1466,8 @@ function settings(){if(V.length===1&&V[0].fn==='SETTINGS')return;window.__prevVi
   <div class="row"><span>Download everything</span><a class="btn" href="/api/export" download style="text-decoration:none">Download my data (.zip)</a><span class="dim">Watchlists, portfolio, trade journal, notes, alerts, saved screens, settings.</span></div>
   <div class="row"><span>Start over</span><span class="tab" id="s_wlreset">Reset main watchlist</span><span class="tab" id="s_pclear">Clear portfolio</span></div>
   <h2>About</h2>
-  <div class="row tx"><span>Data</span><span class="dim" style="flex:1">Prices: Yahoo (US stocks near real time, futures can lag 10 to 15 minutes). Company data: SEC filings. Rates: US Treasury and New York Fed. Odds: Polymarket. Everything is free data and can be wrong, so check anything important at the source.</span></div>
-  <div class="row tx"><span>Privacy</span><span class="dim" style="flex:1">What you save is kept on this site\u2019s own server and shown to no other member. Passwords are stored only as salted hashes. Who can see what is a little further up on this page.</span></div>
+  <div class="row tx"><span>Data</span><span class="dim" style="flex:1">Prices: Yahoo (US stocks near real time, futures can lag 10 to 15 minutes). Company data: Yahoo and SEC filings. Rates: US Treasury and New York Fed. Odds: Polymarket. Everything is free data and can be wrong, so check anything important at the source.</span></div>
+  <div class="row tx"><span>Privacy</span><span class="dim" style="flex:1">What you save is kept on this site\u2019s own server. Only what you post or share is shown to other members. Passwords are stored only as salted hashes. Who can see what is a little further up on this page.</span></div>
   <div class="row"><span>Version</span><span class="dim">${esc($('ver').textContent||'')}</span><span class="tab" data-run="WHATSNEW">What's new</span><span class="tab" data-run="SUPPORT">Send feedback</span></div>
   <div class="row" style="justify-content:center;border:none"><span class="btn s_done" style="cursor:pointer;min-width:160px;text-align:center">Done</span></div>
   </div>`;
@@ -1504,7 +1506,7 @@ async function acctSection(){const box=$('s_acct');if(!box||!window.RT_HOSTED)re
     let d={};try{const r=await fetch('/auth/account/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:pw,...extra})});d=await r.json().catch(()=>({}));}catch(e){d={error:'Could not reach the server.'};}
     if(d.error){m.textContent=d.error;return;}
     m.innerHTML=esc(d.msg||'Done.')+(d.code?` <span class="code">${esc(d.code)}</span> <span class="dim">Save it somewhere safe.</span>`:'');
-    if(d.deleted)setTimeout(()=>location.href='/login',1500);else if(action==='email')setTimeout(acctSection,1200);};
+    if(d.deleted)setTimeout(()=>location.href='/login?deleted=1',1500);else if(action==='email')setTimeout(acctSection,1200);};
   $('a_ems').onclick=()=>post('email',{email:$('a_em').value.trim()});
   if($('a_emx'))$('a_emx').onclick=()=>post('email',{email:''});
   $('a_pws').onclick=()=>{const n=$('a_new').value;if(n.length<8){m.textContent='New password needs at least 8 characters.';return;}post('password',{new:n});};
@@ -1519,7 +1521,7 @@ function palItems(){const out=[];let grp='';NAV_ALL.forEach(x=>{if(!x[1]){grp=x[
 function palette(){if(document.querySelector('.pal'))return;const m=document.createElement('div');m.className='pal';m.innerHTML='<div class="pb"><input placeholder="Jump to a page, or type a ticker (chart, insider, calendar...)"><div class="pl"></div></div>';
   document.body.appendChild(m);const inp=m.querySelector('input'),pl=m.querySelector('.pl');let list=[],on=0;const items=palItems();
   const close=()=>m.remove();
-  const go=it=>{close();if(!it)return;if(it.typed)return run(it.typed);if(it.need){cmd.focus();cmd.value='';cmd.placeholder=`Type a ticker, then ${it.fn} (for example NVDA ${it.fn})`;return;}run(it.run);};
+  const go=it=>{close();if(!it)return;if(it.typed)return typed(it.typed);if(it.need){cmd.focus();cmd.value='';cmd.placeholder=`Type a ticker, then ${it.fn} (for example NVDA ${it.fn})`;return;}run(it.run);};
   const draw=()=>{const q=inp.value.trim().toLowerCase();const qs=q.split(/\s+/).filter(Boolean);
     list=items.filter(it=>{const hay=(it.n+' '+it.c+' '+it.g+' '+(PAL_KW[it.c]||PAL_KW[it.fn]||'')).toLowerCase();return qs.every(w=>hay.includes(w));}).slice(0,40);
     if(q){const up=inp.value.trim().toUpperCase();const w=up.split(/\s+/);const si={n:`Search "${inp.value.trim()}" as a company or ticker`,g:'Search',typed:inp.value.trim()};if(w.length>1&&FN[w[w.length-1]])list.unshift({n:`Open ${up}`,g:'Command',typed:up});else list.push(si);}
@@ -1595,6 +1597,9 @@ document.addEventListener('click',e=>{
   const tr=e.target.closest('tr.click');if(tr&&!e.target.closest('a,.mini'))run(tr.dataset.cmd);
   if(!e.target.closest('.search'))sug.style.display='none';});
 const TB={};
+document.addEventListener('click',e=>{const r=e.target.closest('[data-run^="PAPER "]');if(!r)return;const m=r.dataset.run.match(/^PAPER SELL (\S+) ALL$/);
+  const q=m?`Sell all your ${m[1]}?`:r.dataset.run==='PAPER RESET CONFIRM'?'Start over? This clears your practice trades and puts you back to $100,000.':'';
+  if(q&&!confirm(q)){e.stopImmediatePropagation();e.preventDefault();}},true);
 function csv(id){const b=TB[id];if(!b)return;const q=v=>{if(v==null)return '';v=String(v);if(/\|/.test(v)&&/^[^|]*\|[A-Z0-9 =^.-]+$/.test(v))v=v.split('|')[0];return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;};
   const cols=b.cols.filter(c=>c.fmt!=='cmdbtn'&&c.fmt!=='link');const out=[cols.map(c=>q(c.label||c.k)).join(',')].concat(b.rows.map(r=>cols.map(c=>q(typeof r[c.k]==='number'?Math.round(r[c.k]*10000)/10000:r[c.k])).join(',')));
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([out.join('\n')],{type:'text/csv'}));a.download=((b.title||'table').replace(/[^A-Za-z0-9]+/g,'_').slice(0,40)||'table')+'.csv';document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},500);}
@@ -1638,7 +1643,32 @@ function suggest(){const v=cmd.value.trim();const tk=v.toUpperCase().split(/\s+/
 function pick(s){sug.style.display='none';if(s.run){cmd.value='';run(s.run);}else{cmd.value=s.fill+' ';cmd.focus();}}
 sug.onclick=e=>{const d=e.target.closest('.i');if(d)pick(sugItems[+d.dataset.i]);};
 cmd.addEventListener('input',suggest);
-function go(){const v=cmd.value;if(v.trim()){hist.unshift(v);hi=-1;const s=smart(v);run(s?s.run:v);cmd.value='';sug.style.display='none';cmd.blur();}}
+function go(){const v=cmd.value;if(v.trim()){hist.unshift(v);hi=-1;const s=smart(v);if(s)run(s.run);else typed(v);cmd.value='';sug.style.display='none';cmd.blur();}}
+// What was typed and entered. Commands run as written. A coin's short name is the coin (the fund with the same letters stays
+// in the list under the box), and words that turn out to be a company's name open that company.
+const COINS={BTC:'BTC',BITCOIN:'BTC',ETH:'ETH',ETHEREUM:'ETH',XRP:'XRP',SOL:'SOL',DOGE:'DOGE'};
+const ASKS={'stock price':'GP','share price':'GP','stock chart':'GP',price:'GP',chart:'GP',stock:'DES',news:'N',earnings:'ERN',financials:'FA',options:'OMON',valuation:'DCF',insiders:'INS',dividends:'DIV',dividend:'DIV',holders:'HDS',owners:'OWN'};
+const ASKW=Object.keys(ASKS).join('|'),ASK_OF=new RegExp('^('+ASKW+')\\s+(?:of|for|on)\\s+(.+)$','i'),ASK_END=new RegExp('^(.+?)\\s+('+ASKW+')$','i');
+let typedN=0;
+async function typed(v){const n=++typedN,line=v.trim().replace(/^\//,''),up=line.toUpperCase().split(/\s+/);
+  if(up.length===1)return run(COINS[up[0]]?COINS[up[0]]+'-USD':v);
+  let ask=null,name='';const m=line.match(ASK_OF),z=line.match(ASK_END);
+  if(m){ask=ASKS[m[1].toLowerCase()];name=m[2];}
+  else if(z&&!z[1].toUpperCase().split(/\s+/).some(x=>FN[x])){ask=ASKS[z[2].toLowerCase()];name=z[1];}
+  const fi=up.findIndex(x=>FN[x]);
+  const maybe=ask||/^(HOME|CLS|HELP|MANUAL|GUIDE|TOUR|PAGES|SETTINGS|SET|PREFS)$/.test(up[0])||(fi>1&&!/^(COMP|CORR)$/.test(FN[up[fi]].name||up[fi]))||/^(CORP|CORPORATION|INC|CO|GROUP|INDUSTRIES|HOLDINGS|PLC|LTD|COMPANY)\.?$/.test(up[1]);
+  if(!maybe)return run(v);
+  const words=x=>String(x).toLowerCase().replace(/[.,']/g,'').replace(/[^a-z0-9&]+/g,' ').trim().replace(/^the /,'');
+  const hits=async q=>{try{return (await call('find',{q})).hits||[];}catch(e){return [];}};
+  const all=await hits(line);if(n!==typedN)return;
+  // "news corp" is "News Corporation": a short company ending may be cut off
+  const co=all.find(h=>(words(h.name||'')+' ').startsWith(words(line)+(/ (corp|inc|co|ltd)\.?$/i.test(line)?'':' ')));
+  if(co)return open('DES',co.t);
+  if(!ask)return run(v);
+  const L=await hits(name);if(n!==typedN)return;
+  // a name that is itself a ticker ("NVDA chart") stays the command it always was
+  if(!L.length||L.some(h=>h.t===name.toUpperCase()))return run(v);
+  open(ask,(L.find(h=>(words(h.name||'')+' ').startsWith(words(name)+' '))||L[0]).t);}
 cmd.addEventListener('keydown',e=>{const items=[...sug.querySelectorAll('.i')];const isOpen=sug.style.display==='block';
   if(e.key==='Tab'&&isOpen){e.preventDefault();pick(sugItems[Math.max(sel,0)]);return;}
   if(e.key==='Enter'){if(isOpen&&sel>=0){pick(sugItems[sel]);return;}go();return;}
@@ -1789,6 +1819,7 @@ section.main{padding:6px 6px calc(88px + env(safe-area-inset-bottom))!important}
 .vtile .vi{color:var(--amber);margin-bottom:8px;display:block}.vtile b{display:block;font-size:15px}.vtile small{color:var(--dim);font-size:12.5px;line-height:1.35;display:block;margin-top:3px}
 .vbig .vtile{padding:18px 16px;min-height:118px}.vbig .vtile .vi{width:28px;height:28px}.vbig .vtile b{font-size:17px}
 .vguide .vq{padding:14px 2px;border-bottom:1px solid var(--line)}.vguide .vq b{font-size:16px}.vguide .vq p{margin:4px 0 8px;color:var(--body);font-size:14.5px;line-height:1.5}
+.mquiz .qa{padding:13px 14px;min-height:48px;box-sizing:border-box;border:1px solid var(--line);border-radius:14px;margin-bottom:8px;font-size:15px;line-height:1.4;color:var(--text);cursor:pointer}.mquiz .qa:active{background:rgba(255,255,255,.1)}
 .mcard .mt .who{color:var(--dim);font-size:12px;font-weight:400;margin-left:4px}.mq{font-weight:600;font-size:15px;line-height:1.4;margin:2px 2px 10px}.mcard>.ma{margin-top:8px}.midea .txt{margin-top:6px;font-size:14px;line-height:1.45;color:var(--body)}
 .mtab{position:fixed;left:0;right:0;bottom:0;z-index:50;display:flex;justify-content:space-around;padding:8px 6px calc(8px + env(safe-area-inset-bottom));background:rgba(12,14,28,.97);border-top:1px solid rgba(255,255,255,.12)}
 .mtab div{display:flex;flex-direction:column;align-items:center;gap:3px;font-size:11px;color:var(--dim);cursor:pointer;min-width:58px;padding:4px 0}
@@ -1796,7 +1827,7 @@ section.main{padding:6px 6px calc(88px + env(safe-area-inset-bottom))!important}
 body.navopen nav{display:block!important;position:fixed!important;left:0;top:0;bottom:0;width:min(300px,86vw);height:100vh;z-index:60;background:#0c0e1c!important;border-right:1px solid var(--line);padding:16px 12px;overflow:auto;box-shadow:24px 0 60px rgba(0,0,0,.6)}
 body.navopen::after{content:"";position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:55}
 }
-@media(min-width:821px){.mtab,.mcards,nav .ft a.acct2{display:none!important}}
+@media(min-width:821px){.mtab,.mcards,nav .ft a.acct2,nav .ft .setrow{display:none!important}}
 `;
 document.head.appendChild(css);
 
@@ -1812,6 +1843,8 @@ function cardify(tw){
   if(named<5&&!t.querySelector('.mini')&&t.scrollWidth<=tw.clientWidth+24)return;      // narrow tables already fit a phone
   const H=heads.map(h=>h.toLowerCase());
   const box=document.createElement('div');box.className='mcards';
+  const qa=[...t.rows].slice(1).map(r=>[r.cells[0],r.cells[1]&&r.cells[1].querySelector('.mini[data-run^="LEARN "]')]);
+  if(heads.length===2&&!heads[1]&&qa.every(x=>x[1])){box.classList.add('mquiz');box.innerHTML=`<div class="mq">${esc(heads[0])}</div>`+qa.map(x=>`<div class="qa" role="button" data-run="${esc(x[1].dataset.run)}">${x[0].innerHTML}</div>`).join('');tw.after(box);tw.classList.add('mp-carded');return;}
   const rows=[...t.rows].slice(1).filter(r=>!r.classList.contains('aisr'));
   if(heads[0]&&(heads[0].length>30||/\?$/.test(heads[0])||named===1)){const q=document.createElement('div');q.className='mq';q.textContent=heads[0];box.appendChild(q);}   // a quiz question or long title lives in the header
   if(H.includes('event')&&H.includes('impact')&&H.includes('date')){   // calendar: one heading per day, compact rows
@@ -1897,7 +1930,9 @@ function sync(){const v=typeof V!=='undefined'&&V.length?V[0].fn:'';const home=!
 function build(){const I=window.ICN;if(!I){return setTimeout(build,300);}
   const S='<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>';
   tb.innerHTML=TABS.map(x=>`<div data-k="${x[2]}" data-n="${x[1]}" role="button" aria-label="${x[1]}"><svg viewBox="0 0 24 24" aria-hidden="true">${x[0]==='search'?S:(I[x[0]]||'')}</svg><span>${x[1]}</span></div>`).join('');
-  document.body.appendChild(tb);sync();acct();}
+  document.body.appendChild(tb);sync();acct();
+  const pg=document.querySelector('nav .ft [data-run="PAGES"]');
+  if(pg)pg.insertAdjacentHTML('afterend','<div class="setrow" data-run="SETTINGS" title="Settings"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg><span class="lb2">Settings</span></div>');}
 function acct(n){const a=document.getElementById('acct'),ft=document.querySelector('nav .ft');if(!a||!ft){if((n||0)<20)setTimeout(()=>acct((n||0)+1),300);return;}
   if(ft.querySelector('.acct2'))return;const b=document.createElement('a');b.className='acct2';b.href=a.getAttribute('href');
   b.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg><span></span>';
@@ -1920,6 +1955,8 @@ body.m2 .mtab{left:12px;right:12px;bottom:calc(10px + env(safe-area-inset-bottom
 body.m2 .mtab div{flex:1;min-width:0;padding:7px 0;border-radius:22px;font-weight:600;color:#9aa3b8}
 body.m2 .mtab div.on{color:#9aa3b8}
 body.m2[data-m2tab="Home"] .mtab div[data-n="Home"],body.m2[data-m2tab="Markets"] .mtab div[data-n="Markets"],body.m2[data-m2tab="Trade"] .mtab div[data-n="Trade"],body.m2[data-m2tab="Community"] .mtab div[data-n="Community"]{color:#f2f4f8;background:#262b3d}
+body.m2 #glpop{background:#161a2a;border-color:var(--line)}
+body.m2 #sug b{color:var(--text)}
 body.m2 #views{padding-bottom:150px}body.m2:not([data-m2sub="1"]) #sec{display:none!important}body.m2 .mtab{z-index:75}body.m2.sheeton .m2last,body.m2.sheeton .m2fab{display:none!important}
 body.m2 .panel{background:transparent!important;border:none!important;box-shadow:none!important;border-radius:0!important}
 body.m2 #sec .sh,body.m2 #sec .sx{padding-left:14px;padding-right:14px}body.m2 .ptitle .sub,body.m2 .fresh .fx{display:none}body.m2 .ptitle{padding:6px 4px 8px;border-bottom:none}body.m2 .ptitle .t{font-size:22px;font-weight:700;letter-spacing:-.3px}
@@ -1955,7 +1992,7 @@ body.m2 .pbody>.note:not(.warn){order:70;font-size:12.5px;color:#9aa3b8;backgrou
 .m2card .ch{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}.m2card h3{margin:0;font-size:17px;font-weight:600}
 .m2card .go{display:flex;align-items:center;gap:2px;color:#9aa3b8;font-size:13px}.m2card .go svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .m2card .d{font-size:14px;color:#9aa3b8}
-.m2odds{border:1px solid rgba(245,185,66,.45);background:linear-gradient(160deg,rgba(245,185,66,.10),rgba(245,185,66,.02))}
+.m2odds{border:1px solid rgba(255,255,255,.14)}
 .m2odds li{font-size:14px;line-height:1.35;margin:8px 0 0 0;list-style:none;display:flex;gap:8px}.m2odds ul{margin:0;padding:0}.m2odds li i{flex:none;width:6px;height:6px;border-radius:50%;background:#f5b942;margin-top:7px}
 .m2bar{display:flex;align-items:center;gap:10px;padding:6px 0;font-size:13.5px}.m2bar span:first-child{width:122px;flex:none;color:#d5d9e4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .m2bar .tr{flex:1;height:8px;border-radius:4px;background:#1c2132;position:relative;overflow:hidden}.m2bar .tr i{position:absolute;top:0;bottom:0;border-radius:4px}
@@ -1984,6 +2021,9 @@ body.m2 .pbody>.note:not(.warn){order:70;font-size:12.5px;color:#9aa3b8;backgrou
 .shstats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:14px 18px 0}
 .shstats div{background:#161a28;border-radius:12px;padding:9px 11px;min-width:0}.shstats small{display:block;font-size:11px;color:#9aa3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .shstats b{display:block;font-size:14px;font-weight:600;margin-top:2px;line-height:1.25;overflow-wrap:anywhere}
+.shstats div.gl{text-decoration:none;cursor:pointer}.shstats div.gl small{text-decoration:underline dotted;text-underline-offset:3px;white-space:normal}
+.shbiz{padding:16px 18px 0}.shbiz h3{margin:0 0 6px;font-size:16px}.shbiz p{margin:0;font-size:14px;line-height:1.5;color:#c3cadb;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+.shbiz.open p{display:block}.shbiz button{all:unset;cursor:pointer;display:inline-block;min-height:44px;line-height:44px;min-width:60px;font-size:14px;font-weight:600;color:#f2f4f8;text-decoration:underline;text-underline-offset:3px}
 .shcards{padding:2px 10px 0}
 .scdots{display:flex}.scdots span{flex:1;text-align:center;font-size:11px;color:#9aa3b8}.scdots i{display:block;width:14px;height:14px;border-radius:50%;margin:0 auto 6px;border:2px solid #9aa3b8;box-sizing:border-box}
 .scdots i.OK{background:#3ddc84;border-color:#3ddc84}.scdots i.Risk{border-color:#ff7a70}.scdots i.Look{border-color:#f5b942}
@@ -1999,6 +2039,9 @@ body.m2 .pbody>.note:not(.warn){order:70;font-size:12.5px;color:#9aa3b8;backgrou
 .shtrade{position:absolute;left:0;right:0;bottom:0;z-index:4;background:#161a28;border-top:1px solid #262b3d;border-radius:22px 22px 0 0;padding:18px 18px calc(18px + env(safe-area-inset-bottom));transform:translateY(105%);transition:transform 300ms cubic-bezier(.2,.9,.25,1)}
 .shtrade.open{transform:translateY(0)}.shtrade h3{margin:0 0 4px;font-size:18px}.shtrade .d{font-size:13px;color:#9aa3b8;margin-bottom:12px}
 .shtrade input{width:100%;box-sizing:border-box;font:inherit;font-size:22px;font-weight:600;padding:12px 14px;border-radius:14px;border:1px solid #262b3d;background:#0b0d16;color:#f2f4f8}
+.shtrade .own{font-size:13.5px;margin:-4px 0 12px;display:flex;align-items:center;justify-content:space-between;gap:10px}.shtrade .own:empty{display:none}
+.shtrade .own button{all:unset;box-sizing:border-box;cursor:pointer;min-height:44px;min-width:64px;text-align:center;border:1px solid #3a4157;border-radius:999px;padding:0 16px;font-weight:600}
+.shtrade.done label,.shtrade.done input,.shtrade.done .est,.shtrade.done .own{display:none}
 .shtrade .est{font-size:13.5px;color:#9aa3b8;margin:8px 2px 14px;min-height:18px}.shtrade .msg{font-size:14px;margin:0 2px 12px;display:none}
 .shtrade .go{all:unset;box-sizing:border-box;display:block;width:100%;text-align:center;padding:15px 0;border-radius:999px;font-weight:700;font-size:16px;cursor:pointer}
 .shtrade .x{all:unset;display:block;width:100%;text-align:center;padding:14px 0 0;color:#9aa3b8;font-size:14px;cursor:pointer}
@@ -2138,7 +2181,7 @@ body.lqm #m2secs{margin:6px 2px 0;padding:10px 16px!important;border-radius:26px
 body.lqm .m2row,body.lqm .mrw{border-bottom-color:var(--gh)}
 body.lqm .m2av,body.lqm .m2idea .hd .m2av,body.lqm .m2last .m2av{background:linear-gradient(160deg,rgba(255,255,255,.2),rgba(255,255,255,.07));box-shadow:inset 0 0 0 1px rgba(255,255,255,.12),inset 0 1px 0 rgba(255,255,255,.22);color:#fff!important}
 body.lqm .m2ic{border-radius:22px}body.lqm .m2big div{border-radius:22px}body.lqm .m2two div{border-radius:20px;padding:12px 14px}body.lqm .shstats div{border-radius:16px}body.lqm .shgrid div{border-radius:18px}
-body.lqm .m2odds{background:linear-gradient(160deg,rgba(var(--acc),.24),rgba(var(--acc),.06) 62%);box-shadow:inset 0 0 0 1px rgba(var(--acc),.4),inset 0 1px 0 rgba(255,255,255,.22)}
+body.lqm .m2odds{box-shadow:inset 0 0 0 1px rgba(255,255,255,.16),inset 0 1px 0 rgba(255,255,255,.22)}
 body.lqm .m2bar .tr{background:var(--gd)}
 body.lqm .hcard .hl,body.lqm .hcard .hs,body.lqm .m2row small:not(.m2up):not(.m2dn),body.lqm .m2card .d,body.lqm .m2card .go,body.lqm .m2big1 small,body.lqm .m2two small,body.lqm .m2idea .hd small,body.lqm .m2idea .ft,body.lqm .shstats small,body.lqm .shtop .tk,body.lqm .shpx .ext,body.lqm .shchart .rd,body.lqm .scdots span,body.lqm .shbars span,body.lqm .mrw .ml small,body.lqm .mrw .l1 small,body.lqm .mrx .ln small{color:var(--d2)}
 body.lqm .shbars i{background:rgba(142,162,255,.4)}body.lqm .shbars i.now{background:linear-gradient(180deg,rgb(var(--a2)),rgb(var(--acc)))}
@@ -2376,7 +2419,7 @@ function ensureSheet(){if(sheetEl)return sheetEl;sheetEl=document.createElement(
     <div class="shmenu" id="sh_menu"><div data-a="share">Copy link</div><div data-a="alert">Set a price alert</div><div data-a="refresh">Refresh</div></div>
     <div class="shbody" id="sh_body"></div>
     <div class="shcta"><button class="b" id="sh_buy">Paper buy</button><button class="s" id="sh_sell">Paper sell</button></div>
-    <div class="shtrade" id="sh_trade"><h3 id="sh_th"></h3><div class="d" id="sh_td"></div><label for="sh_qty" style="font-size:13px;color:#9aa3b8">Number of shares</label><input id="sh_qty" inputmode="decimal" autocomplete="off" placeholder="10"><div class="est" id="sh_est"></div><div class="msg" id="sh_msg"></div><button class="go" id="sh_go"></button><button class="x" id="sh_tx">Cancel</button></div></div>`;
+    <div class="shtrade" id="sh_trade"><h3 id="sh_th"></h3><div class="d" id="sh_td"></div><div class="own" id="sh_own"></div><label for="sh_qty" style="font-size:13px;color:#9aa3b8">Number of shares</label><input id="sh_qty" inputmode="decimal" autocomplete="off" placeholder="Shares"><div class="est" id="sh_est"></div><div class="msg" id="sh_msg"></div><button class="go" id="sh_go"></button><button class="x" id="sh_tx">Cancel</button></div></div>`;
   document.body.appendChild(sheetEl);if(lq())ltPaint(sheetEl.firstChild);
   const sh=sheetEl.querySelector('.sh'),body=sheetEl.querySelector('#sh_body');
   sheetEl.addEventListener('click',e=>{if(e.target===sheetEl||e.target.classList.contains('m2bg2'))sheetClose();});const glow=sheetEl.querySelector('.m2bg2');
@@ -2395,7 +2438,8 @@ function ensureSheet(){if(sheetEl)return sheetEl;sheetEl=document.createElement(
   sheetEl.querySelector('#sh_buy').onclick=()=>tradeOpen('BUY');sheetEl.querySelector('#sh_sell').onclick=()=>tradeOpen('SELL');
   sheetEl.querySelector('#sh_tx').onclick=()=>sheetEl.querySelector('#sh_trade').classList.remove('open');
   sheetEl.querySelector('#sh_qty').oninput=tradeEst;sheetEl.querySelector('#sh_go').onclick=tradeGo;
-  body.addEventListener('click',e=>{const r=e.target.closest('[data-shrun]');if(r){const c=r.dataset.shrun;sheetClose(true);run(c);return;}
+  body.addEventListener('click',e=>{const z=e.target.closest('[data-biz]');if(z){const o=z.parentNode.classList.toggle('open');M2.bizOpen=o?M2.t:null;z.textContent=o?'Less':'More';z.setAttribute('aria-expanded',o);return;}
+    const r=e.target.closest('[data-shrun]');if(r){const c=r.dataset.shrun;sheetClose(true);run(c);return;}
     const g=e.target.closest('[data-rng]');if(g){M2.rng=g.dataset.rng;body.querySelectorAll('[data-rng]').forEach(x=>x.classList.toggle('on',x===g));segTo(g.parentNode,'rng');chartLoad();}});
   return sheetEl;}
 function toast(m){let t=document.getElementById('m2toast');if(!t){t=document.createElement('div');t.id='m2toast';t.style.cssText='position:fixed;left:50%;transform:translateX(-50%);bottom:170px;z-index:95;background:#262b3d;color:#f2f4f8;padding:10px 16px;border-radius:999px;font-size:14px;max-width:86vw;text-align:center;transition:opacity .2s';t.setAttribute('aria-live','polite');document.body.appendChild(t);}
@@ -2435,6 +2479,10 @@ async function sheetLoad(t,again){let d;try{d=await call('sheet',again?{t}:{t,fa
   SHEETS.delete(t);SHEETS.set(t,{d,at:Date.now()});if(d.t&&d.t!==t)SHEETS.set(d.t,{d,at:Date.now()});if(SHEETS.size>40)SHEETS.delete(SHEETS.keys().next().value);
   const moved=d.t&&d.t!==t;if(moved)M2.t=t=d.t;   // you typed a name, this is its ticker
   sheetDraw(t,d,false);if(moved)chartLoad();if(d._old&&!again)setTimeout(()=>{if(M2.t===t&&sheetEl.classList.contains('open'))sheetLoad(t,true);},AGAIN);}
+const STATGL={'52-week range':'The lowest and highest price over the last year.',Volume:'How many shares changed hands today.','Debt / earnings':'Debt minus cash, divided by one year of operating cash profit (EBITDA). Roughly how many years it would take to pay the debt off. Lower is safer.','Next earnings':'The next day the company reports how it did. The price often jumps or drops then.',Sector:'The part of the economy the company is in.'};
+function statBox(s){const l=s.l==='Net debt / EBITDA'?'Debt / earnings':s.l,gl=STATGL[l]||glossFor(l);return `<div${gl?` class="gl" data-gl="${esc(gl)}" role="button"`:''}><small>${esc(l)}</small><b>${esc(s.v)}</b></div>`;}
+function bizBox(t,d){let x=String(d.biz||'');if(!x)return '';if(x.length>=900)x=x.slice(0,x.lastIndexOf('. ')+1)||x;
+  const o=M2.bizOpen===t;return `<div class="shbiz${o?' open':''}"><h3>What it does</h3><p>${esc(x)}</p><button type="button" data-biz aria-expanded="${o}">${o?'Less':'More'}</button></div>`;}
 function sheetDraw(t,d,old){const body=sheetEl.querySelector('#sh_body');
   const q=d.q||{};M2.q=q;const stock=['EQUITY','ETF'].includes(d.type);
   sheetEl.querySelector('#sh_nm').textContent=d.name||t;
@@ -2445,7 +2493,8 @@ function sheetDraw(t,d,old){const body=sheetEl.querySelector('#sh_body');
     if(e2&&q.last)ext=`<div class="ext">${e2[0]} ${nf(e2[1],2)} <span class="${cls(e2[1]-q.last)}">${sg((e2[1]/q.last-1)*100)}</span></div>`;}
   let h=`<div class="shpx${old?' wasold':''}"><div class="big">${q.last==null?'':nf(q.last,2)}</div>${q.chg==null?'':`<div class="chg ${cls(q.chg)}">${q.abs==null?'':(q.chg>=0?'+':'\u2212')+nf(Math.abs(q.abs),2)+' '}(${sg(q.chg)}) ${dayWord(t)}</div>`}${ext}</div>
    ${chartBox(t)}`;
-  if((d.stats||[]).length)h+=`<div class="shstats${d.stats.length===4?' n4':''}">${d.stats.map(s=>`<div><small>${esc(s.l)}</small><b>${esc(s.v)}</b></div>`).join('')}</div>`;
+  if((d.stats||[]).length)h+=`<div class="shstats${d.stats.length===4?' n4':''}">${d.stats.map(statBox).join('')}</div>`;
+  h+=bizBox(t,d);
   h+='<div class="shcards">';
   const card=(title,go,cmd,inner)=>`<div class="m2card" data-shrun="${esc(cmd)}" role="button"><div class="ch"><h3>${title}</h3><span class="go">${go}${sv('chev')}</span></div>${inner}</div>`;
   if(d.score&&d.score.n)h+=card('Scorecard','Open',t+' SCORE',`<div class="d" style="margin-bottom:12px">Passes ${d.score.pass} of ${d.score.n} checks</div><div class="scdots">${d.score.items.map(i=>`<span><i class="${esc(i.s)}"></i>${esc(i.l)}</span>`).join('')}</div>`);
@@ -2495,15 +2544,25 @@ function chartDraw(){const t=M2.t,rng=M2.rng,box=sheetEl&&sheetEl.querySelector(
 // ----- quick paper trade from the sheet
 let tside='BUY';
 function tradeOpen(side){tside=side;const q=M2.q||{},el=sheetEl.querySelector('#sh_trade');el.querySelector('#sh_th').textContent=(side==='BUY'?'Buy ':'Sell ')+M2.t+' with pretend money';
-  el.querySelector('#sh_td').textContent='Fills at the latest price'+(q.last?' (about '+nf(q.last,2)+').':'.')+' Nothing here uses real money.';
+  const open_=MKT_OPEN==null?etOpen():MKT_OPEN;
+  el.querySelector('#sh_td').textContent=(open_?'Fills at the latest price'+(q.last?' (about '+nf(q.last,2)+').':'.'):'The market is closed. This waits and fills at the next open, at the price then'+(q.last?' (last price '+nf(q.last,2)+').':'.'))+' Nothing here uses real money.';
+  el.classList.remove('done');el.querySelector('#sh_tx').textContent='Cancel';el.querySelector('#sh_own').textContent='';tradeOwn();
   const go=el.querySelector('#sh_go');go.textContent=side==='BUY'?'Buy':'Sell';go.style.background=side==='BUY'?'#3ddc84':'#ff7a70';go.style.color=side==='BUY'?'#06240f':'#2a0806';go.disabled=false;
   el.querySelector('#sh_qty').value='';el.querySelector('#sh_msg').style.display='none';tradeEst();el.classList.add('open');setTimeout(()=>el.querySelector('#sh_qty').focus(),250);}
+// what you hold of this stock and the cash left, so a sale or a size is not a guess
+async function tradeOwn(){const t=M2.t,el=sheetEl.querySelector('#sh_own');let d;try{d=await call('ptab',{});}catch(e){return;}
+  if(M2.t!==t||!d||d.error||d.signed===false)return;const x=(d.pos||[]).find(p=>p.t===t),n=x?x.sh:0;
+  el.innerHTML=`<span>You own ${nf(n,n%1?2:0)}. Cash left $${nf(d.cash,0)}.</span>${tside==='SELL'&&n>0?'<button type="button">All</button>':''}`;
+  const b=el.querySelector('button');if(b)b.onclick=()=>{sheetEl.querySelector('#sh_qty').value=n;tradeEst();};}
 function tradeEst(){const q=M2.q||{},n=parseFloat(sheetEl.querySelector('#sh_qty').value);sheetEl.querySelector('#sh_est').textContent=n>0&&q.last?'About $'+nf(n*q.last,2):'';}
 async function tradeGo(){const el=sheetEl.querySelector('#sh_trade'),msg=el.querySelector('#sh_msg'),n=parseFloat(el.querySelector('#sh_qty').value);const show=(m,ok)=>{msg.textContent=m;msg.style.display='block';msg.style.color=ok?'#3ddc84':'#ff7a70';};
+  if(el.classList.contains('done')){sheetClose();run('PAPER');return;}
   if(!(n>0)){show('Enter how many shares first.',false);return;}
   const go=el.querySelector('#sh_go');go.disabled=true;let d;try{d=await call('paper',{a:`${tside} ${M2.t} ${n}`});}catch(e){d={error:String(e)};}go.disabled=false;
   if(!d||d.error){show(String(d&&d.error||'That did not go through.').replace(/^\w+Error:\s*/,''),false);return;}
-  const m=(d.msg||(d.notes||[])[0]||'Order placed.');show(m,true);sheetLoad(M2.t,true);}
+  const m=(d.msg||(d.notes||[])[0]||'Order placed.');show(m,true);sheetLoad(M2.t,true);
+  if(/^(Done|Order \d)/.test(m)){el.classList.add('done');go.textContent='See my account';el.querySelector('#sh_tx').textContent='Close';}
+  if(document.getElementById('m2tr'))trade(null,true);}
 
 // ----- small action sheet (add a stock, post an idea, quick buy)
 let actEl=null,actCfg=null;
@@ -2669,7 +2728,7 @@ function install(){
     const rm=e.target.closest('[data-m2rm]');if(rm){e.stopPropagation();const t=rm.dataset.m2rm;call('wl',{a:'DEL '+t}).then(d=>{if(d&&d.error){toast(errMsg(d));return;}rm.closest('.m2row').remove();M2.wl=(M2.wl||[]).filter(x=>x!==t);toast(t+' removed');});return;}
     const lk=e.target.closest('[data-m2like]');if(lk){e.stopPropagation();if(lk.disabled)return;call('ideas',{a:'LIKE '+lk.dataset.m2like}).then(d=>{if(d&&d.error){toast(String(d.error).replace(/^\w+Error:\s*/,''));return;}const on=lk.classList.toggle('on'),sp=lk.querySelector('span');sp.textContent=Math.max(0,(parseInt(sp.textContent)||0)+(on?1:-1));});return;}
     const rp=e.target.closest('[data-m2rep]');if(rp){e.stopPropagation();call('ideas',{a:'REPORT '+rp.dataset.m2rep}).then(d=>toast(d&&d.error?String(d.error).replace(/^\w+Error:\s*/,''):'Reported. Thanks.'));return;}
-    const dl=e.target.closest('[data-m2del]');if(dl){e.stopPropagation();if(!confirm('Delete this idea? This cannot be undone.'))return;call('ideas',{a:'DEL '+dl.dataset.m2del}).then(d=>{if(d&&d.error){toast(errMsg(d));return;}dl.closest('.m2idea').remove();toast('Deleted');});return;}
+    const dl=e.target.closest('[data-m2del]');if(dl){e.stopPropagation();if(!confirm('Delete this idea? This cannot be undone.'))return;call('ideas',{a:'DEL '+dl.dataset.m2del}).then(d=>{if(d&&d.error){toast(errMsg(d));return;}dl.closest('.m2idea').remove();toast('Deleted');if(!document.querySelector('#views .m2idea'))comm('Ideas');});return;}
     const n=e.target.closest('body.m2 .pbody>.note:not(.warn)');if(n)n.classList.toggle('open');
     const m=document.getElementById('sh_menu');if(m&&!e.target.closest('#sh_dots'))m.classList.remove('open');},true);
   addEventListener('keydown',e=>{if(e.key==='Escape')sheetClose();});
