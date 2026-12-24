@@ -1734,7 +1734,8 @@ function setLook(v){LOOK=v;try{localStorage.setItem('rt_look',LOOK);}catch(_){}s
 $('look').onchange=e=>setLay(e.target.value);layDraw();
 function setPages(d){(d.funcs||[]).forEach(f=>FN[f.name]=f);Object.entries(d.aliases||{}).forEach(([k,v])=>{if(FN[v]&&!FN[k])FN[k]=Object.assign({},FN[v],{alias:true});});if(d.fast)FASTF=new Set(d.fast);
   if(window.RT_AI!==undefined)aiPages(window.RT_AI);
-  FN.LINK=FN.LINK||{name:'LINK',ticker:false,hid:true,desc:'Link your Discord account to this one.'};FN.DISCORD=FN.DISCORD||{name:'DISCORD',ticker:false,hid:true,desc:'Owner: Discord feed status and test posts.'};}
+  FN.LINK=FN.LINK||{name:'LINK',ticker:false,hid:true,desc:'Link your Discord account to this one.'};FN.DISCORD=FN.DISCORD||{name:'DISCORD',ticker:false,hid:true,desc:'Owner: Discord feed status and test posts.'};
+  FN.STATS=FN.STATS||{name:'STATS',ticker:false,hid:true,desc:'Owner: is everything working, and what people use.'};FN.STORE=FN.STORE||{name:'STORE',ticker:false,hid:true,desc:'Owner: the nightly price store.'};}
 // The AI reader's pages exist only for people the server says may see them (ai in /api/boot), so they are added here, not in the page list.
 function aiPages(a){window.RT_AI=a||null;delete FN.READ;delete FN.AIDESK;
   if(a&&a.read)FN.READ={name:'READ',ticker:true,desc:'Filing reader: the latest earnings, 10-Q and 10-K in plain words, every point linked to its sentence.'};

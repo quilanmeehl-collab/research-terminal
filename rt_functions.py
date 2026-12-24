@@ -10678,7 +10678,7 @@ def health_blocks():
     for name, v in src:
         down = v.get("bad", 0) > v.get("ok", 0)
         ok = f"last good answer {_since_words(now - v['ok'] if v.get('ok') else None)}"
-        add(name, f"failing since {_since_words(now - v['bad'])} ({v.get('why', '')}), {ok}" if down else ok, not down)
+        add(name, f"failing for {_since_words(now - v['bad']).replace(' ago', '')} ({v.get('why', '')}), {ok}" if down else ok, not down)
     m = {}
     if STORE_DB.exists():
         try:
