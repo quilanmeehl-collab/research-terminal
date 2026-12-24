@@ -39,7 +39,7 @@ def main():
                         S.F.forget_user(u["uid"])
                     except Exception:
                         pass
-            S._save_accounts(acc)
+            S._save_accounts(acc, fewer=len(gone))
             for u in gone:
                 S.forget_in_copies(u)
         print(f"Deleted {len(names)} account(s).")

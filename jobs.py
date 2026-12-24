@@ -43,6 +43,7 @@ def main():
                 F.loop_log("jobs", e)
             except Exception:
                 traceback.print_exc()
+        F.beat()  # the web server replaces this process when the sign of life gets old
         if os.getppid() != parent:  # the web worker that started us is gone; its replacement starts a new copy
             print("jobs: parent gone, exiting", flush=True)
             return

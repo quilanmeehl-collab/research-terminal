@@ -183,6 +183,7 @@ tr.hi td{background:rgba(255,80,70,.06)}tr.hi td:first-child{box-shadow:inset 3p
 .imp-l{background:rgba(240,200,60,.12);color:#d9b84a;border:1px solid rgba(240,200,60,.3)}.imp-s{background:rgba(120,170,255,.14);color:#8fb6ff;border:1px solid rgba(120,170,255,.35)}.imp-ok{background:rgba(61,220,132,.13);color:#3ddc84;border:1px solid rgba(61,220,132,.35)}
 body.paper .imp-h{color:#b3261e}body.paper .imp-m{color:#a55a00}body.paper .imp-l{color:#7a6400}body.paper .imp-s{color:#1f4fa8}body.paper .imp-ok{color:#0a7a40}
 .fresh{font-size:11px;color:var(--dim);margin-left:10px;white-space:nowrap;cursor:help}.fresh .dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px;vertical-align:1px;background:var(--dim)}
+#downl{position:fixed;left:50%;width:max-content;bottom:14px;transform:translateX(-50%);z-index:60;display:flex;align-items:center;gap:10px;max-width:min(620px,calc(100vw - 24px));box-sizing:border-box;padding:4px 6px 4px 16px;border-radius:18px;background:#20232f;color:#e9ecf4;font-size:13px;line-height:1.4;box-shadow:0 8px 30px rgba(0,0,0,.4)}#downl button{flex:none;min-width:44px;min-height:36px;padding:0 10px;border:0;border-radius:14px;background:rgba(255,255,255,.1);color:inherit;font:inherit;cursor:pointer}@media(max-width:820px){#downl{bottom:calc(92px + env(safe-area-inset-bottom));z-index:40}#downl button{min-height:44px}}
 .fresh.live .dot{background:var(--up);box-shadow:0 0 6px var(--up)}.fresh.live{color:var(--up)}.fresh.old .dot{background:var(--amber)}.fresh.stale{color:var(--dn)}.fresh.stale .dot{background:var(--dn)}
 .set h2{margin:22px 0 8px;font-size:16px;color:var(--amber)}.set h2:first-child{margin-top:4px}.set .row{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid var(--line)}
 @media (max-width:820px){input,select,textarea{font-size:16px!important}}.set .row>span:first-child{min-width:190px;color:var(--text)}.set select,.set input{background:var(--bg);border:1px solid var(--line);border-radius:8px;color:var(--text);font:inherit;padding:7px 10px}
@@ -784,7 +785,7 @@ async function live(f,draw,fresh){const had=fresh?null:keepGet(f);if(had)draw(ha
   if(d._old){await nap(AGAIN);try{const z=await call(f,{});if(z&&!z.error){keepSet(f,z);draw(z,false);}}catch(e){}}}
 // Two parts of the page asking the same thing at the same time share one request, and changing something drops the copies it makes wrong.
 function call(fn,body){body=body||{};const f=fn.toLowerCase();if(body.a)keepDrop(f);
-  const P=window.RT_PRE,pre=P&&P[f];if(pre&&!body.a&&!body.t&&!body.raw&&!body.h){delete P[f];return pre.then(d=>d&&!d.error?d:callNet(f,body));}
+  const P=window.RT_PRE,pre=P&&P[f];if(pre&&!body.a&&!body.t&&!body.raw&&!body.h){delete P[f];return pre.then(d=>{if(!d||d.error)return callNet(f,body);downSay(d);return d;});}
   if(f==='wl'&&body.a)return callNet(f,body).then(d=>{if(d&&!d.error&&d.quotes)keepSet('wl',d);return d;});
   if(body.a&&f!=='map'||!/^(quote|tape|today|home2|wl|mhub|cfeed|ptab|sheet|line|map|version|whatsnew)$/.test(f))return callNet(f,body);
   const k=f+JSON.stringify(body);let p=FLY.get(k);if(!p){p=callNet(f,body).finally(()=>FLY.delete(k));FLY.set(k,p);}return p;}
@@ -832,7 +833,14 @@ async function askDirect(fn,body){const once=mayChange(fn,body),now=Date.now();
 addEventListener('storage',e=>{if(e.key===null||e.key==='rt_in'&&!e.newValue){WAY.k='';WAY.end=0;}});
 addEventListener('pageshow',e=>{if(e.persisted){WAY.k='';WAY.end=0;}});
 addEventListener('online',()=>{WAY.rest=0;});   // it was the connection, not the address
-async function callNet(fn,body){
+// One plain line while a source is down: which one, and since when. It goes when a page brings fresh numbers again, or when somebody closes it.
+function downSay(d){if(!d||typeof d!=='object')return;let el=$('downl');const w=d._down||'';if(w)downSay.at=Date.now();else{if(el&&Date.now()-downSay.at>90000&&d._asof&&!d._stale&&!d._old&&Date.now()/1000-d._asof<120)el.remove();return;}
+  let no='';try{no=sessionStorage.getItem('rt_down');}catch(e){}if(no===w||el&&el._w===w)return;
+  if(!el){el=document.createElement('div');el.id='downl';el.setAttribute('role','status');el.innerHTML='<span></span><button aria-label="Close this line">Close</button>';document.body.appendChild(el);
+    el.lastChild.onclick=()=>{try{sessionStorage.setItem('rt_down',el._w);}catch(e){}el.remove();};}
+  el._w=w;el.firstChild.textContent=w+(/^Yahoo/.test(w)?' Prices are the last ones we have.':' What comes from there is the last copy we have.');}
+async function callNet(fn,body){const d=await callOut(fn,body);try{downSay(d);}catch(e){}return d;}
+async function callOut(fn,body){
   const once=!!WAY.u&&mayChange(fn,body);if(once)body={...body,_once:Math.random().toString(36).slice(2)+Date.now().toString(36)};
   if(WAY.u&&!WAY.k)await wayPass();
   if(WAY.k){const d=await askDirect(fn,body);if(d!==undefined)return d;}
@@ -851,7 +859,7 @@ function headerDraw(q){if(!q||q.error||q.t!==ctx)return;const kind_=ctxType;
   try{ctxType=q.type||ctxType;
     $('s_nm').textContent=q.name||ctx;$('s_tk').textContent=`${ctx}${q.exch?' · '+q.exch:''}${q.cur?' · '+q.cur:''}`;
     {const el=$('s_px'),nv=q.last==null?'':nf(q.last,2),ov=el.textContent;el.textContent=nv;if(ov&&nv&&ov!==nv&&el.dataset.t===ctx){const up=parseFloat(nv.replace(/,/g,''))>parseFloat(ov.replace(/,/g,''));el.classList.remove('pflash-up','pflash-dn');void el.offsetWidth;el.classList.add(up?'pflash-up':'pflash-dn');}el.dataset.t=ctx;}
-    $('s_ch').innerHTML=q.chg==null?'':`<span class="${q.chg>=0?'up':'dn'}">${q.chg>=0?'▲':'▼'} ${nf(Math.abs(q.abs),2)} (${nf(Math.abs(q.chg),2)}%)</span>`;
+    $('s_ch').innerHTML=q.chg==null?(q._stale&&q._asof?`<span style="color:var(--dim)">from ${whenNY(q._asof)}</span>`:''):`<span class="${q.chg>=0?'up':'dn'}">${q.chg>=0?'▲':'▼'} ${nf(Math.abs(q.abs),2)} (${nf(Math.abs(q.chg),2)}%)</span>`;
     if(q._sess)SESS=q._sess;headerExt(q);
   }catch(e){}
   if(kind_!==ctxType)tabsBar();}
@@ -982,7 +990,7 @@ async function load(p,how){if(window.d2Load&&d2Load(p,how))return;if(XPAGE[p.fn]
     if(d._old&&!how)again=AGAIN;}
   p.busy=false;p.el.style.opacity=1;
   if(quiet&&(!p.el.isConnected||d.error||d.redirect))return;
-  p.lastInd=d.ind||null;p.asof=d._asof||0;p.stale=!!d._stale;p.old=again>0;if(d._mkt!=null)MKT_OPEN=!!d._mkt;if(d._sess)setSess(d._sess);fresh(p);
+  p.lastInd=d.ind||null;p.asof=d._asof||0;p.stale=!!d._stale;p.down=d._down||'';p.old=again>0;if(d._mkt!=null)MKT_OPEN=!!d._mkt;if(d._sess)setSess(d._sess);fresh(p);
   if(again)p.again=setTimeout(()=>{if(p.el.isConnected&&V.includes(p)&&!document.hidden)load(p,'quiet');else p.old=false;},again);
   if(quiet&&(pagePatch(p,d)||p.el.querySelector('[data-touched]')||typingIn(p.el)))return;
   if(d.open_url&&/^https:\/\//.test(d.open_url)){const l=document.createElement('a');l.href=d.open_url;l.target='_blank';l.rel='noopener';document.body.appendChild(l);l.click();l.remove();}
@@ -1383,11 +1391,13 @@ async function headerExt(q){const sp=$('s_sess'),ex=$('s_ext');if(!sp||!ex)retur
   if(ext&&q.last)bits.push(`<span>${ext[0]} <b>${nf(ext[1],2)}</b> ${chgSpan((ext[1]/q.last-1)*100)} · ${etTime(ext[2])}</span>`);
   ex.innerHTML=bits.join('');
   if(SESS==='overnight'||SESS==='closed'||SESS==='pre'){const f=await nqNow();if(f&&f.chg!=null&&futOpen()&&ex.isConnected)ex.insertAdjacentHTML('beforeend',`<span class="nqf" data-run="NQ=F GP">Nasdaq futures now ${chgSpan(f.chg)}</span>`);}}
+// "10:42 am" today, "Dec 22" for another day, both in New York time
+function whenNY(ts){const d=new Date(ts*1000),o={timeZone:'America/New_York'},day=x=>x.toLocaleDateString('en-US',{...o,month:'short',day:'numeric'});return day(d)===day(new Date())?d.toLocaleTimeString('en-US',{...o,hour:'numeric',minute:'2-digit'}).toLowerCase():day(d);}
 function fresh(p){const el=p.el&&p.el.querySelector('.fresh');if(!el)return;if(!p.asof){el.style.display='none';return;}
   const s_=Math.max(0,Math.round(Date.now()/1000-p.asof)),age=s_<90?s_+'s ago':s_<5400?Math.round(s_/60)+' min ago':Math.round(s_/3600)+' h ago';
   const k=kindOf(p),stockOpen=MKT_OPEN==null?etOpen():MKT_OPEN;let cls='',txt='',tip='';
   if(p.old){el.className='fresh old';el.innerHTML='<span class="dot"></span>Updating';el.style.display='';el.title='Showing the last numbers while the new ones arrive.';return;}
-  if(p.stale){cls='stale';txt='Delayed: source not answering, showing data from '+age;}
+  if(p.stale){cls='stale';const w=whenNY(p.asof);txt='Numbers from '+w;tip=(p.down||'The source is not answering right now.')+' These numbers are from '+w+'.';}
   else if(k==='fut'){if(futOpen()){cls='old';txt='Delayed 10 to 15 min · updated '+age;tip='Free futures prices from Yahoo run about 10 to 15 minutes behind the exchange.';}else{txt='Futures closed · updated '+age;}}
   else if(k==='crypto'){cls=s_<180?'live':'old';txt=(s_<180?'Live':'Delayed')+' · '+age;tip='Crypto trades around the clock.';}
   else if(k==='fx'){if(fxOpen()){cls=s_<300?'live':'old';txt=(s_<300?'Live':'Delayed')+' · '+age;}else txt='Currency markets closed · updated '+age;}
@@ -1563,7 +1573,7 @@ function crawl(n){const el=$('crawl');if(!n||!n.length){el.style.display='none';
 $('strip').onclick=e=>{const q=e.target.closest('.q');if(q&&q.dataset.t)run(q.dataset.t+' GP');};
 ['scroll','touchmove'].forEach(ev=>addEventListener(ev,()=>{const g=document.getElementById('glpop');if(g&&g.style.display!=='none')g.style.display='none';},{capture:true,passive:true}));
 // how: 'open' = you just arrived, 'back' = you came back (last numbers at once, new ones a moment later); 'beat' = once a minute, one request for strip, headlines and header
-function tapeDraw(d){if(d._sess)setSess(d._sess);if(d._mkt!=null)MKT_OPEN=!!d._mkt;if(d.quotes){strip(d.quotes);if(window.m2Prices)window.m2Prices(d.quotes);}crawl(d.news);if(d.h)headerDraw(d.h);if(d.quotes)moodNow();}
+function tapeDraw(d){if(d._sess)setSess(d._sess);if(d._mkt!=null)MKT_OPEN=!!d._mkt;if(d.quotes){strip(d.quotes);if(window.m2Prices)window.m2Prices(d.quotes);}else if(!tapeKey)$('strip').innerHTML='<div class="q dim">No prices right now</div>';crawl(d.news);if(d.h)headerDraw(d.h);if(d.quotes)moodNow();}
 // A page left open stays right: whatever else is on screen and has become old comes along in the same answer.
 const ageOf=k=>MEM[k]?Date.now()-MEM[k].at:1e12;
 function alsoWant(){if(PREFS.autorefresh==='off')return '';const L=[...(window.d2Also?d2Also():[]),...(window.m2Also?m2Also():[])],r=document.querySelector('.today');
@@ -2435,7 +2445,7 @@ function sheetDraw(t,d,old){const body=sheetEl.querySelector('#sh_body');
   sheetEl.querySelector('.shcta').style.display=stock?'':'none';starPaint();
   let ext='';if(stock&&typeof SESS!=='undefined'&&SESS!=='open'){const e2=(SESS==='pre'&&q.pre&&q.pre_ts>(q.close_ts||0))?['Pre-market',q.pre]:(q.post&&q.post_ts>(q.close_ts||0))?['After hours',q.post]:null;
     if(e2&&q.last)ext=`<div class="ext">${e2[0]} ${nf(e2[1],2)} <span class="${cls(e2[1]-q.last)}">${sg((e2[1]/q.last-1)*100)}</span></div>`;}
-  let h=`<div class="shpx${old?' wasold':''}"><div class="big">${q.last==null?'':nf(q.last,2)}</div>${q.chg==null?'':`<div class="chg ${cls(q.chg)}">${q.abs==null?'':(q.chg>=0?'+':'\u2212')+nf(Math.abs(q.abs),2)+' '}(${sg(q.chg)}) today</div>`}${ext}</div>
+  let h=`<div class="shpx${old?' wasold':''}"><div class="big">${q.last==null?'':nf(q.last,2)}</div>${q.chg==null?'':`<div class="chg ${cls(q.chg)}">${q.abs==null?'':(q.chg>=0?'+':'\u2212')+nf(Math.abs(q.abs),2)+' '}(${sg(q.chg)}) today</div>`}${d._stale&&d._asof?`<div class="ext">Price from ${whenNY(d._asof)}</div>`:ext}</div>
    ${chartBox(t)}`;
   if((d.stats||[]).length)h+=`<div class="shstats${d.stats.length===4?' n4':''}">${d.stats.map(s=>`<div><small>${esc(s.l)}</small><b>${esc(s.v)}</b></div>`).join('')}</div>`;
   h+='<div class="shcards">';
