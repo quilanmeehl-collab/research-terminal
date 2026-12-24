@@ -9224,7 +9224,7 @@ def stats(t="", a="", **kw):
         errs = (ROOT / "logs" / "errors.log").read_text(encoding="utf-8").splitlines()[-25:][::-1]
     except Exception:
         errs = []
-    return {"title": "STATS", "sub": "usage", "notes": [f"Phone messages sent today: {ntfy_used()} of about {NTFY_DAY} that ntfy.sh takes in a day."], "blocks": [grid(table(days, [("date", "Day", "date"), ("users", "People", "num0"), ("calls", "Page loads", "num0"), ("top", "Most used", "text")], title="By day"),
+    return {"title": "STATS", "sub": "usage", "notes": [f"Phone messages sent today: {ntfy_used()} of about {ntfy_most()} that ntfy.sh takes in a day."], "blocks": [grid(table(days, [("date", "Day", "date"), ("users", "People", "num0"), ("calls", "Page loads", "num0"), ("top", "Most used", "text")], title="By day"),
                                                               table(pages, [("p", "Page", "text"), ("c", "Loads, last 60 days", "num0")], title="Most used pages")),
                                                          {"type": "text", "title": "Recent errors", "text": "\n".join(errs) or "No errors logged.", "mono": True}],
             "source": "Counts update every 25 page loads. Signed-in people only, no page content is recorded."}
@@ -9689,8 +9689,13 @@ def save_alerts(a):
     wjson(alerts_file(), a, indent=1)
 
 
-NTFY_DAY = int(os.environ.get("RT_NTFY_DAY", "").strip() or 250)  # what ntfy.sh takes from one address in a day. The one place for this number
 NTFY_EACH, NTFY_TESTS = 30, 3  # phone messages and test messages one person may cause in a day
+
+
+def ntfy_most():
+    """What ntfy.sh takes from one address in a day, all members together. The one place for this number (RT_NTFY_DAY in settings.txt changes it)."""
+    v = os.environ.get("RT_NTFY_DAY", "").strip()
+    return int(v) if v.isdigit() and int(v) else 250
 
 
 def ntfy_used():
@@ -9706,18 +9711,18 @@ def _ntfy_count():
         if d.get("day") != today:
             d = {"day": today, "n": 0}
         d["n"] += 1
-        tell = d["n"] >= NTFY_DAY * 0.8 and not d.get("told")
+        tell = d["n"] >= ntfy_most() * 0.8 and not d.get("told")
         if tell:
             d["told"] = 1
         wjson(DATA / "ntfy_day.json", d)
     if tell:
-        owner_push("Phone alerts are running out", f"{d['n']} of about {NTFY_DAY} messages a day are used. After that ntfy.sh may refuse alerts until tomorrow.")
+        owner_push("Phone alerts are running out", f"{d['n']} of about {ntfy_most()} messages a day are used. After that ntfy.sh may refuse alerts until tomorrow.")
 
 
 def ntfy_test_ok():
     if not hosted():
         return
-    if ntfy_used() >= NTFY_DAY * 0.8:
+    if ntfy_used() >= ntfy_most() * 0.8:
         raise ValueError("No more test messages today, so that real alerts still get through. Your alerts keep working.")
     if not a_day("ntfy_test", NTFY_TESTS):
         raise ValueError(f"You have sent {NTFY_TESTS} test messages today. Your alerts keep working, the next test is possible tomorrow.")
