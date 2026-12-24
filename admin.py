@@ -29,16 +29,19 @@ def main():
             print("Cancelled.")
             return
         with S.ACC_LOCK:
-            acc = S._accounts()
+            acc, gone = S._accounts(), []
             for n in names:
                 u = acc.pop(n, None)
                 if u:
+                    gone.append(u["uid"])
                     shutil.rmtree(S.ROOT / "data" / "users" / u["uid"], ignore_errors=True)
                     try:
                         S.F.forget_user(u["uid"])
                     except Exception:
                         pass
             S._save_accounts(acc)
+            for u in gone:
+                S.forget_in_copies(u)
         print(f"Deleted {len(names)} account(s).")
         return
     if len(sys.argv) >= 3 and sys.argv[1] == "reset":

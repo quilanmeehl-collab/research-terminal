@@ -171,6 +171,15 @@ TOO_LONG, SIGN_IN = {"error": "That is too much text to send at once."}, {"error
 SLOW_DOWN = {"error": "ValueError: Slow down a little. Too many requests in the last minute, try again shortly."}
 
 
+ONLY_US = {"error": "This only works from the site itself. Reload the page and try again."}
+
+
+def _from_elsewhere(request, path):
+    """Sent by a form or script on another website? Our own page always sends JSON, which other sites cannot do without asking first."""
+    return path != "/api/discord/interactions" and request.method == "POST" and (
+        not request.headers.get("content-type", "").lower().startswith("application/json") or request.headers.get("sec-fetch-site", "").lower() == "cross-site")
+
+
 def _is_direct(request, path):
     """Did this come the direct way? Our own page asks with plain text there (browsers then skip the extra OPTIONS request) and with JSON on the usual way."""
     return bool(DIRECT) and path.startswith("/api/fn/") and (
@@ -203,6 +212,8 @@ async def gate(request: Request, call_next):
         return await direct_gate(request, call_next, path)
     if request.method == "POST" and _too_long(request, path):
         return JSONResponse(TOO_LONG, status_code=413)
+    if _from_elsewhere(request, path):
+        return _guard(JSONResponse(ONLY_US, status_code=415))
     sess = read_session(request)
     fresh = None
     if sess is None and OPEN_LOGIN and request.method == "GET" and not path.startswith("/api/") and not path.startswith(OPEN_PATHS):
@@ -248,20 +259,26 @@ class CountBody:
 app.add_middleware(CountBody)
 
 
-WRITE_FNS = {"NOTE", "SUPPORT", "ALRT", "PORT", "WL", "FOLLOW", "STORE", "PAPER", "FILTER", "DISCORD", "LINK", "JOURNAL"}
-WRITE_WORDS = re.compile(r"\b(ADD|DEL|CLEAR|RESET|DROP|NEW|USE|TEST|DIGEST|FDEL|NAME|RUN|ON|OFF|BUY|SELL|CANCEL|CONFIRM|HIDE|POST|LIKE|SHARE|UNSHARE|COPY|ANSWER|REPORT|RESTORE|REMOVE|BAN|UNBAN|MILD|STAR|LB|MISSION)\b")
+# A shared link must only open pages, never change someone's data. The page it opens decides: one that can change something opens without the words behind it,
+# and where a word also only looks something up, that many words stay. linkCmd in static/index.html is the same rule.
+WRITE_FNS = {"NOTE", "SUPPORT", "ALRT", "PORT", "WL", "FOLLOW", "STORE", "PAPER", "FILTER", "DISCORD", "LINK", "JOURNAL", "AIDESK"}
+LINK_WORDS = {"IDEAS": 1, "LISTS": 1, "LEADERS": 1, "LEARN": 1, "SCREEN": 5}
+WRITE_WORDS = re.compile(r"\b(ADD|DEL|CLEAR|RESET|DROP|NEW|USE|TEST|DIGEST|FDEL|NAME|RUN|ON|OFF|BUY|SELL|CANCEL|CONFIRM|HIDE|SHOW|POST|LIKE|SHARE|UNSHARE|COPY|ANSWER|REPORT|RESTORE|REMOVE|BAN|UNBAN|ALLOW|MILD|STAR|LB|DAILY|COMMANDS|FILINGS|MISSION)\b")
 
 
 def safe_cmd(cmd):
-    """A shared link must only open pages, never change someone's data. Keep the safe part."""
-    out = []
+    """The part of a command that may stand in a link."""
+    out, alias = [], getattr(F, "FN_ALIAS", {})
     for part in str(cmd).split(";"):
-        tk = part.upper().split()
-        keep = []
-        for x in tk:
-            keep.append(x)
-            if x in WRITE_FNS:
+        keep, room = [], None
+        for x in part.upper().strip().lstrip("/ ").split():
+            if room == 0:
                 break
+            keep.append(x)
+            page = alias.get(x.lower(), x).upper()
+            if page in WRITE_FNS:
+                break
+            room = LINK_WORDS.get(page) if room is None else room - 1
         line = " ".join(keep)
         if line and not WRITE_WORDS.search(line):
             out.append(line)
@@ -390,11 +407,27 @@ def _check(secret, salt, stored):
     return hmac.compare_digest(calc, stored)
 
 
+class AccountsDown(Exception):
+    """The accounts file is there but cannot be read."""
+
+
+@app.exception_handler(AccountsDown)
+async def _accounts_down(request, e):
+    return JSONResponse({"error": "Accounts cannot be read right now. Nothing was changed. Try again in a few minutes."}, status_code=503)
+
+
 def _accounts():
+    """No file: no accounts yet. A file that cannot be read is something else: whoever saved after that would wipe everybody else."""
     try:
-        return json.loads(ACCOUNTS_FILE.read_text(encoding="utf-8"))
-    except Exception:
+        a = json.loads(ACCOUNTS_FILE.read_text(encoding="utf-8"))
+        if not isinstance(a, dict):
+            raise ValueError("not a list of accounts")
+        return a
+    except FileNotFoundError:
         return {}
+    except Exception as e:
+        F.loop_log("accounts file", RuntimeError(type(e).__name__))
+        raise AccountsDown() from None
 
 
 _SV = {"mtime": None, "map": {}}
@@ -407,17 +440,56 @@ def _sess_versions():
     except Exception:
         return {}
     if _SV["mtime"] != m:
-        _SV["map"] = {u["uid"]: int(u.get("sv", 0)) for u in _accounts().values() if isinstance(u, dict) and "uid" in u}
+        try:
+            acc = _accounts()
+        except AccountsDown:  # whoever is signed in stays signed in
+            return _SV["map"]
+        _SV["map"] = {u["uid"]: int(u.get("sv", 0)) for u in acc.values() if isinstance(u, dict) and "uid" in u}
         _SV["mtime"] = m
     return _SV["map"]
 
 
 def _save_accounts(a):
     ACCOUNTS_FILE.parent.mkdir(parents=True, exist_ok=True)
-    tmp = ACCOUNTS_FILE.with_suffix(".tmp")
-    tmp.write_text(json.dumps(a), encoding="utf-8")
-    os.replace(tmp, ACCOUNTS_FILE)
+    _keep_copy()
+    _write_accounts(ACCOUNTS_FILE, a)
     _SV["mtime"] = None
+
+
+def _write_accounts(f, a):
+    tmp = f.with_suffix(".tmp")
+    with open(tmp, "w", encoding="utf-8", opener=lambda p, flags: os.open(p, flags, 0o600)) as fh:
+        fh.write(json.dumps(a))
+        fh.flush()
+        os.fsync(fh.fileno())  # on the disk before it takes the old one's place, also when the power goes
+    os.replace(tmp, f)
+
+
+def _copies():
+    return sorted((ACCOUNTS_FILE.parent / "accounts_copies").glob("accounts-*.json"))
+
+
+def _keep_copy():
+    """Before the first change of a day: the file as it was, kept for a week."""
+    f = ACCOUNTS_FILE.parent / "accounts_copies" / f"accounts-{dt.date.today().isoformat()}.json"
+    try:
+        if ACCOUNTS_FILE.exists() and not f.exists():
+            f.parent.mkdir(mode=0o700, exist_ok=True)
+            _write_accounts(f, _accounts())
+            for old in _copies()[:-7]:
+                old.unlink()
+    except OSError as e:
+        F.loop_log("accounts copy", e)
+
+
+def forget_in_copies(uid):
+    """A deleted account is deleted from the copies too. Call with ACC_LOCK held."""
+    for f in _copies():
+        try:
+            a = json.loads(f.read_text(encoding="utf-8"))
+            _write_accounts(f, {k: v for k, v in a.items() if not (isinstance(v, dict) and v.get("uid") == uid)})
+        except Exception:
+            f.unlink(missing_ok=True)
 
 
 def _new_code():
@@ -671,6 +743,7 @@ async def account_action(action: str, request: Request):
                     return {"error": "Type DELETE to confirm."}, 400
                 del acc[name]
                 _save_accounts(acc)
+                forget_in_copies(uid)
                 try:
                     F.forget_user(uid)
                 except Exception:

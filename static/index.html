@@ -1499,8 +1499,13 @@ async function acctSection(){const box=$('s_acct');if(!box||!window.RT_HOSTED)re
   $('a_rc').onclick=()=>post('recovery',{});
   $('a_out').onclick=()=>post('signout_all',{});
   $('a_dels').onclick=()=>{if($('a_del').value.trim().toUpperCase()!=='DELETE'){m.textContent='Type DELETE in the box first. This cannot be undone.';return;}post('delete',{confirm:'DELETE'});};}
-const WRITE_FNS=['NOTE','SUPPORT','ALRT','PORT','WL','FOLLOW','STORE','PAPER','FILTER','DISCORD','LINK','JOURNAL'];
-function safeCmd(c){const tk=String(c||'').trim().toUpperCase().split(/\s+/).filter(Boolean);const i=tk.findIndex(x=>WRITE_FNS.includes(x));const keep=i>=0?tk.slice(0,i+1):tk;const l=keep.join(' ');return /\b(ADD|DEL|CLEAR|RESET|DROP|NEW|USE|TEST|DIGEST|FDEL|NAME|RUN|ON|OFF|BUY|SELL|CANCEL|CONFIRM|HIDE|POST|LIKE|SHARE|UNSHARE|COPY|ANSWER|REPORT|RESTORE|REMOVE|BAN|UNBAN|MILD|STAR|LB|MISSION)\b/.test(l)?'':l;}
+// A link only opens pages, it never changes anything. What decides is the page it opens, not how it is written: a page that can change something opens without
+// the words behind it, the ones where a word also only looks something up keep that one word. The server has the same rule (safe_cmd in server.py).
+const WRITE_FNS=['NOTE','SUPPORT','ALRT','PORT','WL','FOLLOW','STORE','PAPER','FILTER','DISCORD','LINK','JOURNAL','AIDESK'],LINK_WORDS={IDEAS:1,LISTS:1,LEADERS:1,LEARN:1,SCREEN:5};
+function linkCmd(c){let tk=String(c||'').trim().replace(/^[\s\/]+/,'').split(/\s+/).filter(Boolean);const fnOf=x=>(FN[x.toUpperCase()]||{}).name||x.toUpperCase(),i=tk.findIndex(x=>WRITE_FNS.includes(fnOf(x)));if(i>=0)tk=tk.slice(0,i+1);
+  const k=tk.findIndex(x=>LINK_WORDS[fnOf(x)]);if(k>=0)tk=tk.slice(0,k+1+LINK_WORDS[fnOf(tk[k])]);const l=tk.join(' ');
+  return /\b(ADD|DEL|CLEAR|RESET|DROP|NEW|USE|TEST|DIGEST|FDEL|NAME|RUN|ON|OFF|BUY|SELL|CANCEL|CONFIRM|HIDE|SHOW|POST|LIKE|SHARE|UNSHARE|COPY|ANSWER|REPORT|RESTORE|REMOVE|BAN|UNBAN|ALLOW|MILD|STAR|LB|DAILY|COMMANDS|FILINGS|MISSION)\b/.test(l.toUpperCase())?'':l;}
+const safeCmd=c=>linkCmd(c).toUpperCase();
 const PAL_KW={MKT:'indexes s&p nasdaq dow today',SCR:'gainers losers ideas',SCREEN:'filter growth margin',IBUY:'insiders ceo buying',ROT:'sectors rrg',BREADTH:'advancers decliners 50 day health',UVOL:'volume spike active',SQZ:'short interest fails to deliver',ECO:'gdp inflation cpi jobs unemployment',YCRV:'yield curve treasury bonds',FED:'interest rate cut hike fomc',ODDS:'kalshi polymarket predictions',COT:'futures cftc',WIRE:'press releases sec fed',PORT:'holdings positions report card',WL:'watchlist list',ALRT:'price alert notify phone',CAL:'earnings calendar events',FEED:'sec filings 8-k',COMP:'compare performance',RISK:'position size stop',OPT:'black scholes greeks',BOND:'yield price',GP:'chart price',FA:'income statement balance sheet cash flow',DCF:'valuation fair value',GEX:'gamma dealers',FLOW:'options flow',ERN:'earnings beats eps',SETTINGS:'theme look account password beginner',FOLLOW:'twitter x bluesky kobeissi',FUNDS:'13f hedge funds buffett berkshire burry ackman whales',IPO:'new listings lockup lock-up s-1',DIVCAL:'dividends ex-dividend income yield',TSY:'national debt deficit treasury interest tga',FX:'currencies forex dollar euro yen exchange rate convert',ENERGY:'oil gas gasoline crude inventories eia',SCORE:'scorecard health quality checks',DIV:'dividend safety payout yield',OWN:'who owns hedge funds 13f',DIFF:'10-k risk factors changes',ETF:'fund holdings overlap inside'};
 function palItems(){const out=[];let grp='';NAV_ALL.forEach(x=>{if(!x[1]){grp=x[0];return;}if(x[0]==='PAGES')return;out.push({c:x[0],n:x[1],g:grp,run:x[0]});});
   const t=ctx&&/^[A-Z0-9.^=&\/-]{1,20}$/.test(ctx)?ctx:'';EQ.concat(eqMore()).forEach(([c,n])=>out.push({c,n:t?`${n} for ${t}`:n+' (a stock)',g:'Stock pages',run:t?`${t} ${c}`:'',need:!t,fn:c}));return out;}
@@ -1715,8 +1720,8 @@ function bootNews(b){window.RT_NOW=b;if(window.RT_HOSTED)try{localStorage.setIte
   navRebuild();{const k=keepGet('tape');if(k)tapeDraw({...k.d,h:null,_sess:null,_mkt:null});}
   const q=new URLSearchParams(location.search).get('q');
   let ws=null;try{ws=JSON.parse(localStorage.getItem('rt_ws3')||'null');}catch(e){}
-  if(q){const parts=q.split(';').slice(0,2).map(c=>[c,safeCmd(c)]);if(parts.length>1&&!(window.D2ON&&D2ON())){split=true;views.classList.add('split');}parts.forEach(([c,sc])=>{if(sc===c.trim().toUpperCase().replace(/\s+/g,' '))run(c);else{if(sc)run(sc);if(!/^\s*(LINK|DISCORD)\b/i.test(c))cmd.value=c.slice(0,120);}});history.replaceState(null,'',location.pathname);}
-  else if(PREFS.start&&PREFS.start!=='last'){if(PREFS.start==='HOME')home();else run(PREFS.start);}
+  if(q){const parts=q.split(';').slice(0,2).map(linkCmd);if(parts.length>1&&!(window.D2ON&&D2ON())){split=true;views.classList.add('split');}parts.forEach(c=>{if(c)run(c);});if(!V.length&&!parts.some(Boolean))home();history.replaceState(null,'',location.pathname);}
+  else if(PREFS.start&&PREFS.start!=='last'){if(PREFS.start==='HOME')home();else run(linkCmd(PREFS.start)||'HOME');}
   else if(ws&&ws.views&&ws.views.length){ctxType=ws.ctxType||'';if(ws.ctx)setCtx(ws.ctx);const d2=window.D2ON&&D2ON();if(ws.split&&ws.views.length===2&&!d2){split=true;views.classList.add('split');}
     (d2?ws.views.slice(-1):ws.views).forEach(p=>{if(FN[p.fn])open(p.fn,p.t,p.a,p.params);});}
   else home();
