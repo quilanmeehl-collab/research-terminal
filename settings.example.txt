@@ -39,6 +39,9 @@ RT_ADMIN=
 # Optional: requests per minute allowed per person (default 90).
 RT_RATE_PER_MIN=
 
+# The site tells browsers what its pages may load (a content security policy). If a page misses something after an update, RT_CSP=off turns that off.
+RT_CSP=
+
 # Discord bot (optional). Daily post: DISCORD_FEED_WEBHOOK (or DISCORD_BOT_TOKEN + DISCORD_FEED_CHANNEL); several separated by commas.
 # DISCORD_HOT_LIKES = likes an idea needs before the bot shares it (default 3).
 # Slash commands (/leaderboard /rank /ideas /link): DISCORD_PUBLIC_KEY (Developer Portal > General Information),

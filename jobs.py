@@ -10,6 +10,7 @@ import time
 import pathlib
 import traceback
 
+os.umask(0o077)  # its files are for this user only, like the web server's
 ROOT = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 (ROOT / "data").mkdir(exist_ok=True)

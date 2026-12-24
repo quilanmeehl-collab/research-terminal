@@ -653,7 +653,6 @@ const GLOSS=[
 [/^revenue|^sales$|revenue \(TTM\)/i,'Money the company took in from customers before any costs.'],
 ];
 function glossFor(label){for(const [re,t] of GLOSS)if(re.test(label))return t;return '';}
-function xLoad(){if(window.twttr&&twttr.widgets){twttr.widgets.load();return;}if(document.getElementById('xwjs'))return;const sc=document.createElement('script');sc.id='xwjs';sc.async=true;sc.src='https://platform.twitter.com/widgets.js';document.head.appendChild(sc);}
 // One trace as the chart library wants it (used to draw it and to update it in place)
 function lwData(t){const cols=(t.marker||{}).color;
   if(t.type==='candlestick')return t.x.map((x,i)=>t.close[i]==null?{time:lwTime(x)}:{time:lwTime(x),open:t.open[i],high:t.high[i],low:t.low[i],close:t.close[i]});
@@ -737,7 +736,8 @@ function renderBlock(b,charts){
   if(b.type==='embed'){const lt=PAPER?'light':'dark',ok=(b.items||[]).filter(x=>String(x.src).startsWith('https://embed.polymarket.com/')),fr=(x,u,h)=>`<iframe title="${esc(x.title||'')}" src="${esc(String(u).replace('theme=dark','theme='+lt))}" height="${h}" scrolling="no" loading="lazy" referrerpolicy="no-referrer"></iframe>`;if(!ok.length)return '';
     return `<div class="pmg"><div class="pmh"><h3>${esc(b.title||'')}</h3>${b.sub?`<span>${esc(b.sub)}</span>`:''}${ok.some(x=>x.big)?'<button class="mini" data-pmbig="1">Show charts</button>':''}</div><div class="pmr">${ok.map(x=>`<figure class="pmc" data-big="${esc(x.big||'')}" data-src="${esc(x.src)}"><figcaption title="${esc(x.title||'')}">${esc(x.title||'')}</figcaption>${fr(x,x.src,x.big?108:300)}</figure>`).join('')}</div></div>`;}
   if(b.type==='xembed'){if(!b.handles.length)return '<div class="note">You are not following anyone yet. Add an account below.</div>';
-    setTimeout(xLoad,50);return `<div class="xgrid">${b.handles.map(h=>`<div class="xcol"><div class="xh"><b>@${esc(h)}</b><a href="https://x.com/${encodeURIComponent(h)}" target="_blank" rel="noopener">Open on X</a></div><a class="twitter-timeline" data-theme="${PAPER?'light':'dark'}" data-height="560" data-dnt="true" data-chrome="noheader nofooter transparent" href="https://twitter.com/${encodeURIComponent(h)}?ref_src=twsrc%5Etfw">Loading posts from @${esc(h)}...</a></div>`).join('')}</div>`;}
+    // X's own script would run as whoever is signed in here, so it gets a page to itself at the server's other address. Without one there is only the link.
+    const at=WAY.u&&!(WAY.rest>Date.now())?WAY.u:'';return `<div class="xgrid">${b.handles.map(h=>`<div class="xcol"><div class="xh"><b>@${esc(h)}</b><a href="https://x.com/${encodeURIComponent(h)}" target="_blank" rel="noopener">Open on X</a></div>${at&&/^\w{1,15}$/.test(h)?`<iframe src="${esc(at)}/embed/x?u=${encodeURIComponent(h)}&t=${PAPER?'light':'dark'}" title="Posts of @${esc(h)} on X" sandbox="allow-scripts allow-same-origin allow-popups" loading="lazy" referrerpolicy="no-referrer" style="display:block;width:100%;height:560px;border:0"></iframe>`:''}</div>`).join('')}</div>`;}
   if(b.type==='links')return title+b.items.map(i=>`<div class="lnk"><a href="${/^https?:\/\//i.test(i.url||'')?esc(i.url):'#'}" target="_blank" rel="noopener">${esc(i.title)}</a><div class="m">${esc(i.meta||'')}</div>${i.text?`<div class="x">${esc(i.text)}</div>`:''}</div>`).join('');
   if(b.type==='form')return `<form class="form" data-cmd="${esc(b.cmd)}">${b.fields.map(f=>`<label>${esc(f.label)}<input name="${esc(f.k)}" value="${esc(f.v||'')}" autocomplete="off"></label>`).join('')}<button class="btn${/^buy\b/i.test(b.button||"")?" buy":/^sell\b/i.test(b.button||"")?" sell":/\b(BUY)\b/i.test(b.cmd||"")&&!/SELL/i.test(b.cmd||"")?" buy":/\bSELL\b/i.test(b.cmd||"")?" sell":""}" type="submit">${esc(b.button||'Go')}</button></form>`;
   if(b.type==='table'){
@@ -1478,7 +1478,7 @@ function settings(){if(V.length===1&&V[0].fn==='SETTINGS')return;window.__prevVi
 async function acctSection(){const box=$('s_acct');if(!box||!window.RT_HOSTED)return;let a={};try{a=await (await fetch('/auth/account')).json();}catch(e){return;}
   if(a.mode!=='local'||!a.username){box.innerHTML='';return;}
   box.innerHTML=`<h2>Account</h2>
-  <div class="row"><span>Signed in as</span><b>${esc(a.username)}</b><span class="dim">since ${esc(a.created||'')}</span><a class="tab" href="/auth/logout" style="text-decoration:none">Sign out</a></div>
+  <div class="row"><span>Signed in as</span><b>${esc(a.username)}</b><span class="dim">since ${esc(a.created||'')}</span><a class="tab" href="/auth/logout" style="text-decoration:none">Sign out</a><span class="dim">On a computer that is not yours, also tap Sign out everywhere else, before you go.</span></div>
   <div class="row"><span>Current password</span><input id="a_pw" type="password" autocomplete="current-password" placeholder="Needed for the changes below"></div>
   <div class="row"><span>Email for password resets</span><input id="a_em" type="email" placeholder="${esc(a.email||'you@example.com')}"><button class="btn" id="a_ems">${a.email?'Change':'Save'} email</button>${a.email?'<span class="tab" id="a_emx">Remove</span>':''}<span class="dim">${a.email_reset?'Only used to email you a reset link.':'Email reset is not switched on for this site yet, but you can save one now.'}</span></div>
   <div class="row"><span>New password</span><input id="a_new" type="password" autocomplete="new-password" placeholder="8+ characters"><button class="btn" id="a_pws">Change password</button></div>
@@ -1559,7 +1559,7 @@ function strip(q){const el=$('strip');if(!q.length){el.innerHTML='<div class="q 
 function ago(w){if(!w)return '';const m=Math.round((Date.now()-new Date(w+(/[zZ]|[+-]\d\d:?\d\d$/.test(w)?'':'Z')).getTime())/60000);if(isNaN(m)||m<0)return '';return m<60?m+'m ago':m<1440?Math.round(m/60)+'h ago':Math.round(m/1440)+'d ago';}
 function crawl(n){const el=$('crawl');if(!n||!n.length){el.style.display='none';return;}el.style.display='';
   const key=n.map(x=>x.title).join('|');if(key===newsKey)return;newsKey=key;
-  roll(el,n.map(x=>`<div class="q"><span class="tg${x.tag==='MACRO'?' m':''}"${x.tag==='MACRO'?'':` data-run="${esc(x.tag)} N"`}>${esc(x.tag)}</span><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title)}</a><span class="ago">${ago(x.when)}</span></div>`).join(''),45);}
+  roll(el,n.map(x=>`<div class="q"><span class="tg${x.tag==='MACRO'?' m':''}"${x.tag==='MACRO'?'':` data-run="${esc(x.tag)} N"`}>${esc(x.tag)}</span><a href="${/^https?:\/\//i.test(x.url||'')?esc(x.url):'#'}" target="_blank" rel="noopener">${esc(x.title)}</a><span class="ago">${ago(x.when)}</span></div>`).join(''),45);}
 $('strip').onclick=e=>{const q=e.target.closest('.q');if(q&&q.dataset.t)run(q.dataset.t+' GP');};
 ['scroll','touchmove'].forEach(ev=>addEventListener(ev,()=>{const g=document.getElementById('glpop');if(g&&g.style.display!=='none')g.style.display='none';},{capture:true,passive:true}));
 // how: 'open' = you just arrived, 'back' = you came back (last numbers at once, new ones a moment later); 'beat' = once a minute, one request for strip, headlines and header
@@ -1587,7 +1587,7 @@ document.addEventListener('click',e=>{
   const tr=e.target.closest('tr.click');if(tr&&!e.target.closest('a,.mini'))run(tr.dataset.cmd);
   if(!e.target.closest('.search'))sug.style.display='none';});
 const TB={};
-function csv(id){const b=TB[id];if(!b)return;const q=v=>{if(v==null)return '';v=String(v);if(/\|/.test(v)&&/^[^|]*\|[A-Z0-9 =^.-]+$/.test(v))v=v.split('|')[0];return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;};
+function csv(id){const b=TB[id];if(!b)return;const q=v=>{if(v==null)return '';v=String(v);if(/\|/.test(v)&&/^[^|]*\|[A-Z0-9 =^.-]+$/.test(v))v=v.split('|')[0];if(/^\s*[=+\-@\t\r]/.test(v)&&isNaN(+v))v="'"+v;return /[",\r\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;};
   const cols=b.cols.filter(c=>c.fmt!=='cmdbtn'&&c.fmt!=='link');const out=[cols.map(c=>q(c.label||c.k)).join(',')].concat(b.rows.map(r=>cols.map(c=>q(typeof r[c.k]==='number'?Math.round(r[c.k]*10000)/10000:r[c.k])).join(',')));
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([out.join('\n')],{type:'text/csv'}));a.download=((b.title||'table').replace(/[^A-Za-z0-9]+/g,'_').slice(0,40)||'table')+'.csv';document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},500);}
 function showNew(rel,ver){const ph=i=>/phone/i.test(i.title+i.text)?0:1,its=IW<=820?[...rel.items].sort((a,b)=>ph(a)-ph(b)):rel.items;   // on a phone, what changed on phones comes first

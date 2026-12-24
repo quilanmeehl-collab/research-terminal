@@ -2,9 +2,10 @@
 Personal install: run start_terminal.bat, then open http://127.0.0.1:8765
 Hosted for many users: set RT_MODE=hosted in settings.txt (see HOSTING.md). Each signed-in user gets their own data folder.
 """
-import importlib, threading, time, math, datetime as dt, pathlib, traceback
+import asyncio, contextlib, importlib, threading, time, math, datetime as dt, pathlib, traceback
 import os, re, gzip, json, hmac, hashlib, base64, secrets, collections
 from urllib.parse import urlencode
+os.umask(0o077)  # what this program writes is for its own user only: accounts, sign-in key, members' folders
 import pandas as pd
 import requests
 from fastapi import FastAPI, Request
@@ -18,7 +19,7 @@ import rt_functions as F
 
 ROOT = pathlib.Path(__file__).resolve().parent
 rt_config.load_env()
-app = FastAPI(title="Research Terminal")
+app = FastAPI(title="Research Terminal", docs_url=None, redoc_url=None, openapi_url=None)
 
 # ------------------------------------------------------------------ hosted mode: sign-in, sessions, per-user limits
 HOSTED = os.environ.get("RT_MODE", "").strip().lower() == "hosted"
@@ -125,11 +126,34 @@ def allow(uid, limit=None, window=60):
     return True
 
 
+# How much one person may have running at the same time in this worker. What comes on top waits outside the threads, so it holds up nobody else.
+# Measured in the browser: the first visit and a desk with six panels run four at once, a stock two. A second tab on top only queues for a moment.
+AT_ONCE, IN_LINE = int(os.environ.get("RT_AT_ONCE", "").strip() or 6), 60
+LANES = {}
+
+
+@contextlib.asynccontextmanager
+async def _lane(uid):
+    """Gives False when that person's line is too long. Used on the event loop only, so it needs no lock."""
+    lane = LANES.setdefault(uid, [asyncio.Semaphore(AT_ONCE), 0])
+    if lane[1] >= AT_ONCE + IN_LINE:
+        yield False
+        return
+    lane[1] += 1
+    try:
+        async with lane[0]:
+            yield True
+    finally:
+        lane[1] -= 1
+        if not lane[1]:
+            LANES.pop(uid, None)
+
+
 def _too_fast(sess, ip):
     return not allow(sess["u"]) or (OPEN_LOGIN and not allow("ip:" + ip[:60], RATE * 3))
 
 
-def signed_in(uid, name, v=0):
+def signed_in(uid, name, v=0, device=""):
     d = ROOT / "data" / "users" / uid
     d.mkdir(parents=True, exist_ok=True)
     f = d / "profile.json"
@@ -142,11 +166,13 @@ def signed_in(uid, name, v=0):
     prof.update({"name": name, "last_login": dt.datetime.now().isoformat(timespec="seconds")})
     f.write_text(json.dumps(prof), encoding="utf-8")
     r = RedirectResponse("/", status_code=303)
+    if device:
+        r.set_cookie(DEVICE, device, max_age=365 * 86400, path="/auth/", httponly=True, samesite="lax", secure=PUBLIC_URL.startswith("https"))
     r.set_cookie(COOKIE, make_session(uid, name, v), max_age=MAX_AGE, httponly=True, samesite="lax", secure=PUBLIC_URL.startswith("https"))
     return r
 
 
-OPEN_PATHS = ("/login", "/auth/", "/manifest.json", "/icon-", "/apple-touch-icon", "/favicon", "/d2.js", "/d2.css", "/x/", "/inter.woff2", "/api/discord/interactions")
+OPEN_PATHS = ("/login", "/auth/", "/manifest.json", "/icon-", "/apple-touch-icon", "/favicon", "/d2.js", "/d2.css", "/x/", "/inter.woff2", "/api/discord/interactions", "/embed/x")
 
 
 def _body_limit(path):
@@ -160,10 +186,22 @@ def _too_long(request, path):
         return False
 
 
-def _guard(resp):
+# What a page of this site may load, and from where. Everything else is refused by the browser, also when something slipped into a page. RT_CSP=off turns it off.
+CSP = "" if not HOSTED or os.environ.get("RT_CSP", "").strip().lower() == "off" else "; ".join((
+    "default-src 'self'", "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net", "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:", "font-src 'self' data:",
+    f"connect-src 'self' {DIRECT} {_origin(SUPA_URL)}".rstrip(), f"frame-src 'self' https://embed.polymarket.com {DIRECT}".rstrip(),
+    "object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'self'"))
+
+
+def _guard(resp, path=""):
+    if path.startswith(("/api/", "/auth/")):
+        resp.headers.setdefault("Cache-Control", "no-store")
+    if CSP and resp.headers.get("content-type", "").startswith("text/html"):
+        resp.headers.setdefault("Content-Security-Policy", CSP)
     resp.headers.setdefault("X-Content-Type-Options", "nosniff")
     resp.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-    resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    if not path.startswith("/embed/"):  # made to be shown on the site while it lives at the server's own address. Its policy says by whom
+        resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
     return resp
 
 
@@ -232,7 +270,7 @@ async def gate(request: Request, call_next):
             return JSONResponse(SLOW_DOWN)
     elif sess and path.startswith(("/api/prefs", "/api/boot", "/api/export", "/auth/account")) and not allow("x:" + sess["u"], 40):
         return JSONResponse({"error": "Slow down a little and try again in a minute."}, status_code=429)
-    resp = _guard(await call_next(request))
+    resp = _guard(await call_next(request), path)
     if fresh:
         resp.set_cookie(COOKIE, make_session(fresh, ""), max_age=MAX_AGE, httponly=True, samesite="lax", secure=PUBLIC_URL.startswith("https"))
     return resp
@@ -244,7 +282,7 @@ class CountBody:
         self.app = app
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http" or not DIRECT:
+        if scope["type"] != "http":
             return await self.app(scope, receive, send)
         left = _body_limit(scope["path"])
 
@@ -529,11 +567,12 @@ async def auth_local(action: str, request: Request):
     ip = _client_ip(request)
     # With DIRECT_URL this server's own address is easy to find. Whoever talks to it straight can write any address into the Vercel header _client_ip
     # reads, so those are counted by the address they really come from too. Ten times as many, because many people share one of Vercel's.
-    if DIRECT and not allow("peer:" + _peer(request), AUTH_PER_IP * 10):
+    peer = _peer(request)
+    if not allow("peer:" + peer, AUTH_PER_IP * 10):
         return JSONResponse({"error": "Too many tries. Wait a minute and try again."}, status_code=429)
     if action == "forgot":
         return await forgot_password(d, ip)
-    if not allow("auth:" + ip, AUTH_PER_IP) or not allow("authu:" + name[:20], 12):
+    if not allow("auth:" + ip, AUTH_PER_IP) or (action != "signin" and not allow(f"authu:{action[:9]}:{name[:20]}:{ip}", 12)):
         return JSONResponse({"error": "Too many tries. Wait a minute and try again."}, status_code=429)
     if not re.fullmatch(r"[a-z0-9_]{3,20}", name):
         return JSONResponse({"error": "Username: 3 to 20 letters, numbers or underscores."}, status_code=400)
@@ -544,12 +583,23 @@ async def auth_local(action: str, request: Request):
         if action == "signin":
             with ACC_LOCK:
                 u = _accounts().get(name)
-            if not u or not _check(pw, u["salt"], u["pw"]):
+            known = bool(u) and hmac.compare_digest(request.cookies.get(DEVICE, ""), _device(u["uid"]))
+            per = f"wrong:{name}:" + ("device" if known else ip)  # only wrong tries count, and those of a stranger never against the owner's own devices
+            if _used(per, 60) >= 12 or (not known and _used("wrong:" + name, 86400) >= WRONG_A_DAY):
+                return {"error": "Too many wrong passwords for this name. Wait a while, sign in on a device you have used before, or tap Forgot password."}, 429
+            if not _check(pw, *((u["salt"], u["pw"]) if u else NOBODY)) or not u:  # a name that does not exist takes as long as a wrong password
+                allow(per, 12)
+                allow("wrong:" + name, WRONG_A_DAY, 86400)
                 return {"error": "Wrong username or password."}, 401
             return {"ok": True, "uid": u["uid"], "v": int(u.get("sv", 0))}, 200
         if action == "signup":  # slow password hashing happens before taking the shared lock
-            if name in _accounts():
+            acc = _accounts()
+            if name in acc:
                 return {"error": "That username is taken."}, 409
+            if len(acc) >= MAX_ACCOUNTS:
+                return {"error": "The terminal is full right now. Ask in the Discord when new spots open."}, 403
+            if not allow("signup:" + ip, SIGNUPS_PER_IP, 3600) or not allow("signup-peer:" + peer, SIGNUPS_PER_PEER, 3600) or not allow("signup:all", SIGNUPS_PER_HOUR, 3600):
+                return {"error": "Too many new accounts right now. Try again in a little while."}, 429
             code, salt = _new_code(), secrets.token_hex(16)
             pre = {"uid": "u" + secrets.token_hex(10), "salt": salt, "pw": _hash(pw, salt), "rc": _hash(_norm_code(code), salt)}
         with ACC_LOCK:
@@ -560,16 +610,10 @@ async def auth_local(action: str, request: Request):
                     return {"error": "That username is taken."}, 409
                 if len(acc) >= MAX_ACCOUNTS:
                     return {"error": "The terminal is full right now. Ask in the Discord when new spots open."}, 403
-                if not allow("signup:" + ip, SIGNUPS_PER_IP, 3600) or not allow("signup:all", SIGNUPS_PER_HOUR, 3600):
-                    return {"error": "Too many new accounts right now. Try again in a little while."}, 429
                 u = {**pre, "created": dt.datetime.now().isoformat(timespec="seconds")}
                 acc[name] = u
                 _save_accounts(acc)
                 return {"ok": True, "uid": u["uid"], "code": code}, 200
-            if action == "signin":
-                if not u or not _check(pw, u["salt"], u["pw"]):
-                    return {"error": "Wrong username or password."}, 401
-                return {"ok": True, "uid": u["uid"], "v": int(u.get("sv", 0))}, 200
             if action == "reset":
                 if not u or not _check(_norm_code(d.get("code", "")), u["salt"], u["rc"]):
                     return {"error": "That username and recovery code do not match."}, 401
@@ -589,7 +633,7 @@ async def auth_local(action: str, request: Request):
     out, status = await run_in_threadpool(work)
     if not out.get("ok"):
         return JSONResponse(out, status_code=status)
-    r = signed_in(out["uid"], name, out.get("v", 0))
+    r = signed_in(out["uid"], name, out.get("v", 0), _device(out["uid"]))
     r.status_code = 200
     r.body = json.dumps({"ok": True, "code": out.get("code")}).encode()
     r.headers["content-type"] = "application/json"
@@ -599,9 +643,25 @@ async def auth_local(action: str, request: Request):
     return r
 
 
+WRONG_A_DAY = 100  # wrong passwords for one name in a day, after which only devices that have signed in to it before may go on
+NOBODY = ("00" * 16, "scrypt$" + "0" * 64)
+DEVICE = "rt_k"
+
+
+def _device(uid):
+    """Marks a browser that has signed in to this account before. It opens nothing, it only keeps strangers' wrong tries from locking its owner out."""
+    return hmac.new(_key(), b"device:" + uid.encode(), hashlib.sha256).hexdigest()[:32]
+
+
+def _used(key, window):
+    now = time.time()
+    return sum(1 for t in tuple(HITS.get(key, ())) if now - t <= window)
+
+
 MAX_ACCOUNTS = int(os.environ.get("RT_MAX_ACCOUNTS", "10000") or 10000)
 SIGNUPS_PER_HOUR = int(os.environ.get("RT_SIGNUPS_PER_HOUR", "1000") or 1000)
 SIGNUPS_PER_IP = int(os.environ.get("RT_SIGNUPS_PER_IP", "60") or 60)  # per hour; phone carriers share one address across many people
+SIGNUPS_PER_PEER = int(os.environ.get("RT_SIGNUPS_PER_PEER", "300") or 300)  # per hour, by the address the server itself sees. Below SIGNUPS_PER_HOUR, so nobody alone can close the door
 AUTH_PER_IP = int(os.environ.get("RT_AUTH_PER_IP", "120") or 120)  # sign-in and sign-up tries per minute per address (per-username guessing stays at 12)
 RESEND_KEY = os.environ.get("RESEND_API_KEY", "").strip()
 RESEND_FROM = os.environ.get("RESEND_FROM", "").strip()
@@ -761,6 +821,7 @@ async def account_action(action: str, request: Request):
         resp.set_cookie(COOKIE, make_session(rel[1], rel[0], rel[2]), max_age=MAX_AGE, httponly=True, samesite="lax", secure=PUBLIC_URL.startswith("https"))
     if out.get("deleted"):
         resp.delete_cookie(COOKIE)
+        resp.delete_cookie(DEVICE, path="/auth/")
     return resp
 
 
@@ -830,8 +891,22 @@ async def share_discord(request: Request):
     if not re.match(r"^https://(discord\.com|discordapp\.com)/api/webhooks/\d+/[\w-]+$", DISCORD_HOOK):
         return JSONResponse({"error": "Sharing to Discord is not switched on for this site yet."}, status_code=400)
     sess = read_session(request) if HOSTED else None
-    who = (sess or {}).get("n") or "someone"
     key = (sess or {}).get("u") or "local"
+    if HOSTED and not sess:
+        return JSONResponse(SIGN_IN, status_code=401)
+
+    def sharer():
+        """(public name, why not). The name people sign in with is never shown."""
+        tok = S.USER.set((sess or {}).get("u"))
+        try:
+            nm = F.my_name()
+            return nm, ("Your account can no longer share here." if F.is_banned() else "Pick a public name first, on the Ideas page. It is shown with what you share." if not nm
+                        else f"New accounts can share here after {F.REPORT_MIN_DAYS} days." if F.acct_age_days() < F.REPORT_MIN_DAYS else "")
+        finally:
+            S.USER.reset(tok)
+    who, no = await run_in_threadpool(sharer) if HOSTED else ("someone", "")
+    if no:
+        return JSONResponse({"error": no}, status_code=403)
     if not allow("dshare:" + key, 6, 3600) or not allow("dshare:all", 120, 3600):
         return JSONResponse({"error": "You have shared a lot in the last hour. Try again a bit later."}, status_code=429)
     try:
@@ -847,7 +922,7 @@ async def share_discord(request: Request):
     base = PUBLIC_URL or str(request.base_url).rstrip("/")
     from urllib.parse import quote
     link = base + "/?q=" + quote(cmd) if cmd else base
-    content = f"**{re.sub(r'[`*_~|>@]', '', who)[:40]}** shared **{title}**" + (f": {note}" if note else "") + f"\n<{link}>"
+    content = f"**{F._dc(who)}** shared **{title}**" + (f": {note}" if note else "") + f"\n<{link}>"
     img = None
     raw = str(d.get("image", ""))
     if raw.startswith("data:image/png;base64,") and len(raw) < 3_000_000:
@@ -855,6 +930,8 @@ async def share_discord(request: Request):
             img = base64.b64decode(raw.split(",", 1)[1])
         except Exception:
             img = None
+    if img is not None and not img.startswith(b"\x89PNG\r\n\x1a\n"):
+        return JSONResponse({"error": "That is not a picture of a page."}, status_code=400)
 
     def post():
         payload = {"content": content, "username": "Research Terminal", "allowed_mentions": {"parse": []}}
@@ -1267,7 +1344,10 @@ async def fn(name: str, request: Request):
     if HOSTED and not sess:  # whatever happened at the door: without a person no page runs, or it would write into the folder everybody shares
         return JSONResponse(SIGN_IN, status_code=401)
     u_, z_ = sess["u"] if sess else None, _zip_ok(request)
-    raw, h_ = await run_in_threadpool(lambda: _packed(dispatch(name, params, u_), z_))
+    async with _lane(u_) if u_ else contextlib.nullcontext(True) as room:
+        if not room:
+            return JSONResponse(SLOW_DOWN)
+        raw, h_ = await run_in_threadpool(lambda: _packed(dispatch(name, params, u_), z_))
     return Response(raw, media_type="application/json", headers={"Cache-Control": "no-store", **h_})
 
 
@@ -1394,6 +1474,11 @@ def watcher():
 @app.on_event("startup")
 def _start():
     (ROOT / "data").mkdir(exist_ok=True)
+    if HOSTED:
+        try:  # made by an older version, readable by everybody on the machine
+            os.chmod(ROOT / "data", 0o700)
+        except OSError:
+            pass
     try:
         import anyio.to_thread
         anyio.to_thread.current_default_thread_limiter().total_tokens = int(os.environ.get("RT_THREADS", "80") or 80)
@@ -1423,6 +1508,23 @@ def icon(size: int):
 @app.get("/apple-touch-icon-precomposed.png")
 def touch_icon():
     return FileResponse(ROOT / "static" / "icon-180.png", media_type="image/png", headers={"Cache-Control": "public, max-age=604800"})
+
+
+# Posts of an account on X. Their script never runs on a page of a member: it gets this empty page at the server's own address, which the site shows in a frame.
+# Asked for at the site's address it loads nothing, because there it could act as whoever is signed in.
+@app.get("/embed/x")
+def embed_x(u: str = "", t: str = ""):
+    if not DIRECT or not re.fullmatch(r"[A-Za-z0-9_]{1,15}", u):
+        return Response(status_code=404)
+    n = secrets.token_urlsafe(12)
+    page = f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Posts of @{u} on X</title>
+<style>body{{margin:0;font:14px/1.5 system-ui,sans-serif;color:{'#444' if t == 'light' else '#a3acc2'}}}p{{padding:16px;margin:0}}</style></head><body>
+<a class="twitter-timeline" data-theme="{'light' if t == 'light' else 'dark'}" data-height="560" data-dnt="true" data-chrome="noheader nofooter transparent" href="https://twitter.com/{u}"></a><p id="w">Asking X for the posts of @{u}. X often shows them only to people who are signed in there.</p>
+<script nonce="{n}">if(location.origin==={json.dumps(DIRECT)}){{const s=document.createElement('script');s.src='https://platform.twitter.com/widgets.js';s.async=true;s.onload=()=>window.twttr&&twttr.ready&&twttr.ready(t=>t.events.bind('rendered',()=>document.getElementById('w').remove()));document.head.appendChild(s);}}</script></body></html>"""
+    x = "https://platform.twitter.com https://syndication.twitter.com https://cdn.syndication.twimg.com https://platform.x.com"
+    csp = (f"default-src 'none'; script-src 'nonce-{n}' {x}; style-src 'unsafe-inline' {x}; img-src data: {x} https://pbs.twimg.com https://abs.twimg.com; frame-src {x}; connect-src {x}; "
+           f"base-uri 'none'; form-action 'none'; frame-ancestors {SITE}")
+    return HTMLResponse(page, headers={"Content-Security-Policy": csp, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
 
 
 @app.get("/preview")

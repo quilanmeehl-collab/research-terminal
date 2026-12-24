@@ -2520,6 +2520,8 @@ def note(t="", a="", text="", **kw):
         raise ValueError("Notes can be up to 2,000 characters at a time.")
     if add and p.exists() and p.stat().st_size > 200_000:
         raise ValueError("This note is full (200 KB). Start a new one on another ticker or trim it.")
+    if add and not p.exists() and hosted() and sum(1 for _ in p.parent.glob("*.md")) >= 300:
+        raise ValueError("You have notes on 300 tickers, the most an account holds.")
     if add:
         with p.open("a", encoding="utf-8") as f:
             f.write(f"- {dt.datetime.now():%Y-%m-%d %H:%M}  {add}\n")
@@ -2638,7 +2640,7 @@ def fa(t="", a="", stmt="", freq="ANNUAL", src="", **kw):
                 return fa_sec(t, stmt, freq)
             except Exception as e:
                 r_ = fa_yahoo(t, stmt, freq)
-                return r_[0], r_[1], r_[2], r_[3] + f" (SEC path failed: {type(e).__name__} {str(e)[:80]})"
+                return r_[0], r_[1], r_[2], r_[3] + " (the SEC did not answer just now)"
         return fa_yahoo(t, stmt, freq)
     rows, pcols, name, source = cached(("fa3", t, stmt, freq, src), 3600, load)
     blocks = []
@@ -2847,7 +2849,8 @@ def eco(t="", a="", win="", **kw):
             if s is not None and len(s):
                 panels.append((title, unit, s, src, kind))
         except Exception as e:
-            notes.append(f"{title}: {type(e).__name__} {str(e)[:120]}")
+            loop_log(f"eco {title}", e)
+            notes.append(f"{title} did not load just now.")
     if key:
         add("Fed funds effective rate", "%", lambda: S_(fred("DFF")), "FRED DFF")
         add("10Y Treasury yield", "%", lambda: S_(fred("DGS10")), "FRED DGS10")
@@ -2870,7 +2873,8 @@ def eco(t="", a="", win="", **kw):
             add("Nonfarm payrolls, monthly change", "k", lambda: S_(b["CES0000000001"]).diff().dropna(), "BLS CES0000000001", "bar")
             add("Average hourly earnings, YoY", "%", lambda: yoy(S_(b["CES0500000003"])), "BLS CES0500000003")
         except Exception as e:
-            notes.append(f"BLS: {type(e).__name__} {str(e)[:160]}")
+            loop_log("eco bls", e)
+            notes.append("Inflation and jobs (BLS) did not load just now.")
     years = int(win[:-1])
     k, charts = [], []
     for title, unit, s, src, kind in panels:
@@ -3549,7 +3553,7 @@ def parse_news(raw, tag, n):
         if not when and c.get("providerPublishTime"):
             when = dt.datetime.utcfromtimestamp(c["providerPublishTime"]).isoformat()
         pub = (c.get("provider") or {}).get("displayName") if isinstance(c.get("provider"), dict) else c.get("publisher")
-        if title and url:
+        if title and str(url or "").lower().startswith(("https://", "http://")):
             out.append({"title": title, "url": url, "when": str(when or "")[:19], "pub": pub or "", "tag": tag})
         if len(out) >= n:
             break
@@ -3671,8 +3675,14 @@ def support(t="", a="", text="", **kw):
     out = {"title": "SUPPORT", "sub": f"feedback · version {app_version()}", "notes": [], "source": ""}
     blocks = [form("SUPPORT {text}", [("text", "What broke, what is confusing, or what would you add?", "")], "Continue")]
     if msg:
+        if len(msg) > 2000:
+            raise ValueError("That is too long. Say it in up to 2,000 letters.")
         (DATA / "support").mkdir(exist_ok=True)
-        with (DATA / "support" / "sent.md").open("a", encoding="utf-8") as fh:
+        book = DATA / "support" / "sent.md"
+        if hosted() and (not a_day("support", 10) or (book.exists() and book.stat().st_size > 20_000_000)):
+            raise ValueError("That is a lot of messages for one day, thank you. Send the next one tomorrow.")
+        msg = " ".join(msg.split())
+        with book.open("a", encoding="utf-8") as fh:
             fh.write(f"- {dt.datetime.now():%Y-%m-%d %H:%M}  {msg}\n")
         if url:
             full = f"{url}?prefill_Message={q_(msg)}&prefill_App+version={q_(app_version())}"
@@ -4580,11 +4590,7 @@ def _ins_conn():
 
 def sec_text(url, timeout=45):
     ua = {"User-Agent": rt_config.edgar_identity(), "Accept-Encoding": "gzip, deflate"}
-    with _SEC_LOCK:
-        wait = 0.4 - (time.time() - _SEC_LAST[0])
-        if wait > 0:
-            time.sleep(wait)
-        _SEC_LAST[0] = time.time()
+    _sec_turn()
     r = requests.get(url, headers=ua, timeout=timeout)
     if r.status_code == 404:
         return None
@@ -4936,8 +4942,7 @@ def follow(t="", a="", **kw):
     xonly = [h for h in lst if (not isb(h) and h.lower() not in FOLLOW_BSKY) or (h in stale and not isb(h))]
     notes = ([msg] if msg else []) + ["Posts are the accounts' own words and opinions, not checked facts."]
     if xonly:
-        notes.append("Accounts that only post on X (" + ", ".join("@" + h for h in xonly) + ") show through X's own embed below. "
-                     "X only shows these to people signed in to X, so if a column is blank, tap Open on X.")
+        notes.append("Not on Bluesky: " + ", ".join("@" + h for h in xonly) + ". X shows their posts only to people who are signed in to X, so tap Open on X if there is nothing below.")
     blocks = []
     if items:
         blocks.append({"type": "links", "title": "Latest posts (live, from the accounts' Bluesky pages)", "items": items})
@@ -4947,7 +4952,7 @@ def follow(t="", a="", **kw):
             "blocks": blocks + [
                        form("FOLLOW ADD {handle}", [("handle", "Add an account: X name (KobeissiLetter) or Bluesky handle (watcher.guru)", "")], "Add"),
                        table(rows, [("h", "Account", "text"), ("about", "About", "text"), ("where", "Shown", "text"), ("open", "", "link"), ("del", "", "cmdbtn")])],
-            "next": ["FOLLOW RESET"], "source": "Live posts through Bluesky's public API (refreshed every 2 minutes). X posts through X's official embed. Each post links to the original."}
+            "next": ["FOLLOW RESET"], "source": "Live posts through Bluesky's public API (refreshed every 2 minutes). X posts come from X itself. Each post links to the original."}
 
 
 # ------------------------------------------------------------------ WORLD: GDELT world news monitor (free, no key, 1 request per 5 s per server)
@@ -5215,11 +5220,7 @@ def _uvol_build(view):
 
 def sec_bytes(url, timeout=60):
     ua = {"User-Agent": rt_config.edgar_identity(), "Accept-Encoding": "gzip, deflate"}
-    with _SEC_LOCK:
-        wait = 0.4 - (time.time() - _SEC_LAST[0])
-        if wait > 0:
-            time.sleep(wait)
-        _SEC_LAST[0] = time.time()
+    _sec_turn()
     r = requests.get(url, headers=ua, timeout=timeout)
     if r.status_code == 404:
         return None
@@ -7345,6 +7346,23 @@ def my_name():
     return next((n_ for n_, u_ in paper_names().items() if u_ == me), None)
 
 
+def a_day(what, most, look=False):
+    """May this person do that once more today? Counts it, unless look. For things that cost the whole site something."""
+    today = dt.date.today().isoformat()
+    with ulock("a_day"):
+        f = udir() / "a_day.json"
+        try:
+            d = json.loads(f.read_text(encoding="utf-8"))
+            d = d if d.get("day") == today else {}
+        except Exception:
+            d = {}
+        if d.get(what, 0) >= most:
+            return False
+        if not look:
+            wjson(f, {**d, "day": today, what: d.get(what, 0) + 1})
+    return True
+
+
 def is_owner():
     admins = {x.strip() for x in os.environ.get("RT_ADMIN", "").split(",") if x.strip()}
     return (not hosted()) or (uid() in admins)
@@ -7824,7 +7842,7 @@ def lists(t="", a="", raw="", **kw):
             raise ValueError(f"No watchlist called {lname}. Yours: {', '.join(d['lists'])}")
         if len(d["lists"][lname]) < 3:
             raise ValueError("Add at least 3 tickers before sharing a list.")
-        if clean_text(lname.replace("-", " "), "name")[1]:
+        if clean_text(lname.replace("-", " "), "name")[1] or _ZW.search(lname) or LINKS.search(lname):
             raise ValueError("Rename that list before sharing it (WL NEW with a new name, then copy your tickers over).")
         with glock("shared_lists"):
             L = _lists()
@@ -7955,6 +7973,7 @@ def owner_push(title, msg):
     if not topic:
         return
     try:
+        _ntfy_count()
         requests.post(f"https://ntfy.sh/{topic}", data=msg[:300].encode("utf-8"), headers={"Title": title, "Tags": "triangular_flag_on_post"}, timeout=10)
     except Exception:
         pass
@@ -7964,7 +7983,7 @@ def forget_user(u):
     """Called when an account is deleted: remove its posts, public name, leaderboard setting, Discord link and shared lists."""
     if not u:
         return
-    for lock, name, left in (("ideas", "ideas.json", lambda: [x for x in _ideas() if x.get("u") != u]),
+    for lock, name, left in (("ideas", "ideas.json", lambda: [{**x, "likes": [z for z in x.get("likes", []) if z != u]} for x in _ideas() if x.get("u") != u]),
                              ("paper_names", "paper_names.json", lambda: {n_: v for n_, v in paper_names().items() if v != u}),
                              ("paper_share", "paper_share.json", lambda: {k_: v for k_, v in paper_shares().items() if k_ != u}),
                              ("discord_links", "discord_links.json", lambda: {k_: v for k_, v in _dlinks().items() if v != u}),
@@ -8590,9 +8609,9 @@ def ideas(t="", a="", raw="", **kw):
         text = re.sub(r"[\x00-\x1f<>]", " ", text).strip()
         if not IDEA_LEN[0] <= len(text) <= IDEA_LEN[1]:
             raise ValueError(f"Write your reason in {IDEA_LEN[0]} to {IDEA_LEN[1]} characters.")
-        if re.search(r"https?://|www\.|discord\.gg|t\.me/", text, re.I):
-            raise ValueError("Links are not allowed in ideas. Say it in your own words.")
         text, prob = clean_text(text)
+        if LINKS.search(text):  # only now: hidden letters inside a link are gone
+            raise ValueError("Links are not allowed in ideas. Say it in your own words.")
         if prob:
             raise ValueError(prob)
         try:
@@ -8737,7 +8756,8 @@ CONFUSE = str.maketrans({"а": "a", "е": "e", "о": "o", "р": "p", "с": "c", 
                          "А": "A", "В": "B", "Е": "E", "К": "K", "М": "M", "Н": "H", "О": "O", "Р": "P", "С": "C", "Т": "T", "Х": "X", "І": "I", "Ј": "J", "Ѕ": "S",
                          "α": "a", "ο": "o", "ν": "v", "ι": "i", "κ": "k", "τ": "t", "ρ": "p", "Α": "A", "Β": "B", "Ε": "E", "Η": "H", "Ι": "I", "Κ": "K", "Μ": "M",
                          "Ν": "N", "Ο": "O", "Ρ": "P", "Τ": "T", "Χ": "X", "Υ": "Y", "Ζ": "Z"})
-_ZW = re.compile("[\u00ad\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]")
+_ZW = re.compile("[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\U000e0000-\U000e0fff]")  # letters nobody sees
+LINKS = re.compile(r"https?:/|www\.|discord\.gg|discord(?:app)?\.com/|t\.me/", re.I)
 LEET = str.maketrans({"0": "o", "1": "i", "!": "i", "3": "e", "4": "a", "@": "a", "5": "s", "$": "s", "7": "t", "8": "b", "|": "i", "+": "t"})
 _WF = {"at": 0, "block": set(), "phr": [], "c1": set()}
 
@@ -8792,6 +8812,13 @@ def _hit(tok, L):
     return ""
 
 
+def like_owner(parts, whole):
+    """Could this name be taken for the owner or his staff? Quilan_Meehl and TheGiggy can, Quilanna cannot. A capital i passes for a small L."""
+    same = lambda x: re.sub(r"[^a-z]", "", x).replace("l", "i")
+    return bool(re.search(r"giggy|meehi|(^|the|reai|its|im|iam|mr|officiai)quiian($|s$|officiai|reai|trad|nq|futures|terminai|admin)", same(whole))
+                or {same(p) for p in parts} & {"quiian", "quiians", "admin", "admins", "administrator", "moderator", "staff", "officiai", "heipdesk"})
+
+
 def clean_text(text, kind="post"):
     """Returns (cleaned text, problem). problem is '' when the text is fine (mild swears get starred out)."""
     L = _wf_lists()
@@ -8806,6 +8833,8 @@ def clean_text(text, kind="post"):
             parts = [_norm(p) for p in re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|\d+", raw)]
             if is_owner():
                 pass
+            elif like_owner(parts, squash_l):
+                return raw, "That name looks like the site's owner or staff. Pick another one."
             elif squash_l in RESERVED or (parts and _norm(re.sub(r"[\d_]+$", "", raw)).replace("_", "") in RESERVED):
                 return raw, "That name is kept for the site's staff. Pick another one."
             for p in parts + [squash_l]:
@@ -9124,12 +9153,13 @@ def track(name, err=None):
             if lf.exists() and lf.stat().st_size > 400000:
                 lf.write_text("", encoding="utf-8")
             with lf.open("a", encoding="utf-8") as fh:
-                fh.write(f"{dt.datetime.now():%Y-%m-%d %H:%M:%S} {name}: {type(err).__name__}: {str(err)[:300]}\n")
+                fh.write(f"{dt.datetime.now():%Y-%m-%d %H:%M:%S} {name}: {type(err).__name__}: {no_keys(err)[:300]}\n")
             topic = os.environ.get("RT_ALERT_TOPIC", "").strip()
             if topic and time.time() - S.CACHE.get(("erralert",), (0, 0))[0] > 900:
                 S.CACHE[("erralert",)] = (time.time(), 0)
                 try:
-                    requests.post(f"https://ntfy.sh/{topic}", data=f"{name.upper()} failed: {type(err).__name__}: {str(err)[:160]}".encode("utf-8"),
+                    _ntfy_count()
+                    requests.post(f"https://ntfy.sh/{topic}", data=f"{name.upper()} failed: {type(err).__name__}: {no_keys(err)[:160]}".encode("utf-8"),
                                   headers={"Title": "Research Terminal error", "Tags": "warning"}, timeout=10)
                 except Exception:
                     pass
@@ -9194,7 +9224,7 @@ def stats(t="", a="", **kw):
         errs = (ROOT / "logs" / "errors.log").read_text(encoding="utf-8").splitlines()[-25:][::-1]
     except Exception:
         errs = []
-    return {"title": "STATS", "sub": "usage", "blocks": [grid(table(days, [("date", "Day", "date"), ("users", "People", "num0"), ("calls", "Page loads", "num0"), ("top", "Most used", "text")], title="By day"),
+    return {"title": "STATS", "sub": "usage", "notes": [f"Phone messages sent today: {ntfy_used()} of about {NTFY_DAY} that ntfy.sh takes in a day."], "blocks": [grid(table(days, [("date", "Day", "date"), ("users", "People", "num0"), ("calls", "Page loads", "num0"), ("top", "Most used", "text")], title="By day"),
                                                               table(pages, [("p", "Page", "text"), ("c", "Loads, last 60 days", "num0")], title="Most used pages")),
                                                          {"type": "text", "title": "Recent errors", "text": "\n".join(errs) or "No errors logged.", "mono": True}],
             "source": "Counts update every 25 page loads. Signed-in people only, no page content is recorded."}
@@ -9205,13 +9235,23 @@ import threading as _th
 _SEC_LOCK, _SEC_LAST = _th.Lock(), [0.0]
 
 
-def sec_get(url, params=None, timeout=45, ok404=False):
-    ua = {"User-Agent": rt_config.edgar_identity(), "Accept-Encoding": "gzip, deflate"}
-    with _SEC_LOCK:  # stay well under the SEC's 10 requests a second
+def _sec_turn():
+    """Wait for this process's turn to ask the SEC: well under their 10 requests a second. A page gives up when the line is long,
+    or everybody waiting would hold a thread that others need. The background jobs have time."""
+    if not _SEC_LOCK.acquire(timeout=8 if uid() else -1):
+        raise RuntimeError("Many people are asking for SEC filings right now. Try again in a minute.")
+    try:
         wait = 0.4 - (time.time() - _SEC_LAST[0])
         if wait > 0:
             time.sleep(wait)
         _SEC_LAST[0] = time.time()
+    finally:
+        _SEC_LOCK.release()
+
+
+def sec_get(url, params=None, timeout=45, ok404=False):
+    ua = {"User-Agent": rt_config.edgar_identity(), "Accept-Encoding": "gzip, deflate"}
+    _sec_turn()
     r = requests.get(url, params=params, headers=ua, timeout=timeout)
     if ok404 and r.status_code == 404:
         return None
@@ -9649,9 +9689,49 @@ def save_alerts(a):
     wjson(alerts_file(), a, indent=1)
 
 
+NTFY_DAY = int(os.environ.get("RT_NTFY_DAY", "").strip() or 250)  # what ntfy.sh takes from one address in a day. The one place for this number
+NTFY_EACH, NTFY_TESTS = 30, 3  # phone messages and test messages one person may cause in a day
+
+
+def ntfy_used():
+    d = _gread("ntfy_day.json", {})
+    return d.get("n", 0) if d.get("day") == dt.date.today().isoformat() else 0
+
+
+def _ntfy_count():
+    """One more message leaves this server. The owner hears about it once a day when most of the day's messages are gone."""
+    today = dt.date.today().isoformat()
+    with glock("ntfy_day"):
+        d = _gread("ntfy_day.json", {})
+        if d.get("day") != today:
+            d = {"day": today, "n": 0}
+        d["n"] += 1
+        tell = d["n"] >= NTFY_DAY * 0.8 and not d.get("told")
+        if tell:
+            d["told"] = 1
+        wjson(DATA / "ntfy_day.json", d)
+    if tell:
+        owner_push("Phone alerts are running out", f"{d['n']} of about {NTFY_DAY} messages a day are used. After that ntfy.sh may refuse alerts until tomorrow.")
+
+
+def ntfy_test_ok():
+    if not hosted():
+        return
+    if ntfy_used() >= NTFY_DAY * 0.8:
+        raise ValueError("No more test messages today, so that real alerts still get through. Your alerts keep working.")
+    if not a_day("ntfy_test", NTFY_TESTS):
+        raise ValueError(f"You have sent {NTFY_TESTS} test messages today. Your alerts keep working, the next test is possible tomorrow.")
+
+
 def notify(title, msg, tags="chart_with_upwards_trend"):
+    if hosted() and uid() and not a_day("ntfy", NTFY_EACH, look=True):
+        raise ValueError(f"You had {NTFY_EACH} phone messages today, the most for one account. The next ones come tomorrow.")
     r = requests.post(f"https://ntfy.sh/{ntfy_topic()}", data=msg.encode("utf-8"), headers={"Title": title, "Tags": tags, "Priority": "high"}, timeout=20)
     r.raise_for_status()
+    if hosted():  # only what really went out counts, or an hour without ntfy would use up the day
+        if uid():
+            a_day("ntfy", NTFY_EACH)
+        _ntfy_count()
 
 
 def last_price(t):
@@ -9664,6 +9744,17 @@ def last_price(t):
     return float(yft(t).history(period="1d", interval="1m")["Close"].iloc[-1])
 
 
+def no_keys(text):
+    """An error text may hold the address that was asked, and with it a key."""
+    text = re.sub(r"(?i)((?:api_?key|token|secret|password|key)=)[^&\s'\"]+", r"\1...", str(text))
+    text = re.sub(r"(/api/webhooks/\d+/)[\w-]+", r"\1...", text)
+    for k_ in ("FRED_API_KEY", "DISCORD_BOT_TOKEN", "ANTHROPIC_API_KEY", "RESEND_API_KEY", "DISCORD_CLIENT_SECRET"):
+        v = os.environ.get(k_, "").strip()
+        if len(v) > 7:
+            text = text.replace(v, "...")
+    return text
+
+
 def loop_log(where, e):
     """Alert-loop errors go to logs/alerts.log (one line each, file kept small)."""
     try:
@@ -9672,7 +9763,7 @@ def loop_log(where, e):
         if f.exists() and f.stat().st_size > 400000:
             f.write_text("", encoding="utf-8")
         with f.open("a", encoding="utf-8") as fh:
-            fh.write(f"{dt.datetime.now():%Y-%m-%d %H:%M:%S} {where}: {type(e).__name__}: {str(e)[:300]}\n")
+            fh.write(f"{dt.datetime.now():%Y-%m-%d %H:%M:%S} {where}: {type(e).__name__}: {no_keys(e)[:300]}\n")
     except Exception:
         pass
 
@@ -10222,7 +10313,7 @@ def discord_lb_payload(n=10, title="Paper trading leaderboard"):
     rows = (b.get("rows") or [])[:n]
     if not rows:
         return None
-    lines = [f"`{i + 1:>2}.` **{r['name']}**  {r['ret']:+.1f}%  (${r['val']:,.0f})" + (f"  · biggest: {r['top']}" if r.get("top") else "") for i, r in enumerate(rows)]
+    lines = [f"`{i + 1:>2}.` **{_dc(r['name'])}**  {r['ret']:+.1f}%  (${r['val']:,.0f})" + (f"  · biggest: {r['top']}" if r.get("top") else "") for i, r in enumerate(rows)]
     return {"embeds": [{"title": title, "url": site_url("LEADERS"), "color": 0xF5B544,
                         "description": "\n".join(lines) + f"\n\nEveryone starts with $100,000 of pretend money. [Start trading]({site_url('PAPER')})",
                         "footer": {"text": "Paper trading only, not real money or advice. Ranked by return since start or last reset."}}]}
@@ -10230,18 +10321,28 @@ def discord_lb_payload(n=10, title="Paper trading leaderboard"):
 
 def discord_idea_payload(x):
     return {"embeds": [{"title": f"{x['t']} · {x.get('v', 'Idea')} idea by {x['name']}", "url": site_url(f"IDEAS {x['t']}"), "color": 0x5B8DEF,
-                        "description": x["text"][:600],
+                        "description": _dc(x["text"][:600]),
                         "fields": [{"name": "Price when posted", "value": f"${x['px']:,.2f}" if x.get("px") else "-", "inline": True},
                                    {"name": "Likes", "value": str(len(x.get("likes", []))), "inline": True}],
                         "footer": {"text": "Member idea, not advice. Like or post your own on the terminal."}}]}
+
+
+def _dc(text):
+    """A member's words in a Discord post: no bold, no links, no quotes of their own making."""
+    return re.sub(r"([\\`*_~|>#\[\]()<:@])", r"\\\1", str(text or ""))
+
+
+def _dc_likes(x):
+    """Likes from accounts that are not brand new. Anybody can make three accounts in a minute."""
+    return sum(1 for u_ in x.get("likes", []) if acct_age_days(u_) >= REPORT_MIN_DAYS)
 
 
 def discord_liked_ideas(posted=(), limit=3, days=7):
     """Ideas worth broadcasting: enough likes, from the last week, not hidden, not from a banned member, not sent before. Most liked first."""
     hot, bn = discord_hot_likes(), banned()
     cut = (dt.datetime.now() - dt.timedelta(days=days)).isoformat()
-    L = [x for x in _ideas() if x["id"] not in posted and not x.get("hidden") and x.get("u") not in bn and x["ts"] >= cut and len(x.get("likes", [])) >= hot]
-    return sorted(L, key=lambda x: (-len(x.get("likes", [])), x["ts"]))[:limit]
+    L = [x for x in _ideas() if x["id"] not in posted and not x.get("hidden") and x.get("u") not in bn and x["ts"] >= cut and _dc_likes(x) >= hot]
+    return sorted(L, key=lambda x: (-_dc_likes(x), x["ts"]))[:limit]
 
 
 def discord_daily_payload(ideas=None, friday=False):
@@ -10253,7 +10354,7 @@ def discord_daily_payload(ideas=None, friday=False):
     parts = []
     if rows:
         parts.append("**" + ("This week's final standings" if friday else "Leaderboard") + "**\n" +
-                     "\n".join(f"`{i + 1:>2}.` **{r['name']}**  {r['ret']:+.1f}%  (${r['val']:,.0f})" for i, r in enumerate(rows)))
+                     "\n".join(f"`{i + 1:>2}.` **{_dc(r['name'])}**  {r['ret']:+.1f}%  (${r['val']:,.0f})" for i, r in enumerate(rows)))
     if ideas:
         out = []
         for x in ideas:
@@ -10264,9 +10365,9 @@ def discord_daily_payload(ideas=None, friday=False):
                     since = f" · {(now / x['px'] - 1) * 100:+.1f}% since posted"
             except Exception:
                 pass
-            n = len(x.get("likes", []))
+            n = _dc_likes(x)
             text = " ".join(str(x.get("text", "")).split())
-            out.append(f"**{x['t']}** {x.get('v', 'Idea')} by {x['name']} · {n} like{'s' if n != 1 else ''}{since}\n> {text[:220]}{'...' if len(text) > 220 else ''}")
+            out.append(f"**{x['t']}** {x.get('v', 'Idea')} by {_dc(x['name'])} · {n} like{'s' if n != 1 else ''}{since}\n> {_dc(text[:220])}{'...' if len(text) > 220 else ''}")
         parts.append("**Ideas members liked**\n" + "\n\n".join(out))
     parts.append(f"[Open the leaderboard]({site_url('LEADERS')}) · [Read and like ideas]({site_url('IDEAS')})")
     return {"embeds": [{"title": "Giggy's Terminal: daily update", "url": site_url(), "color": 0xF5B544, "description": "\n\n".join(parts)[:3900],
@@ -10424,8 +10525,8 @@ def discord_cmd(name, opts, did, dname):
         if not t_ or not ok_ticker_text(t_):
             return _dmsg("That does not look like a ticker. Try `/ideas ticker:NVDA`.", ephemeral=True)
         hot, bn = discord_hot_likes(), banned()
-        L = [x for x in _ideas() if x["t"] == t_ and not x.get("hidden") and x.get("u") not in bn and len(x.get("likes", [])) >= hot]
-        L = sorted(L, key=lambda x: (-len(x.get("likes", [])), x["ts"]))[:3]
+        L = [x for x in _ideas() if x["t"] == t_ and not x.get("hidden") and x.get("u") not in bn and _dc_likes(x) >= hot]
+        L = sorted(L, key=lambda x: (-_dc_likes(x), x["ts"]))[:3]
         if not L:
             return _dmsg(f"No idea on {t_} has {hot}+ likes yet. Read or post one: {site_url('IDEAS ' + t_)}")
         try:
@@ -10434,10 +10535,10 @@ def discord_cmd(name, opts, did, dname):
             now = None
         out = []
         for x in L:
-            n = len(x.get("likes", []))
+            n = _dc_likes(x)
             since = f" · {(now / x['px'] - 1) * 100:+.1f}% since posted" if now and x.get("px") else ""
             text = " ".join(str(x.get("text", "")).split())
-            out.append(f"**{x.get('v', 'Idea')}** by {x['name']} · {n} like{'s' if n != 1 else ''} · {x['ts'][:10]}{since}\n> {text[:300]}{'...' if len(text) > 300 else ''}")
+            out.append(f"**{x.get('v', 'Idea')}** by {_dc(x['name'])} · {n} like{'s' if n != 1 else ''} · {x['ts'][:10]}{since}\n> {_dc(text[:300])}{'...' if len(text) > 300 else ''}")
         return _dmsg("", embed={"title": f"Most-liked ideas on {t_}", "url": site_url("IDEAS " + t_), "color": 0x5B8DEF, "description": "\n\n".join(out)[:3900],
                                 "footer": {"text": "Member ideas are opinions, not advice."}})
     if name == "link":
@@ -10565,6 +10666,7 @@ def alrt(t="", a="", **kw):
     msg = []
     t = (t or "").upper().strip()
     if ar and ar[0] == "TEST":
+        ntfy_test_ok()
         notify("Research terminal", "Test alert. Price levels will arrive like this.", "white_check_mark")
         tp = ntfy_topic()
         msg.append(f"Test sent to your private channel {tp}. Nothing on your phone? Install the free ntfy app, tap +, and subscribe to {tp} exactly. "
@@ -10647,6 +10749,7 @@ def alrt_all(t="", a="", **kw):
             dg["on"] = False
             extra.append("Morning digest is off.")
         elif sub_ == "TEST":
+            ntfy_test_ok()
             title, body = build_digest()
             notify(title, body, tags="sunrise")
             extra.append("Sent a digest to your phone just now. If nothing arrived, finish the phone setup above first.")
