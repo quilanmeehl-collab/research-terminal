@@ -465,9 +465,9 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 <script>
 const $=id=>document.getElementById(id),views=$('views'),cmd=$('cmd'),sug=$('sug');
 let FN={},ctx='',ctxType='',hist=[],hi=-1,V=[],split=false,pid=0,sel=-1,sugItems=[],findTimer=null;
-const EQ=[['DES','Overview'],['SCORE','Scorecard'],['GP','Chart'],['PLAN','Game plan'],['FA','Financials'],['DCF','Valuation'],['RV','Peers'],['EE','Estimates'],['ERN','Earnings'],['N','News'],['OMON','Options'],['GEX','Gamma'],['FLOW','Flow']];
+const EQ=[['DES','Overview'],['SCORE','Scorecard'],['GP','Chart'],['PLAN','Game plan'],['REACH','How far'],['FA','Financials'],['DCF','Valuation'],['RV','Peers'],['EE','Estimates'],['ERN','Earnings'],['N','News'],['OMON','Options'],['GEX','Gamma'],['FLOW','Flow']];
 const EQ_MORE=[['DIV','Dividends'],['OWN','Fund owners'],['DIFF','10-K changes'],['ETF','ETF holdings'],['VOL','Volatility'],['SEAS','Seasonality'],['INS','Insiders'],['HDS','Holders'],['CF','Filings'],['READ','Filing reader'],['TXT','Annual report'],['NOTE','Notes']];
-const NONEQ=[['GP','Chart'],['PLAN','Game plan'],['N','News'],['OMON','Options'],['GEX','Gamma'],['FLOW','Flow'],['VOL','Volatility'],['SEAS','Seasonality'],['NOTE','Notes']];let moreOpen=false;
+const NONEQ=[['GP','Chart'],['PLAN','Game plan'],['REACH','How far'],['N','News'],['OMON','Options'],['GEX','Gamma'],['FLOW','Flow'],['VOL','Volatility'],['SEAS','Seasonality'],['NOTE','Notes']];let moreOpen=false;
 const NAV=[['Markets'],['MKT','Market overview'],['MAP','Market map'],['WIRE','News wire'],['CAL','Calendar'],['BREADTH','Market breadth'],
  ['ROT','Sector rotation',1],['UVOL','Unusual volume',1],['IPO','IPO calendar',1],['DIVCAL','Dividend calendar',1],['FOLLOW','Following on X',1],
  ['Research'],['SCR','Find ideas'],['SCREEN','Stock screener'],['IBUY','Insider buying'],['COMP','Compare stocks'],
@@ -759,7 +759,7 @@ const LIBS={lw:['https://cdn.jsdelivr.net/npm/lightweight-charts@5.4.0/dist/ligh
 const LIBP={};
 // Pages with a look of their own live in their own file (static/x/NAME.js), fetched the first time one is opened or about to be.
 // A file adds itself with RTX.name=(el,b,p)=>{draw b into el; return {update(b){new numbers, same page}}}; the server sends {type:'x',x:'name',...}.
-const XF=__XFILES__,XP={},XPAGE={PLAN:'plan',PREP:'prep',SETUP:'setup',READ:'ai',JOURNAL:'journal'};
+const XF=__XFILES__,XP={},XPAGE={PLAN:'plan',REACH:'reach',PREP:'prep',SETUP:'setup',READ:'ai',JOURNAL:'journal'};
 window.RTX={css(k,t){if(!$('xcss_'+k)){const s=document.createElement('style');s.id='xcss_'+k;s.textContent=t;document.head.appendChild(s);}}};
 function xLib(f){return XP[f]||(XP[f]=new Promise((yes,no)=>{const s=document.createElement('script');s.src='/x/'+f+'.js?h='+(XF[f]||'');s.async=true;s.onload=()=>yes(true);
   s.onerror=()=>{delete XP[f];s.remove();no(new Error('part did not load'));};document.head.appendChild(s);}));}
@@ -1154,7 +1154,9 @@ function slideRow(row,key,target){if(!row)return;const on=target||row.querySelec
   const to={x:o.left-r.left+row.scrollLeft,y:o.top-r.top+row.scrollTop,w:o.width,h:o.height};const from=SLIDE_AT[key];
   const put=v=>{ind.style.width=v.w+'px';ind.style.height=v.h+'px';ind.style.transform=`translate(${v.x}px,${v.y}px)`;};
   if(fresh&&from&&Math.abs(from.y-to.y)<4){ind.style.transition='none';put(from);void ind.offsetWidth;ind.style.transition='';}
-  put(to);SLIDE_AT[key]=to;}
+  put(to);SLIDE_AT[key]=to;
+  // a row that scrolls sideways shows the tab you are on, also when a link or the search brought you here
+  if(row.scrollWidth>row.clientWidth+4&&(o.left<r.left+8||o.right>r.right-8)){const x=to.x-(row.clientWidth-to.w)/2;if(target)row.scrollTo({left:x,behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'});else row.scrollLeft=x;}}
 function slideAll(p){if(p&&p.el)p.el.querySelectorAll('.tabsrow>.tabs').forEach((row,i)=>slideRow(row,'p:'+p.fn+':'+i));}
 document.addEventListener('click',e=>{const t=e.target.closest('.tabsrow>.tabs>.tab[data-p],#stabs>.stab[data-f]');if(!t)return;const row=t.parentElement;
   const p=V.find(v=>v.el&&v.el.contains(t));slideRow(row,row.id==='stabs'?'stabs':'p:'+(p?p.fn:'')+':'+[...row.parentElement.children].indexOf(row),t);},true);
@@ -1213,6 +1215,7 @@ function help(){if(IW<=820)return phoneHelp();const p={fn:'HELP',t:'',a:'',param
   ${row('Overview','What is this company, how big is it, how expensive is the stock, how profitable is it?',T_+' DES')}
   ${row('Chart','How has the price moved? The top buttons change the time range. The third row adds Bollinger bands, VWAP, MACD or earnings dates. To compare, type a second ticker after VS, like '+T_+' GP 1Y VS QQQ.',T_+' GP')}
   ${row('Game plan','Which prices matter today and this week? Recent highs and lows, averages and option levels, how far it usually moves, and what news is due.',T_+' PLAN')}
+  ${row('How far it goes','What is the chance of the next prices before the move turns? And of my target before my stop? Counted in the past moves of this stock.',T_+' REACH')}
   ${row('Financials','Revenue, profit, debt and cash over several years or quarters.',T_+' FA')}
   ${row('Valuation','What is a share worth? Put in your own WACC and growth for a fair value, or flip to see how much growth the price already assumes.',T_+' DCF')}
   ${row('Peers','How does it stack up against similar companies on price and profitability?',T_+' RV')}
@@ -1401,7 +1404,7 @@ function fresh(p){const el=p.el&&p.el.querySelector('.fresh');if(!el)return;if(!
   el.title=(tip?tip+' ':'')+'Shows how fresh this page is. US stock prices from Yahoo are close to real time during the session. Pages with charts and quotes refresh on their own every minute while the market is open (Settings to turn off).';}
 // Auto-refresh: chart, quote and market pages reload every 60 s while their market is open and the tab is visible.
 // New prices are put into the chart in place, so a chart you have zoomed, moved or stretched keeps its view.
-const AUTO_FN=new Set(['GP','DES','MKT','MAP','WL','TAPE','QUOTE','GEX','FLOW','UVOL','SCR','BREADTH','PLAN','PREP']);
+const AUTO_FN=new Set(['GP','DES','MKT','MAP','WL','TAPE','QUOTE','GEX','FLOW','UVOL','SCR','BREADTH','PLAN','REACH','PREP']);
 // An open page nobody has touched for five minutes asks every five minutes instead of every minute. The first touch brings it up to date.
 let ACT=Date.now();const idle=()=>Date.now()-ACT>300000;
 ['pointerdown','keydown','wheel','touchstart','mousemove'].forEach(ev=>addEventListener(ev,()=>{const was=idle();ACT=Date.now();if(was)catchUp();},{passive:true,capture:true}));
@@ -2675,6 +2678,53 @@ function install(){
   // the switch follows the account: pick it up once prefs have loaded
   let n=0;const iv=setInterval(()=>{n++;if(typeof PREFS!=='undefined'&&PREFS.phone2&&PREFS.phone2!==lsGet('rt_m2')){lsSet('rt_m2',PREFS.phone2);clearInterval(iv);location.reload();}if(n>8)clearInterval(iv);},700);}
 install();
+})();
+</script>
+<script>
+/* Back and forward. Every page, and on a phone every layer on top of it (a stock's sheet, a menu), is one step: swiping back closes the last thing instead of leaving
+   the site. What a step needs to come back is in the browser's own history, so it also works after a reload. Going back only opens pages, it never repeats a command. */
+(function(){
+const LAYER={m2act:()=>document.getElementById('m2act').classList.remove('open'),m2hub:()=>document.getElementById('m2hub').classList.remove('open'),m2pg:()=>document.getElementById('m2pg').classList.remove('open'),m2sheet:()=>{const x=document.querySelector('#m2sheet #sh_x');x?x.click():0;}};
+const phone=()=>!!(window.m2on&&m2on()),d2=()=>!!(window.D2ON&&D2ON());
+const step=p=>{const a=String(p.a||'').trim(),c=((p.t?p.t+' ':'')+p.fn+(a?' '+a:'')).toUpperCase().replace(/\s+/g,' ').trim(),same=safeCmd(c)===c,P={};
+  if(!WRITE_FNS.includes(p.fn))Object.entries(p.params||{}).forEach(([k,v])=>{if(/^(string|number)$/.test(typeof v)&&String(v).length<80)P[k]=v;});
+  return {fn:p.fn,t:p.t||'',a:same?a:'',params:P};};
+function place(){const v=d2()?D2VIEW():'';
+  if(v==='desk'||v==='home')return {k:v};
+  if(V.length)return {k:'v',v:V.slice(-2).map(step),x:ctx,y:ctxType,s:split?1:0};
+  if(phone()){const t=document.body.dataset.m2tab||'Home';return {k:'tab',tab:t,seg:t==='Trade'?M2.tseg:t==='Community'?M2.cseg:t==='Markets'?M2.side:''};}
+  return {k:'home'};}
+const key=p=>!p?'':p.k==='v'?'v'+p.v.map(x=>[x.fn,x.t,x.a].join(' ')).join('|'):p.k==='tab'?(p.tab==='Home'?'home':p.tab):p.k;
+const layers=()=>phone()?Object.keys(LAYER).filter(i=>{const e=document.getElementById(i);return e&&e.classList.contains('open');}):[];
+const sheetOf=o=>o.includes('m2sheet')&&window.M2?M2.t:'';
+function go(p){
+  if(p.k==='desk')return run('DESK');if(p.k==='home')return home();
+  if(p.k==='tab')return p.tab==='Markets'?m2Markets(p.seg):p.tab==='Trade'?m2Trade(p.seg):p.tab==='Community'?m2Comm(p.seg):home();
+  const L=p.v.filter(x=>FN[x.fn]||x.fn==='HELP'||x.fn==='SETTINGS'),z=L[L.length-1];if(!z)return home();
+  if(z.fn==='HELP')return help();if(z.fn==='SETTINGS')return settings();
+  if(p.x){ctxType=p.y||'';setCtx(p.x);}
+  if(p.s&&L.length===2&&!d2()&&!phone()){split=true;views.classList.add('split');}
+  (split?L:[z]).forEach(x=>open(x.fn,x.t,x.a,{...x.params}));}
+let at=0,on=false,self=false,wait=0,busy=0;
+function note(){wait=0;if(!on||busy)return;const p=place(),o=layers(),h=history.state||{},same=key(p)===key(h.p);
+  if(same&&o.join()===(h.o||[]).join()&&sheetOf(o)===(h.t||'')){history.replaceState({...h,p},'');return;}
+  if(same&&o.length<(h.o||[]).length&&at>0){self=true;history.back();return;}   // you closed it yourself: that step is used up
+  at++;history.pushState({i:at,p,o,t:sheetOf(o)},'');}
+const soon=()=>{if(!wait)wait=setTimeout(note,60);};
+addEventListener('popstate',e=>{const s=e.state;if(!on||!s||!s.p)return;const back=(s.i||0)<at;at=s.i||0;
+  if(self){self=false;return;}
+  let did=false;busy=1;const want=s.o||[];
+  layers().forEach(i=>{if(!want.includes(i)){LAYER[i]();did=true;}});
+  if(key(s.p)!==key(place())){go(s.p);did=true;}
+  if(want.includes('m2sheet')&&s.t&&phone()&&!layers().includes('m2sheet')){sheetOpen(s.t);did=true;}
+  setTimeout(()=>{busy=0;const o=layers();history.replaceState({...s,o,t:sheetOf(o)},'');},120);
+  if(!did&&back)history.back();});
+(function start(n){if(typeof V==='undefined'||!window.RT_NOW||!(V.length||document.querySelector('#views>*')||(window.D2VIEW&&D2VIEW()))){if(n<200)setTimeout(()=>start(n+1),100);return;}
+  at=(history.state&&history.state.i)||0;history.replaceState({i:at,p:place(),o:[],t:''},'');on=true;
+  new MutationObserver(soon).observe(views,{childList:true});
+  new MutationObserver(soon).observe(document.body,{attributes:true,attributeFilter:['data-m2tab','data-m2sub'],childList:true});
+  document.addEventListener('transitionrun',e=>{if(LAYER[e.target.id])soon();},true);
+  ['click','keyup','touchend'].forEach(x=>document.addEventListener(x,()=>setTimeout(soon,30),true));})(0);
 })();
 </script>
 </body>

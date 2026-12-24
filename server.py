@@ -146,7 +146,7 @@ def signed_in(uid, name, v=0):
     return r
 
 
-OPEN_PATHS = ("/login", "/auth/", "/manifest.json", "/icon-", "/apple-touch-icon", "/favicon", "/d2.js", "/d2.css", "/x/", "/inter.woff2", "/api/discord/interactions")
+OPEN_PATHS = ("/login", "/auth/", "/manifest.json", "/icon-", "/apple-touch-icon", "/favicon", "/d2.js", "/d2.css", "/x/", "/inter.woff2", "/sw.js", "/api/discord/interactions")
 
 
 def _body_limit(path):
@@ -1338,6 +1338,12 @@ def _start():
 @app.get("/manifest.json")
 def manifest():
     return FileResponse(ROOT / "static" / "manifest.json", media_type="application/manifest+json", headers={"Cache-Control": "public, max-age=86400"})
+
+
+@app.get("/sw.js")
+def service_worker():
+    """Shows alerts that come in while the site is closed. Never kept long, so a fix reaches every device."""
+    return FileResponse(ROOT / "static" / "sw.js", media_type="text/javascript; charset=utf-8", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/icon-{size}.png")
