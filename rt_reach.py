@@ -11,6 +11,7 @@ one decided by a coin get as far as the real ones, so the levels say how far and
 The sums are small functions that take plain lists and give numbers back. A daily row is [date "2026-12-22", open, high, low, close]."""
 import base64
 import datetime as dt
+import re
 
 import numpy as np
 
@@ -259,6 +260,17 @@ def ends(t, kind, ts, days):
 
 
 # ------------------------------------------------------------------ the two answers
+def turn_line(h, l, done, live):
+    """[(candle, price, direction)]: the price a close has to pass for the move to be over, for every candle of these moves and of the one still going."""
+    line = []
+    for s, e, d, c0, z in [m[:5] for m in done] + [(live[0], len(h), live[1], live[2], live[3])]:
+        x = np.asarray(h[s:e] if d > 0 else l[s:e], float).copy()
+        x[0] = c0
+        best = np.maximum.accumulate(x) if d > 0 else np.minimum.accumulate(x)
+        line += [(s + i, float(v - d * z), d) for i, v in enumerate(best)]
+    return line
+
+
 def build_moves(t, size, now):
     key, words, k, iv, _, mins = size
     kind, ts, px, days, normal, making = prepare(t, size, now)
@@ -292,16 +304,7 @@ def build_moves(t, size, now):
     far = float(np.quantile(real, .8))
     show = {"5m": 170, "60m": 220, "1d": 380}[iv]
     lo_ = max(0, len(ts) - show)
-    line = []
-    for s_, e_, d_, c0_, z_, _ in done[-60:]:
-        x = np.asarray(h[s_:e_ + 1] if d_ > 0 else l[s_:e_ + 1], float).copy()
-        x[0] = c0_
-        bst = np.maximum.accumulate(x) if d_ > 0 else np.minimum.accumulate(x)
-        line += [(s_ + i, float(v - d_ * z_), d_) for i, v in enumerate(bst[:-1])]
-    x = np.asarray(h[s:] if d > 0 else l[s:], float).copy()
-    x[0] = c0
-    bst = np.maximum.accumulate(x) if d > 0 else np.minimum.accumulate(x)
-    line += [(s + i, float(v - d * z0), d) for i, v in enumerate(bst)]
+    line = turn_line(h, l, done[-60:], live)
     clock = (lambda x: int(x) + 43200 - (int(x) + 43200) % 86400) if long_ else (lambda x: int(x) + int(dt.datetime.fromtimestamp(int(x), P.ET).utcoffset().total_seconds()))
     recent = [{"at": when(ts[e_], iv, now), "d": d_, "by": round(f_ * z_, dp), "pct": round(f_ * z_ / c0_ * 100, 2), "took": lasting(e_ - s_, mins, per_day), "beat": round(100 - share(past if d_ == d else other, f_))}
               for s_, e_, d_, c0_, z_, f_ in reversed(done[-6:])]
@@ -315,6 +318,72 @@ def build_moves(t, size, now):
             "recent": recent, "bars": [[clock(ts[i])] + [round(float(v), dp) for v in px[i]] for i in range(lo_, len(ts))],
             "line": [[clock(ts[i]), round(v, dp), d_] for i, v, d_ in line if i >= lo_],
             "turns": [[clock(ts[m[0]]), m[2]] for m in done if m[0] >= lo_] + ([[clock(ts[s]), d]] if s >= lo_ else [])}
+
+
+# ------------------------------------------------------------------ the same on the normal chart (the indicator Move lines of GP)
+CHART = {"1D": SIZES[0], "5D": SIZES[1], "10Y": None, "MAX": None}      # every chart of daily candles shows the long moves
+KEEP = {"5m": 900, "60m": 260, "1d": 1400}                               # candles handed over, more than the longest chart needs
+
+
+def get_moves(t, size, now):
+    return F.cached(("reach", t, size[0]), 60 if size[3] == "5m" else 300, lambda: build_moves(t, size, now))
+
+
+def get_line(t, size, now):
+    """The turn line and the turns of every candle a chart can show: times as seconds, or as dates for daily candles."""
+    def load():
+        _, ts, px, days, normal, making = prepare(t, size, now)
+        n = len(ts) - (1 if making else 0)
+        done, live = moves(px[:n, 1], px[:n, 2], px[:n, 3], normal[:n] * size[2])
+        if not live:
+            raise ValueError("no move yet")
+        lo = max(0, len(ts) - KEEP[size[3]])
+        at = (lambda i: days[i]) if size[3] == "1d" else (lambda i: int(ts[i]))
+        line = [x for x in turn_line(px[:, 1], px[:, 2], [m for m in done if m[1] > lo], live) if x[0] >= lo]
+        return {"at": [at(i) for i, _, _ in line], "v": [round(v, 4) for _, v, _ in line], "d": [d for _, _, d in line], "c": [round(float(px[i][3]), 4) for i, _, _ in line],
+                "turns": [[at(m[0]), m[2]] for m in done if m[0] >= lo] + ([[at(live[0]), live[1]]] if live[0] >= lo else []), "start": at(max(live[0], lo))}
+    return F.cached(("reachline", t, size[0]), 60 if size[3] == "5m" else 300, load)
+
+
+def on_chart(t, period, x, close, ts=None, step=0):
+    """What GP draws for its candles x (their names on the chart; ts and step: start and length in seconds, for candles within a day), and the sentence with it.
+    The numbers are the ones of the page How far it goes."""
+    size = CHART.get(period, SIZES[3])
+    if not size:
+        return None, "Move lines work on charts up to 5 years. Pick a shorter one to see them."
+    t, now = P.INDEX_NAMES.get(t, t), F.et_now()
+    try:
+        b, ln = get_moves(t, size, now), get_line(t, size, now)
+    except ValueError:
+        return None, f"{t} does not have enough price history for the move lines on this chart."
+    if ts is None:
+        own, mine = np.array(ln["at"]), np.array(x)
+        spot = lambda q: int(np.searchsorted(mine, q))                    # the candle of that day
+    else:
+        own, mine = np.array(ln["at"], dtype=np.int64), np.array(ts, dtype=np.int64)
+        spot = lambda q: int(np.searchsorted(mine, q, "right")) - 1       # the candle it falls into
+    see = mine if ts is None else mine + max(0, step - size[5] * 60)
+    at = np.searchsorted(own, see, "right") - 1
+    if (at < 0).all() or np.median([abs(ln["c"][k] / close[i] - 1) for i, k in enumerate(at) if k >= 0 and close[i]]) > .02:
+        return None, f"The prices of {t} do not fit together right now, most likely because of a stock split. The move lines come back when they do."
+    line, was = [], 0
+    for i, k in enumerate(at):
+        if k >= 0:
+            line.append([x[i], ln["v"][k], 1 if was and was != ln["d"][k] else 0])
+            was = ln["d"][k]
+    turns = {}
+    for q, d in ln["turns"]:
+        k = spot(q)
+        if 0 <= k < len(x) and q >= (x[0] if ts is None else ts[0]):
+            turns[k] = d
+    k0 = min(max(spot(ln["start"]), 0), len(x) - 1)
+    lv = [{"v": q["v"], "now": q["now"]} for q in b["levels"] if not q["got"] and q["now"] is not None] if b["many"] else []
+    nm, far = re.sub(r"=F$|^\^|-USD$", "", t), lambda v: f"{v:,.{b['dp']}f}"
+    say = f"Move lines: {nm} has been going {'up' if b['d'] > 0 else 'down'} since {b['since']}, further than {b['beat']} of 100 past moves. "
+    say += (f"The price is past the turn line now, a close there ends the move. " if b["under"] else
+            f"Chance of {far(lv[0]['v'])} before it turns: {lv[0]['now'] or 'under 1'}%. " if lv else "Too few went this far to give a chance for more. ")
+    return {"line": line, "turns": [[x[k], d] for k, d in sorted(turns.items())][-40:], "from": b["from"], "at": x[k0], "d": b["d"], "best": b["best"], "turn": b["turn"],
+            "lv": lv[:4]}, say + "It says how far, not which way."
 
 
 def nice(x):
@@ -367,7 +436,7 @@ def reach(t="", a="", size="", view="", stop="", target="", **kw):
             raise ValueError("Type the distance from your entry to your stop and to your target, for example 60 and 120.")
         body = {"view": VIEWS[1], **F.cached(("reachst", t, st, tg), 300, lambda: build_stop(t, now, st, tg))}
     else:
-        body = {"view": VIEWS[0], **F.cached(("reach", t, z[0]), 60 if z[3] == "5m" else 300, lambda: build_moves(t, z, now))}
+        body = {"view": VIEWS[0], **get_moves(t, z, now)}
     return {"title": f"{t} how far it goes", "sub": "", "ctx": t, "blocks": [{"type": "x", "x": "reach", "sizes": [s[0] for s in SIZES], "asked": bool(asked), **body}],
             "source": "Prices from Yahoo (free, can be delayed). The levels and chances are our own count of this stock's past moves. For learning, not advice."}
 

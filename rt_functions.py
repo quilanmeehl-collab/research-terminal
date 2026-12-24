@@ -1583,6 +1583,7 @@ GP_IND = [  # code, name, group, default length (None = no length), where it dra
     ("RSI", "RSI", "Momentum", 14, "pane"),
     ("MACD", "MACD (12, 26, 9)", "Momentum", None, "pane"),
     ("STOCH", "Stochastic (14, 3)", "Momentum", 14, "pane"),
+    ("MOVE", "Move lines (where it turns, how far it can go)", "Levels", None, "price"),
     ("EARN", "Earnings dates", "Events", None, "markers"),
 ]
 GP_IND_MAP = {c[0]: c for c in GP_IND}
@@ -1756,7 +1757,7 @@ def gp(t="", a="", period="", view="CANDLE", add="", vs="", ind="", bars="", iv=
                        "close": c.tolist(), "increasing": {"line": {"color": UP}}, "decreasing": {"line": {"color": DN}}, "name": t})
     else:
         traces.append({"type": "scatter", "x": x, "y": c.tolist(), "line": {"color": AMBER, "width": 2}, "name": t})
-    notes_gp, shapes_gp, panes = [], [], []
+    notes_gp, shapes_gp, panes, extra = [], [], [], {}
     has_full = period in DAILY_DAYS
     if not intra:
         bdf = full if has_full else df  # indicators use the longer daily history so a 3-month chart still gets a real 200-day average
@@ -1812,6 +1813,17 @@ def gp(t="", a="", period="", view="CANDLE", add="", vs="", ind="", bars="", iv=
         elif code == "OBV":
             ob = (np.sign(bc.diff().fillna(0)) * bdf["volume"].fillna(0)).cumsum()
             panes.append([{"type": "scatter", "x": x, "y": on(ob).round(0).tolist(), "line": {"color": "#a3e635", "width": 1}, "name": "OBV"}])
+        elif code == "MOVE":
+            import rt_reach
+            sec = [int(d.timestamp()) for d in df.index] if intra else None
+            try:
+                mv, say = rt_reach.on_chart(t, period, x, c.tolist(), sec, pd.Timedelta(iv.replace("m", "min")).total_seconds() if intra else 0)
+            except Exception as e:  # a line that cannot be drawn never costs the chart
+                loop_log("move lines", e)
+                mv, say = None, "The move lines could not be worked out just now. The chart itself is fine."
+            notes_gp.insert(0, say)
+            if mv:
+                extra["moves"] = mv
         elif code == "EARN" and not intra:
             try:
                 ed = cached(("erndates_gp", t), 6 * 3600, lambda: [[pd.Timestamp(ts).strftime("%Y-%m-%d"), 0, None, None, None] for ts in yft(t).get_earnings_dates(limit=20).index])
@@ -1878,7 +1890,7 @@ def gp(t="", a="", period="", view="CANDLE", add="", vs="", ind="", bars="", iv=
             k.append(kpi("vs 200d avg", (last / s200 - 1) * 100, "spct1"))
         if rv is not None:
             k.append(kpi("RSI 14", rv, "num1"))
-    tabs, extra, hint = [], {}, ""
+    tabs, hint = [], ""
     if intra:
         tabs = [{"param": "iv", "options": list(GP_IV[period]), "current": iv, "labels": GP_IV_NAME}]
         if gp_stock(t):
@@ -1888,7 +1900,7 @@ def gp(t="", a="", period="", view="CANDLE", add="", vs="", ind="", bars="", iv=
             for x_, d_, r_ in zip(x, gp_days(df, t), reg):
                 if r_:
                     part.setdefault(d_, [x_, x_])[1] = x_
-            extra, hint = {"rth": list(part.values())}, " · lighter: 9:30 to 4:00 New York" if part else ""
+            extra["rth"], hint = list(part.values()), " · lighter: 9:30 to 4:00 New York" if part else ""
     return {"title": f"{t} GP", "sub": "", "ctx": t, "kpis": k, "kpis_after": True, "chg": chg, "chg_live": live,
             "tabs": [{"param": "period", "options": GP_PERIODS, "current": period},
                      {"param": "view", "options": ["CANDLE", "LINE", "LOG"], "current": view}] + tabs,
@@ -10434,6 +10446,7 @@ def filter_page(t="", a="", raw="", **kw):
 
 # ------------------------------------------------------------------ WHATSNEW: release notes shown once after an update
 CHANGELOG = [
+    ["0.22.2", "2026-12-24", [("New indicator: Move lines", "Open a chart, tap Indicators and add Move lines. It shows where the move began, the price at which it is over, and the chance to reach the next prices before that. The same count as on the page How far it goes. It says how far, not which way.", "SPY GP 6M MOVE")]],
     ["0.22.1", "2026-12-23", [("Fixed: the More menu on iPhones", "Home at the top of the menu sat under the clock and could not be tapped. With a group open, Settings and Sign out hid behind the bar at the bottom."),
         ("Calmer background", "The light that followed the mouse or your finger is gone.")]],
     ["0.22.0", "2026-12-23", [("Alerts straight to your phone", "No other app needed. Open Alerts and turn them on once: price levels, new filings and the morning digest then come to your phone or computer, also when the site is closed. On an iPhone, put the site on your Home Screen first, the page shows how.", "ALRT"),

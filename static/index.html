@@ -666,13 +666,32 @@ function lwData(t){const cols=(t.marker||{}).color;
   if(t.type==='bar')return t.x.map((x,i)=>t.y[i]==null?{time:lwTime(x)}:{time:lwTime(x),value:+t.y[i],color:Array.isArray(cols)?cols[i]:undefined});
   return t.x.map((x,i)=>t.y[i]==null||isNaN(t.y[i])?{time:lwTime(x)}:{time:lwTime(x),value:+t.y[i]});}
 // New prices into a chart that is already on screen. Your zoom and position stay exactly where they are.
-function lwPatch(ch,b){const tr=recolor(b.traces);if(!ch.__s||ch.__s.length!==tr.length)return false;const ts=ch.timeScale(),r=ts.getVisibleLogicalRange();
-  tr.forEach((t,i)=>ch.__s[i].setData(lwData(t)));if(ch.__hours)ch.__hours.r=b.rth||[];if(r)ts.setVisibleLogicalRange(r);if(ch.__show)ch.__show(null);return true;}
+function lwPatch(ch,b){const tr=recolor(b.traces);if(!ch.__s||ch.__s.length!==tr.length||!ch.__moves!==!b.moves)return false;const ts=ch.timeScale(),r=ts.getVisibleLogicalRange();
+  tr.forEach((t,i)=>ch.__s[i].setData(lwData(t)));if(ch.__hours)ch.__hours.r=b.rth||[];if(ch.__moves)ch.__moves(b.moves,b.traces[0].x);if(r)ts.setVisibleLogicalRange(r);if(ch.__show)ch.__show(null);return true;}
 function lwTime(x){return x.length>10?Math.floor(Date.parse(x.replace(' ','T')+':00Z')/1000):x;}
 // A slightly lighter background from 9:30 to 4:00, on charts that also show other hours
 function lwHours(ch,main,rth){const P=ch.__hours={r:rth||[],updateAllViews(){},paneViews:()=>[{zOrder:()=>'bottom',renderer:()=>({draw:g=>g.useBitmapCoordinateSpace(({context:c,bitmapSize:z,horizontalPixelRatio:k})=>{
     const ts=ch.timeScale(),w=ts.options().barSpacing/2;c.save();c.globalAlpha=.055;c.fillStyle=css('--text');
     P.r.forEach(([a,e])=>{const x=ts.timeToCoordinate(lwTime(a)),y=ts.timeToCoordinate(lwTime(e));if(x!=null&&y!=null)c.fillRect(Math.round((x-w)*k),0,Math.round((y-x+2*w)*k),z.height);});c.restore();})})}]};main.attachPrimitive(P);}
+// Move lines (rt_reach.py): the price at which this move is over, where it began, and to the right of the last candle a gray zone with the chance of the next prices
+function lwMoves(ch,main,b,PF){const LW=window.LightweightCharts,blue=PAPER?'#1668c4':'#64b5ff',ts=ch.timeScale(),tag=PAPER?['#dfe3ea','#10131c']:['#323949','#ffffff'];let M=b.moves,T=b.traces[0].x,pl=[];
+  const flat={priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false,...PF},turn=ch.addSeries(LW.LineSeries,{color:blue,lineWidth:2,lineType:1,...flat},0),from=ch.addSeries(LW.LineSeries,{color:css('--text'),lineWidth:1,autoscaleInfoProvider:()=>null,...flat},0);
+  const mk=LW.createSeriesMarkers?LW.createSeriesMarkers(main,[]):null,end=()=>{const r=ts.getVisibleLogicalRange();return !r||r.to>=T.length-1;};
+  ts.applyOptions({rightOffset:Math.max(IW<=820?5:6,Math.round(T.length*(IW<=820?.24:.15)))});
+  // the next prices are kept in view as long as they do not squash the candles
+  main.applyOptions({autoscaleInfoProvider:o=>{const r=o();if(!r||!r.priceRange||!end())return r;let {minValue:lo,maxValue:hi}=r.priceRange;const room=(hi-lo)*.22;M.lv.forEach(x=>{if(x.v>lo-room&&x.v<hi+room){lo=Math.min(lo,x.v);hi=Math.max(hi,x.v);}});return {...r,priceRange:{minValue:lo,maxValue:hi}};}});
+  const Z={updateAllViews(){},paneViews:()=>[{zOrder:()=>'bottom',renderer:()=>({draw:g=>g.useBitmapCoordinateSpace(({context:c,bitmapSize:z,horizontalPixelRatio:kx,verticalPixelRatio:ky})=>{
+    const x0=ts.timeToCoordinate(lwTime(T[T.length-1]));if(x0==null)return;const x=(x0+Math.max(4,ts.options().barSpacing))*kx,w=z.width-x;if(w<34*kx)return;const Y=v=>{const y=main.priceToCoordinate(v);return y==null?null:y*ky;};
+    c.save();c.font=`600 ${12*ky}px ${css('--font')||'sans-serif'}`;c.textBaseline='middle';let a=Y(M.best),said=null;
+    M.lv.forEach((q,i)=>{const y=Y(q.v);if(y==null||a==null)return;c.fillStyle=c.strokeStyle=css('--text');c.globalAlpha=[.15,.1,.07,.045][i];c.fillRect(x,Math.min(a,y),w,Math.abs(y-a));a=y;
+      let l=x;if(said==null||Math.abs(y-said)>14*ky){const s=(q.now<1?'<1':q.now)+'%';c.globalAlpha=1;c.fillText(s,x+7*kx,y);l=x+13*kx+c.measureText(s).width;said=y;}
+      c.globalAlpha=.55;c.lineWidth=ky;c.setLineDash([3*kx,4*kx]);c.beginPath();c.moveTo(l,y);c.lineTo(z.width,y);c.stroke();});
+    const t=Y(M.turn);if(t!=null){c.globalAlpha=.9;c.strokeStyle=blue;c.lineWidth=2*ky;c.setLineDash([6*kx,5*kx]);c.beginPath();c.moveTo(x-ts.options().barSpacing*kx,t);c.lineTo(z.width,t);c.stroke();}c.restore();})})}]};
+  main.attachPrimitive(Z);
+  ch.__moves=(m,x)=>{M=m;T=x;pl.forEach(l=>main.removePriceLine(l));const ax=(price,axisLabelColor,axisLabelTextColor)=>main.createPriceLine({price,lineVisible:false,axisLabelVisible:true,axisLabelColor,axisLabelTextColor,title:''});
+    turn.setData(m.line.map(([x,value,cut])=>({time:lwTime(x),value,...(cut?{color:'transparent'}:{})})));const i0=Math.max(0,T.indexOf(m.at));from.setData(T.slice(i0).map(x=>({time:lwTime(x),value:m.from})));
+    pl=[ax(m.turn,blue,PAPER?'#ffffff':'#10131c'),...m.lv.slice(0,IW<=820||T.length>600?2:4).map(q=>ax(q.v,...tag))];if(mk)mk.setMarkers(m.turns.map(([x,d])=>({time:lwTime(x),position:d>0?'belowBar':'aboveBar',shape:d>0?'arrowUp':'arrowDown',color:css(d>0?'--up':'--dn'),size:.8})));};
+  ch.__moves(M,T);return [['Turns at',turn,'v'],['Move began',from,'v']];}
 function lwChart(id,b){const LW=window.LightweightCharts,el=$(id),tr=recolor(b.traces),lay=b.layout||{};
   const touch=matchMedia('(pointer: coarse)').matches;const intra=(tr[0].x[0]||'').length>10;
   const ch=LW.createChart(el,{autoSize:true,layout:{background:{type:'solid',color:'transparent'},textColor:css('--dim'),fontFamily:css('--font')||'Segoe UI,Arial,sans-serif',fontSize:12,panes:{separatorColor:css('--line')}},
@@ -701,8 +720,9 @@ function lwChart(id,b){const LW=window.LightweightCharts,el=$(id),tr=recolor(b.t
   const fmtv=v=>v==null?'':Math.abs(v)>=1e6?nf(v/1e6,1)+'M':nf(v,Math.abs(v)<10?2:2);
   const show=par=>{if(!leg)return;const out=legSeries.map(([n,s_,k])=>{const d=par&&par.seriesData?par.seriesData.get(s_):null;const last=d||s_.data()[s_.data().length-1];if(!last)return '';
       if(k==='ohlc'&&last.open!=null){const up=last.close>=last.open;return `<b>${esc(n)}</b> O <span class="${up?'up':'dn'}">${nf(last.open,2)}</span> H <span class="${up?'up':'dn'}">${nf(last.high,2)}</span> L <span class="${up?'up':'dn'}">${nf(last.low,2)}</span> C <span class="${up?'up':'dn'}">${nf(last.close,2)}</span>`;}
-      return last.value==null?'':`<span class="dim">${esc(n)}</span> ${fmtv(last.value)}`;}).filter(Boolean);leg.innerHTML=out.join('&nbsp;&nbsp; ');};
+      return last.value==null?'':`<span class="dim">${esc(n)}</span> ${fmtv(last.value)}`;}).filter(Boolean);if(b.moves&&IW<=820)out.push('<span class="dim">Gray: how far it can go, not which way</span>');leg.innerHTML=out.join('&nbsp;&nbsp; ');};
   if(intra&&main)lwHours(ch,main,b.rth);
+  if(b.moves&&main)legSeries.push(...lwMoves(ch,main,b,PF));
   ch.subscribeCrosshairMove(show);show(null);ch.__show=show;
   (window.__lw=window.__lw||{})[id]=ch;
   ch.timeScale().fitContent();requestAnimationFrame(()=>requestAnimationFrame(()=>ch.timeScale().fitContent()));
