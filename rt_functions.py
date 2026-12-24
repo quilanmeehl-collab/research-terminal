@@ -3266,12 +3266,12 @@ PORT_VIEWS = ["Holdings", "Report card"]
 
 
 def split_history(t):
-    """[(YYYY-MM-DD, ratio)] stock splits for a ticker, from Yahoo; cached a day."""
+    """[(YYYY-MM-DD, ratio)] stock splits for a ticker, from Yahoo; cached six hours."""
     def load():
         sp = yft(t).splits
         return [(d.strftime("%Y-%m-%d"), float(r)) for d, r in sp.items() if r and float(r) > 0 and float(r) != 1.0]
     try:
-        return cached(("splits", t), 86400, load, disk=True, swr=7 * 86400)
+        return cached(("splits", t), 6 * 3600, load, disk=True, swr=7 * 86400)
     except Exception:
         return []
 
@@ -6786,6 +6786,7 @@ def paper_fill(p, o, price):
         if cur["sh"] <= 0:
             p["pos"].pop(t_)
         o["realized"] = realized
+    o["fill"] = price
     p["trades"].append({"ts": dt.datetime.now().isoformat(timespec="seconds"), "side": o["side"], "t": t_, "sh": sh, "px": price,
                         "value": sh * price, "type": "Limit" if o.get("limit") else "Market", "realized": o.get("realized")})
     p["trades"] = p["trades"][-500:]
@@ -6798,11 +6799,15 @@ def paper_try_orders(p, px, now=None):
         return []
     done, keep = [], []
     et = et_now()
+    soon_ = p.get("split_ck", "")[:10] < et.date().isoformat() and (et.hour, et.minute) < (9, 40)  # today's splits are still being looked up
     for o in p["orders"]:
+        if soon_ and et_day(o["ts"]) < et.date().isoformat():
+            keep.append(o)
+            continue
         price = px.get(o["t"])
-        if o.get("at_open") and o.get("limit") is None:
-            # Placed while the market was closed: wait for the first minute to print, then fill at today's opening price,
-            # never at yesterday's close.
+        if o.get("at_open"):
+            # Placed while the market was closed: wait for the first minute to print, then use today's opening price,
+            # never yesterday's close. A limit order that the opening price does not reach goes on as a normal one.
             if (et.hour, et.minute) < (9, 31):
                 keep.append(o)
                 continue
@@ -6811,6 +6816,7 @@ def paper_try_orders(p, px, now=None):
                 keep.append(o)
                 continue
             price = op_
+            o.pop("at_open")
         if not price:
             keep.append(o)
             continue
@@ -6844,28 +6850,113 @@ def paper_open_price(t, day):
         return None
 
 
-def paper_splits(p, today):
-    """Apply stock splits since the last check to positions and open orders (shares times ratio, prices divided by it)."""
-    ck = p.get("split_ck") or p.get("created", today)[:10]
-    if ck >= today:
-        return []
+def first_minute():
+    """The minute after the bell, when Yahoo's last price can still be yesterday's close."""
+    n_ = et_now()
+    return market_open() and (n_.hour, n_.minute) == (9, 30)
+
+
+def et_day(ts):
+    """The New York day of a time that this server wrote down."""
+    from zoneinfo import ZoneInfo
+    return dt.datetime.fromisoformat(ts).astimezone(ZoneInfo("America/New_York")).date().isoformat()
+
+
+_PSPLIT = {"slot": "", "v": {}}
+
+
+def paper_split_list(names, slot):
+    """{ticker: [[day, ratio]]} for the splits of the last three months, asked from Yahoo in a few requests for everybody together, once per slot
+    (a part of the day: a copy from yesterday would miss today's split). Only the background job asks. None for a ticker that did not come back."""
+    if _PSPLIT["slot"] != slot:
+        _PSPLIT.update(slot=slot, v={})
+    out = _PSPLIT["v"]
+    new = sorted(set(names) - set(out))
+    for i in range(0, len(new), 100):
+        part = new[i:i + 100]
+        df = _yf().download(part, period="3mo", interval="1d", auto_adjust=False, actions=True, progress=False, threads=True, group_by="ticker")
+        for t_ in part:
+            out[t_] = None
+            try:
+                x = (df[t_] if isinstance(df.columns, pd.MultiIndex) else df).dropna(subset=["Close"])
+                if len(x):
+                    out[t_] = [[f"{d:%Y-%m-%d}", float(r)] for d, r in x["Stock Splits"].items() if r and r > 0 and r != 1] if "Stock Splits" in x else []
+            except KeyError:
+                pass
+    return out
+
+
+def paper_split(p, t, d, r, today):
+    """One split for one account. It only touches shares held before the day of the split; the trades themselves stay as they were made.
+    Walks back from today's holding to what was held that morning, multiplies that, and goes through the later trades again.
+    Returns a sentence for the account's history, or None when nothing was held."""
+    late = [x for x in p["trades"] if x["t"] == t and et_day(x["ts"]) >= d]
+    if len(p["trades"]) >= 500 and et_day(p["trades"][0]["ts"]) >= d:
+        return None  # the old trades are gone from the file, so nobody can tell
+    cur = p["pos"].get(t) or {}
+    q, c = cur.get("sh", 0), cur.get("cost")
+    for x in reversed(late):
+        if x["side"] == "SELL":
+            if c is None and x.get("realized") is not None:
+                c = x["px"] - x["realized"] / x["sh"]
+            q += x["sh"]
+        else:
+            was = q
+            q = max(0, q - x["sh"])
+            c = (c * was - x["sh"] * x["px"]) / q if q > 1e-6 and c is not None else None
+    if q <= 1e-6 or c is None:
+        return None
+    before, extra = q, q * (r - 1)
+    q, c, back = q * r, c / r, 0.0
+    for x in late:
+        if x["side"] == "BUY":
+            c = (c * q + x["sh"] * x["px"]) / (q + x["sh"])
+            q += x["sh"]
+        else:
+            n_ = min(q, x["sh"])
+            back += (x["sh"] - n_) * x["px"]  # sold more than there was: only possible after a missed reverse split
+            x["realized"] = (x["px"] - c) * n_
+            q -= n_
+    p["cash"] -= back
+    if q > 1e-6:
+        p["pos"][t] = {**cur, "sh": round(q, 4), "cost": c}
+    else:
+        p["pos"].pop(t, None)
+    f = lambda v: f"{round(v, 4):,g}" if v < 1e6 else f"{v:,.0f}"
+    words = (f"{t} split {r:g} for 1" if r >= 1 else f"{t} joined every {1 / r:g} shares into 1") + f" on {d}. Your {f(before)} shares became {f(before * r)}."
+    if today > d:
+        try:  # the value line of the days in between
+            px = closes([t], "1y")[t].dropna()
+            for h in p.get("hist", []):
+                if d <= h[0] < today:
+                    h[1] = round(h[1] + extra * float(px[px.index <= h[0]].iloc[-1]), 2)
+        except Exception as e:
+            loop_log("paper split history", e)
+        words += f" We missed it at first and put it right on {today}: until then your account showed too {'little' if r > 1 else 'much'}."
+        if back > 0.005:
+            words += f" You had sold more shares than there were, so ${back:,.2f} was taken back."
+    return words
+
+
+def paper_splits(p, today, splits):
+    """Apply every split since the account was opened that is not in p["splits"] yet. Orders from before the split change with it."""
     done = []
-    for t_ in sorted(set(p["pos"]) | {o["t"] for o in p["orders"]}):
-        for d, r in split_history(t_):
-            if ck < d <= today and r > 0:
-                if t_ in p["pos"]:
-                    v = p["pos"][t_]
-                    v["sh"], v["cost"] = round(v["sh"] * r, 4), v["cost"] / r
-                for o in p["orders"]:
-                    if o["t"] == t_:
-                        o["sh"] = round(o["sh"] * r, 4)
-                        if o.get("limit"):
-                            o["limit"] = o["limit"] / r
-                        if o.get("ref"):
-                            o["ref"] = o["ref"] / r
-                p.setdefault("splits", []).append([d, t_, r])
-                done.append(f"{t_} {r:g}-for-1" if r >= 1 else f"{t_} 1-for-{1 / r:g}")
-    p["split_ck"] = today
+    for t_ in sorted({x["t"] for x in p["trades"]} | set(p["pos"]) | {o["t"] for o in p["orders"]}):
+        for d, r in sorted(splits.get(t_) or []):
+            if not p.get("created", today)[:10] <= d <= today or any(x[0] == d and x[1] == t_ for x in p.get("splits", [])):
+                continue
+            words = paper_split(p, t_, d, r, today)
+            old = [o for o in p["orders"] if o["t"] == t_ and et_day(o["ts"]) < d]
+            for o in old:
+                o["sh"] = math.floor(o["sh"] * r + 1e-6)
+                for k_ in ("limit", "ref"):
+                    if o.get(k_):
+                        o[k_] = o[k_] / r
+            p["orders"] = [o for o in p["orders"] if o["sh"] > 0]
+            if words or old:
+                p.setdefault("splits", []).append([d, t_, r])  # the memory: never twice
+                p.setdefault("log", []).append([today, words or f"{t_} split on {d}. Your open order was changed to match."])
+                done.append(t_)
     return done
 
 
@@ -6957,7 +7048,7 @@ def paper(t="", a="", view="", raw="", **kw):
             if filled:
                 wjson(paper_file(), p)
                 msg = (msg + " " if msg else "") + " ".join(
-                    (f"Filled: {o['side'].lower()} {o['sh']:g} {o['t']} at {px[o['t']]:,.2f}." if not o.get("status") else f"Order {o['id']} {o['status']}") for o in filled)
+                    (f"Filled: {o['side'].lower()} {o['sh']:g} {o['t']} at {o['fill']:,.2f}." if not o.get("status") else f"Order {o['id']} {o['status']}") for o in filled)
     val = paper_value(p, px)
     ret = (val / p["start"] - 1) * 100
     day = 0.0
@@ -6984,7 +7075,7 @@ def paper(t="", a="", view="", raw="", **kw):
         notes.append(msg)
     notes.append(("The market is open: market orders fill right away at the current price." if is_open else
                   f"The market is closed. Orders you place now fill when it opens ({next_open_text()}), at the price then.")
-                 + " Prices can be a few minutes behind. No fees, no shorting, no borrowing.")
+                 + " Prices can be a few minutes behind. No fees, no shorting, no borrowing. Dividends are not paid in.")
     if not p["trades"]:
         notes.append("New here? You have $100,000 of pretend money. Buy a stock below and watch how it does. "
                      "Nothing here is real money and nothing is advice.")
@@ -7004,6 +7095,8 @@ def paper(t="", a="", view="", raw="", **kw):
                  for x in reversed(p["trades"][-50:])]
         blocks.append(table(trows, [("ts", "When", "text"), ("side", "Side", "text"), ("t", "Ticker", "text"), ("sh", "Shares", "num0"), ("px", "Price", "num2"),
                                     ("value", "Value", "money"), ("r", "Gain on sale", "smoney")], "Trade history"))
+    if p.get("log"):
+        blocks.append(table([{"d": x[0], "w": x[1]} for x in reversed(p["log"][-20:])], [("d", "When", "date"), ("w", "What happened", "text")], "Splits"))
     if len(p.get("hist", [])) >= 2:
         h_ = p["hist"]
         blocks.append(chart([{"x": [x[0] for x in h_], "y": [x[1] for x in h_], "type": "scatter", "mode": "lines", "name": "Account value"}],
@@ -7050,9 +7143,9 @@ def paper_cmd(ar, raw=""):
             sh = p["pos"].get(t_, {}).get("sh", 0) - pending
         else:
             sh = num(ar[2])
-        if not sh or sh <= 0 or sh != int(sh):
+        if not sh or sh <= 0 or (sh != int(sh) and ar[2] != "ALL"):  # a split can leave a part of a share, and ALL sells that too
             raise ValueError("Shares must be a whole number above zero." if op == "BUY" or ar[2] != "ALL" else f"You do not own any {t_} that is not already in a sell order.")
-        sh = int(sh)
+        sh = int(sh) if sh == int(sh) else sh
         lim = num(ar[3]) if len(ar) > 3 and ar[3] != "-" else None
         if lim is not None and lim <= 0:
             raise ValueError("A limit price must be above zero.")
@@ -7082,7 +7175,9 @@ def paper_cmd(ar, raw=""):
             if sh > have - pending:
                 raise ValueError(f"You own {have:g} {t_}" + (f" and {pending:g} are already in sell orders." if pending else ".") + " No shorting here.")
         o = {"id": p.get("next_id", 1), "side": op, "t": t_, "sh": sh, "limit": lim, "ref": price, "ts": dt.datetime.now().isoformat(timespec="seconds")}
-        if not market_open():
+        open_ = market_open()
+        first = first_minute()
+        if not open_ or first:
             o["at_open"] = True
         p["next_id"] = o["id"] + 1
         p["last_cmd"] = {"sig": sig, "at": now}
@@ -7092,7 +7187,7 @@ def paper_cmd(ar, raw=""):
             if need > free + 1e-6:
                 raise ValueError(f"Not enough cash: {sh:g} {t_} at about {lim or price:,.2f} is {need:,.2f}, you have {free:,.2f} free.")
         hit = lim is None or (price <= lim if op == "BUY" else price >= lim)
-        if market_open() and hit:
+        if open_ and hit and not first:
             err = paper_fill(p, o, price)
             if err:
                 raise ValueError(err)
@@ -7100,6 +7195,8 @@ def paper_cmd(ar, raw=""):
             return f"Done: {'bought' if op == 'BUY' else 'sold'} {sh:g} {t_} at {price:,.2f}."
         p["orders"].append(o)
         wjson(paper_file(), p)
+        if lim is None and first:
+            return f"Order {o['id']} placed: {op.lower()} {sh:g} {t_}. The market opened a moment ago, so it fills at the opening price in a minute."
         if lim is None:
             return f"Order {o['id']} placed: {op.lower()} {sh:g} {t_}. The market is closed, so it fills at the open ({next_open_text()})."
         return f"Order {o['id']} placed: {op.lower()} {sh:g} {t_} if the price reaches {lim:,.2f} (now {price:,.2f}). It stays open until it fills or you cancel it."
@@ -7277,6 +7374,35 @@ def _leader_stocks(rows, who):
             "next": ["LEADERS"], "source": "Pretend money only. Values use the latest prices from Yahoo Finance. Not advice."}
 
 
+def idea_prices(splits, now):
+    """Keep the price of every idea comparable: the opening price for one posted while the market was closed, and in today's shares after a split.
+    x["at"] is the day the price is from, x["sp"] the splits already worked in."""
+    day, got = now.date().isoformat(), {}
+    for t_ in {x["t"] for x in _ideas() if x.get("wait")}:
+        got[t_] = paper_open_price(t_, day)
+        if not got[t_] and now.hour >= 10:  # no opening price came: the price now
+            try:
+                got[t_] = paper_price(t_)
+            except Exception:
+                pass
+    with glock("ideas"):
+        L, change = _ideas(), False
+        for x in L:
+            if x.get("wait"):
+                if got.get(x["t"]):
+                    x.update(px=got[x["t"]], at=day)
+                    x.pop("wait")
+                    change = True
+                continue
+            for d, r in sorted(splits.get(x["t"]) or []):
+                if x.get("px") and d not in x.get("sp", []) and (x.get("at") or et_day(x["ts"])) < d <= day:
+                    x["px"] /= r
+                    x.setdefault("sp", []).append(d)
+                    change = True
+        if change:
+            wjson(DATA / "ideas.json", L)
+
+
 def paper_jobs():
     """Background: fill orders for everyone, save each account's value after the close, refresh the leaderboard."""
     ud = DATA / "users"
@@ -7285,16 +7411,27 @@ def paper_jobs():
         users.append(None)
     is_open = market_open()
     now = et_now()
-    snap = now.weekday() < 5 and now.date().isoformat() not in PAPER_HOLIDAYS and (now.hour, now.minute) >= (16, 15)
+    day = now.date().isoformat()
+    slot = day + ("b" if now.hour >= 15 else "")  # splits are looked up twice a day: right after the open, and before the close for one that Yahoo lists late
+    splits = {}
+    if is_open and (now.hour, now.minute) >= (9, 31):
+        accts = [p for p in (_f13_json_path(paper_file(u)) or {} for u in users) if p.get("trades") or p.get("orders")]
+        try:
+            if _PSPLIT["slot"] != slot or any(p.get("split_ck", "") < slot for p in accts):
+                splits = paper_split_list({x["t"] for p in accts for x in p.get("trades", []) + p.get("orders", [])} | {x["t"] for x in _ideas()}, slot)
+            idea_prices(splits, now)
+        except Exception as e:
+            loop_log("paper splits", e)
+    snap = now.weekday() < 5 and day not in PAPER_HOLIDAYS and (now.hour, now.minute) >= (16, 15)
     for u in users:
         tok = S.USER.set(u)
         try:
             p = paper_read()
             if not p:
                 continue
+            want_split = bool(splits) and (p["trades"] or p["orders"]) and p.get("split_ck", "") < slot
             want_fill = is_open and p["orders"]
-            want_snap = snap and (not p.get("hist") or p["hist"][-1][0] != now.date().isoformat())
-            want_split = is_open and (p["pos"] or p["orders"]) and p.get("split_ck", "") < now.date().isoformat()
+            want_snap = snap and (not p.get("hist") or p["hist"][-1][0] != day)
             if not (want_fill or want_snap or want_split):
                 continue
             tick = set(p["pos"]) | {o["t"] for o in p["orders"]}
@@ -7302,11 +7439,13 @@ def paper_jobs():
             with ulock("paper"):
                 p = paper_read()
                 if want_split:
-                    paper_splits(p, now.date().isoformat())
+                    paper_splits(p, day, splits)
+                    if all(splits.get(t_) is not None for t_ in tick):
+                        p["split_ck"] = slot
                 if want_fill:
                     paper_try_orders(p, px)
                 if want_snap:
-                    p.setdefault("hist", []).append([now.date().isoformat(), round(paper_value(p, px), 2)])
+                    p.setdefault("hist", []).append([day, round(paper_value(p, px), 2)])
                     p["hist"] = p["hist"][-400:]
                 wjson(paper_file(), p)
         except Exception as e:
@@ -8331,7 +8470,7 @@ def ptab(**kw):
     me = next((n_ for n_, u_ in paper_names().items() if u_ == (uid() or "local")), None)
     rows = (_paper_board_read() or {}).get("rows", [])
     rank = next((i + 1 for i, r in enumerate(rows) if me and r["name"] == me), None)
-    return {"signed": True, "val": val, "ret": (val / p["start"] - 1) * 100, "gain": val - p["start"], "cash": p["cash"], "name": me, "share": paper_share(), "words": share_words(p), "rank": rank, "of": len(rows), "open": market_open(),
+    return {"signed": True, "log": [{"d": x[0], "w": x[1]} for x in p.get("log", [])[-10:]][::-1], "val": val, "ret": (val / p["start"] - 1) * 100, "gain": val - p["start"], "cash": p["cash"], "name": me, "share": paper_share(), "words": share_words(p), "rank": rank, "of": len(rows), "open": market_open(),
             "hist": [[str(x[0])[:10], round(float(x[1]), 2)] for x in p.get("hist", [])[-250:]], "pos": pos, "orders": [{"id": o["id"], "side": o["side"], "t": o["t"], "sh": o["sh"], "limit": o.get("limit")} for o in p["orders"]],
             "trades": [{"ts": x["ts"][:10], "side": x["side"], "t": x["t"], "sh": x["sh"], "px": x["px"]} for x in p["trades"][-20:]][::-1]}
 
@@ -8421,7 +8560,7 @@ def today(**kw):
     try:
         p = paper_read(uid()) if uid() else paper_read()
         if p and p.get("trades"):
-            px = paper_prices(list(p["pos"])[:12])
+            px = paper_prices(p["pos"])
             val = paper_value(p, {k_: v_ for k_, v_ in px.items() if v_})
             nm = next((n_ for n_, u_ in paper_names().items() if u_ == me), None)
             rows = (_paper_board_read() or {}).get("rows", [])
@@ -8567,6 +8706,7 @@ def ideas(t="", a="", raw="", **kw):
             px0 = None
         if not px0:
             raise ValueError(f"Could not get a price for {tk}. Check the ticker.")
+        live = market_open() and not first_minute()  # otherwise its price is the next opening price, like an order in the paper account
         with glock("ideas"):
             L = _ideas()
             today = dt.datetime.now().date().isoformat()
@@ -8575,9 +8715,11 @@ def ideas(t="", a="", raw="", **kw):
             if any(x["u"] == me and x["t"] == tk and x["text"] == text for x in L[-50:]):
                 return ideas(a="MINE")
             nid = max([x["id"] for x in L] or [0]) + 1
-            L.append({"id": nid, "u": me, "name": nm, "t": tk, "v": vw, "text": text, "ts": dt.datetime.now().isoformat(timespec="seconds"), "px": px0, "likes": []})
+            L.append({"id": nid, "u": me, "name": nm, "t": tk, "v": vw, "text": text, "ts": dt.datetime.now().isoformat(timespec="seconds"),
+                      **({"px": px0} if live else {"px": None, "wait": 1}), "likes": []})
             wjson(DATA / "ideas.json", L[-3000:])
-        msg, ar = f"Posted. {tk} was {px0:,.2f} when you posted; the page tracks it from here.", []
+        msg, ar = (f"Posted. {tk} was {px0:,.2f} when you posted; the page tracks it from here." if live else
+                   f"Posted. The market is closed, so the page tracks {tk} from its next opening price."), []
     if ar[:1] == ["REPORT"] and len(ar) > 1 and num(ar[1]):
         iid = int(num(ar[1]))
         with glock("ideas"):
@@ -8649,7 +8791,7 @@ def ideas(t="", a="", raw="", **kw):
     rows = []
     for x in sel:
         now = px.get(x["t"])
-        r_ = (now / x["px"] - 1) * 100 if now and x["px"] else None
+        r_ = (now / x["px"] - 1) * 100 if now and x.get("px") else None
         call = ""
         if r_ is not None and x["v"] != "Watching" and abs(r_) >= 1:
             call = "Right so far" if (r_ > 0) == (x["v"] == "Bullish") else "Wrong so far"
@@ -8658,7 +8800,7 @@ def ideas(t="", a="", raw="", **kw):
             acts.append(f"delete|IDEAS DEL {x['id']}")
         if x["u"] != me and me not in x.get("reports", []):
             acts.append(f"report|IDEAS REPORT {x['id']}")
-        rows.append({"when": x["ts"][:10], "who": x["name"], "t": x["t"], "v": x["v"], "text": x["text"], "p0": x["px"], "r": r_, "call": call,
+        rows.append({"when": x["ts"][:10], "who": x["name"], "t": x["t"], "v": x["v"], "text": x["text"], "p0": x["px"] or "at the next open", "r": r_, "call": call,
                      "likes": len(x["likes"]), "act": acts[0] if acts else "", "act2": acts[1] if len(acts) > 1 else "", "act3": acts[2] if len(acts) > 2 else "", "_cmd": f"{x['t']} DES"})
     nm = my_name()
     blocks = []
@@ -8672,6 +8814,7 @@ def ideas(t="", a="", raw="", **kw):
                   if rows else {"type": "text", "title": view, "text": "No ideas here yet."})
     return {"title": "IDEAS", "sub": "member ideas", "notes": ([msg] if msg else []) + [
         "Members' own ideas, with the price when each was posted and how it has moved since. \"Right so far\" means the stock moved at least 1% the way they called it. "
+        "An idea posted while the market is closed starts at the next opening price, and prices from before a stock split are converted. "
         "These are opinions from other members, not advice. Do your own research."],
             "blocks": blocks, "next": ["IDEAS TOP", "IDEAS MINE", "LISTS", "LEARN"], "source": "Prices from Yahoo Finance, may be delayed. Posts are members' opinions."}
 
