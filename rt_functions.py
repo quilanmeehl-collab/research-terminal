@@ -1228,6 +1228,24 @@ def ret(s, days):
     return (s.iloc[-1] / s.iloc[-1 - days] - 1) * 100
 
 
+def back(s, **off):
+    """The move in % since the last price on or before that long ago, by date: back(s, years=1). Coins have a price every day, stocks do not,
+    so a number of rows is not a length of time. None when the prices do not go back that far."""
+    s = s.dropna()
+    if len(s) < 2:
+        return None
+    goal = s.index[-1] - pd.DateOffset(**off)
+    old = s[s.index <= goal]
+    base = old.iloc[-1] if len(old) else s.iloc[0] if (s.index[0] - goal).days <= 7 else None  # a one-year download can begin a few days late
+    return None if base is None else float(s.iloc[-1] / base - 1) * 100
+
+
+def stock_days(px):
+    """Without the days on which only coins have a price, when stocks are in the table too."""
+    st = [c for c in px.columns if not re.search(r"-[A-Z]{3,4}$|=", c)]
+    return px[px[st].notna().any(axis=1)] if st and len(st) < len(px.columns) else px
+
+
 def ytd(s):
     s = s.dropna()
     if s.empty:
@@ -1480,9 +1498,12 @@ def comp(t="", a="", period="", tickers="", **kw):
     names = list(dict.fromkeys(names))[:8]
     if len(names) < 2:
         names += [x for x in ("SPY", "QQQ") if x not in names]
-    px = closes(names, "5y").ffill()
-    n = {"3M": 64, "6M": 127, "1Y": 253, "2Y": 505, "5Y": 1260}.get(period)
-    win = px[px.index.year == px.index[-1].year] if period == "YTD" else px.tail(n)
+    px = stock_days(closes(names, "5y")).ffill()
+    end = px.index[-1]
+    goal = pd.Timestamp(end.year - 1, 12, 31) if period == "YTD" else end - {"3M": pd.DateOffset(months=3), "6M": pd.DateOffset(months=6), "2Y": pd.DateOffset(years=2), "5Y": pd.DateOffset(years=5)}.get(period, pd.DateOffset(years=1))
+    old = px.index[px.index <= goal]
+    win = px[px.index >= old[-1]] if len(old) else px  # it starts with the last price before the window, so the first day counts too
+    yr = 252 if any(not n_.endswith("-USD") for n_ in names) else 365
     traces, rows = [], []
     for i, nm in enumerate(names):
         if nm not in win:
@@ -1493,17 +1514,17 @@ def comp(t="", a="", period="", tickers="", **kw):
         traces.append({"type": "scatter", "x": [d.strftime("%Y-%m-%d") for d in s.index], "y": (s / s.iloc[0] * 100).round(2).tolist(),
                        "name": nm, "line": {"color": PALETTE[i % len(PALETTE)], "width": 2}})
         full = px[nm].dropna()
-        dr = full.pct_change().dropna().tail(252)
-        rows.append({"t": nm, "last": float(full.iloc[-1]), "p": (s.iloc[-1] / s.iloc[0] - 1) * 100, "m1": ret(full, 21), "m3": ret(full, 63),
-                     "ytd": ytd(full), "y1": ret(full, 252), "vol": float(dr.std() * math.sqrt(252) * 100) if len(dr) > 20 else None,
-                     "dd": float((full.tail(252) / full.tail(252).cummax() - 1).min() * 100), "_cmd": f"{nm} DES"})
+        dr = full.pct_change().dropna().tail(yr)
+        rows.append({"t": nm, "last": float(full.iloc[-1]), "p": (s.iloc[-1] / s.iloc[0] - 1) * 100, "m1": back(full, months=1), "m3": back(full, months=3),
+                     "ytd": ytd(full), "y1": back(full, years=1), "vol": float(dr.std() * math.sqrt(yr) * 100) if len(dr) > 20 else None,
+                     "dd": float((full.tail(yr) / full.tail(yr).cummax() - 1).min() * 100), "_cmd": f"{nm} DES"})
     rows.sort(key=lambda r: -(r["p"] or -1e9))
     okn = [n_ for n_ in names if n_ in px.columns and not px[n_].dropna().empty]
-    corr = px[okn].pct_change().tail(252).corr().round(2) if 2 <= len(okn) <= 8 else None
+    corr = px[okn].pct_change().tail(yr).corr().round(2) if 2 <= len(okn) <= 8 else None
     blocks = [form("{tickers} COMP", [("tickers", "Tickers to compare (separated by spaces)", " ".join(names))], "Compare"),
               chart(traces, {"showlegend": True, "legend": {"orientation": "h", "y": 1.08}, "yaxis": {"title": "start = 100"}}, 420),
-              table(rows, [("t", "Ticker", "cmd"), ("last", "Last", "num2"), ("p", period, "spct1"), ("m1", "1M", "spct1"), ("m3", "3M", "spct1"),
-                           ("ytd", "YTD", "spct1"), ("y1", "1Y", "spct1"), ("vol", "Vol 1Y %", "num1"), ("dd", "Max DD 1Y", "spct1")], "Performance")]
+              table(rows, [("t", "Ticker", "cmd"), ("last", "Last", "num2"), ("p", period, "spct1"), ("m1", "1M", "spct1")] +
+                          [c_ for c_ in (("m3", "3M", "spct1"), ("ytd", "YTD", "spct1"), ("y1", "1Y", "spct1")) if c_[1] != period] + [ ("vol", "Vol 1Y %", "num1"), ("dd", "Max DD 1Y", "spct1")], "Performance")]
     if corr is not None:
         crow = [{"t": i, **{c: corr.loc[i, c] for c in corr.columns}} for i in corr.index]
         blocks.append(table(crow, [("t", "", "text")] + [(c, c, "num2") for c in corr.columns], "Correlation of daily returns, 1Y"))
@@ -1608,8 +1629,8 @@ def perf_rows(tickers, px):
         s = px[nm].dropna()
         if len(s) < 2:
             continue
-        rows.append({"t": nm, "name": NICE.get(nm, ""), "last": float(s.iloc[-1]), "d1": moved(px, nm), "w1": ret(s, 5), "m1": ret(s, 21),
-                     "ytd": ytd(s), "y1": ret(s, 252) if len(s) > 252 else (s.iloc[-1] / s.iloc[0] - 1) * 100, "_cmd": f"{nm} GP"})
+        rows.append({"t": nm, "name": NICE.get(nm, ""), "last": float(s.iloc[-1]), "d1": moved(px, nm), "w1": back(s, weeks=1), "m1": back(s, months=1),
+                     "ytd": ytd(s), "y1": back(s, years=1), "_cmd": f"{nm} GP"})
     return rows
 
 
@@ -1688,7 +1709,7 @@ def wl(t="", a="", **kw):
             "blocks": [grid(form("WL ADD {ticker}", [("ticker", f"Add a ticker to {d['active'].lower()}", "")], "Add"),
                             form("WL NEW {name}", [("name", "Start another list (for example SWINGS or EARNINGS)", "")], "New list")),
                        table(rows, cols) if rows else {"type": "text", "text": "This list is empty. Add a ticker above."}],
-            "source": "yfinance (some quotes delayed)"}
+            "source": "yfinance (some quotes delayed). Moves of a week and longer include dividends."}
 
 
 @fn("mkt", "Market overview: indices, futures, rates, FX, commodities, sectors", "MKT", ticker=False, group="Markets")
@@ -2130,7 +2151,7 @@ def rv(t="", a="", peers="", **kw):
             except Exception:
                 m["mcap"] = None
         s = px[m["t"]].dropna() if m["t"] in px else pd.Series(dtype=float)
-        rows.append({**m, "y1": ret(s, len(s) - 1) if len(s) > 2 else None, "fcfy": fcfy,
+        rows.append({**m, "y1": back(s, years=1), "fcfy": fcfy,
                      "_cmd": f"{m['t']} DES", "_cls": "total" if m["t"] == t else ""})
     keys = ["pe", "fpe", "evebitda", "ps", "gm", "om", "nm", "roe", "revg", "fcfy", "y1"]
     med = {"t": "Median", "name": "", "_cls": "abs"}
@@ -3366,8 +3387,68 @@ def port_splits(pf):
     return pf, notes
 
 
+def port_spread(pf, names, rets):
+    """How spread out the money is, as (rows for the table, the same as checks)."""
+    wts = pf.set_index("ticker")["weight"].sort_values(ascending=False)
+    top1, top3 = float(wts.iloc[0]), float(wts.iloc[:3].sum())
+    checks = []
+    checks.append(["Biggest position", f"{wts.index[0]} {top1:.0f}%", "Good" if top1 <= 25 else "Watch",
+                   "Over 25% in one stock means one bad report can sink the whole portfolio." if top1 > 25 else "No single stock dominates."])
+    if len(names) <= 3:
+        checks.append(["Number of holdings", f"{len(names)} position{'s' if len(names) != 1 else ''}", "Watch",
+                       "With 3 or fewer holdings, each one swings the whole result. A broad fund like SPY counts as many stocks."])
+    else:
+        checks.append(["Top 3 positions", f"{top3:.0f}% of the money", "Good" if top3 <= 60 else "Watch",
+                       "Most of your result depends on these three." if top3 > 60 else "Spread is reasonable."])
+    if rets is not None and rets.shape[1] >= 2:
+        names = list(rets.columns)
+        cm = rets[names].tail(252).corr().values
+        avgc = float((cm.sum() - len(names)) / (len(names) ** 2 - len(names)))
+        checks.append(["How much your stocks move together", f"{avgc:.2f} average correlation", "Good" if avgc < 0.6 else "Watch",
+                       "High means they tend to rise and fall together, so owning more of them adds less protection." if avgc >= 0.6 else "They do not all move in lockstep, which spreads risk."])
+    return [{"c": c_[0], "r": c_[1], "s": {"Good": "OK", "Watch": "Look"}[c_[2]], "m": c_[3]} for c_ in checks], checks
+
+
+CUR_EXCH = {"L": "GBp", "TO": "CAD", "V": "CAD", "NE": "CAD", "DE": "EUR", "F": "EUR", "PA": "EUR", "AS": "EUR", "MI": "EUR", "MC": "EUR", "BR": "EUR", "HE": "EUR", "LS": "EUR", "VI": "EUR", "IR": "EUR",
+            "T": "JPY", "HK": "HKD", "KS": "KRW", "KQ": "KRW", "SW": "CHF", "AX": "AUD", "ST": "SEK", "CO": "DKK", "OL": "NOK", "NS": "INR", "BO": "INR", "TW": "TWD", "TWO": "TWD", "SS": "CNY",
+            "SZ": "CNY", "SA": "BRL", "MX": "MXN", "TA": "ILA", "JO": "ZAc", "SI": "SGD", "JK": "IDR"}  # for when Yahoo's summary does not answer
+
+
+def port_cur(t):
+    """The currency a holding is priced in. Only tickers of other countries (with a dot) and coins against other money can be anything but dollars."""
+    if "." not in t:
+        return t.rsplit("-", 1)[1] if re.search(r"-(EUR|GBP|CAD|AUD|JPY)$", t) else "USD"
+    try:
+        c = info(t).get("currency")
+    except Exception:
+        c = None
+    return c or CUR_EXCH.get(t.rsplit(".", 1)[1], "USD")
+
+
+def port_dollars(names):
+    """({ticker: dollars for one unit of its price}, one line about the rates used, tickers whose rate did not load)"""
+    per, used, lost = {}, {}, []
+    for n_, c in zip(names, pmap(port_cur, names, n=6)):
+        c = c or "USD"
+        iso = cur_iso(c)
+        if iso == "USD":
+            per[n_] = 1.0 / cur_per(c)
+            continue
+        try:
+            used[iso] = fx_rate(iso, "USD")
+            per[n_] = used[iso] / cur_per(c)
+        except Exception:
+            lost.append(n_)
+    line = "Converted to dollars: " + ", ".join(f"1 {k_} = ${v:.4g}" for k_, v in sorted(used.items())) + ". Price and cost stay in the money each stock trades in" + \
+           (", in London that is pence" if "GBP" in used else "") + ". Moves of the currency itself are not in the yearly figures." if used else ""
+    return per, line, lost
+
+
 def port_card(pf, names, pr, spy, total, rets=None):
-    """Plain-words report card for the portfolio, at today's weights over the last two years."""
+    """Plain-words report card for the portfolio, at today's weights over the last two years. pr is empty when no holding has a year of prices."""
+    if not len(pr):
+        rows, _ = port_spread(pf, names, None)
+        return [], "None of your holdings has a full year of prices yet, so there is nothing to compare with the market.", [table(rows, FLAG_COLS, "Report card")]
     curve, bench = (1 + pr).cumprod(), (1 + spy).cumprod()
     n = len(pr)
     ann = curve.iloc[-1] ** (252 / n) - 1
@@ -3379,15 +3460,13 @@ def port_card(pf, names, pr, spy, total, rets=None):
         rf = 0.04
     sharpe = (ann - rf) / vol if vol else None
     ssharpe = (sann - rf) / (spy.std() * math.sqrt(252)) if sann is not None and spy.std() else None
-    y1 = float(curve.iloc[-1] / curve.iloc[max(0, n - 253)] - 1) * 100
-    sy1 = float(bench.iloc[-1] / bench.iloc[max(0, len(bench) - 253)] - 1) * 100 if len(bench) > 30 else None
+    y1 = float((1 + pr).tail(252).prod() - 1) * 100
+    sy1 = float((1 + spy).tail(252).prod() - 1) * 100 if len(bench) > 30 else None
     mo = (1 + pr).resample("ME").prod() - 1
     smo = (1 + spy).resample("ME").prod() - 1
     dd_now = float(curve.iloc[-1] / curve.cummax().iloc[-1] - 1) * 100
     mdd = float((curve / curve.cummax() - 1).min()) * 100
     smdd = float((bench / bench.cummax() - 1).min()) * 100 if len(bench) > 30 else None
-    wts = pf.set_index("ticker")["weight"].sort_values(ascending=False)
-    top1, top3 = float(wts.iloc[0]), float(wts.iloc[:3].sum())
     checks = []
     if sy1 is not None:
         diff = y1 - sy1
@@ -3397,21 +3476,10 @@ def port_card(pf, names, pr, spy, total, rets=None):
         checks.append(["Return for the risk taken (Sharpe)", f"{sharpe:.2f}" + (f" vs SPY {ssharpe:.2f}" if ssharpe is not None else ""),
                        "Good" if ssharpe is None or sharpe >= ssharpe else "Watch",
                        "How much return you got for each unit of ups and downs, after the T-bill rate. Above 1 is strong, under 0.5 is weak."])
-    checks.append(["Worst drop (2 years)", f"{mdd:.1f}%" + (f" vs SPY {smdd:.1f}%" if smdd is not None else ""),
+    checks.append([f"Worst drop ({'2 years' if (pr.index[-1] - pr.index[0]).days > 690 else f'since {pr.index[0]:%b %Y}'})", f"{mdd:.1f}%" + (f" vs SPY {smdd:.1f}%" if smdd is not None else ""),
                    "Good" if smdd is None or mdd >= smdd - 5 else "Watch", "The biggest fall from a high. Ask yourself if you could sit through it again without selling."])
-    checks.append(["Biggest position", f"{wts.index[0]} {top1:.0f}%", "Good" if top1 <= 25 else "Watch",
-                   "Over 25% in one stock means one bad report can sink the whole portfolio." if top1 > 25 else "No single stock dominates."])
-    if len(names) <= 3:
-        checks.append(["Number of holdings", f"{len(names)} position{'s' if len(names) != 1 else ''}", "Watch",
-                       "With 3 or fewer holdings, each one swings the whole result. A broad fund like SPY counts as many stocks."])
-    else:
-        checks.append(["Top 3 positions", f"{top3:.0f}% of the money", "Good" if top3 <= 60 else "Watch",
-                       "Most of your result depends on these three." if top3 > 60 else "Spread is reasonable."])
-    if len(names) >= 2 and rets is not None:
-        cm = rets[names].tail(252).corr().values
-        avgc = float((cm.sum() - len(names)) / (len(names) ** 2 - len(names)))
-        checks.append(["How much your stocks move together", f"{avgc:.2f} average correlation", "Good" if avgc < 0.6 else "Watch",
-                       "High means they tend to rise and fall together, so owning more of them adds less protection." if avgc >= 0.6 else "They do not all move in lockstep, which spreads risk."])
+    _, more = port_spread(pf, names, rets)
+    checks += more
     rows = [{"c": c_[0], "r": c_[1], "s": c_[2], "m": c_[3]} for c_ in checks]
     for r in rows:
         r["s"] = {"Good": "OK", "Watch": "Look"}[r["s"]]
@@ -3423,9 +3491,9 @@ def port_card(pf, names, pr, spy, total, rets=None):
     summary = (f"{good} of {len(checks)} checks look healthy. " + ("You are beating the market with similar or less risk." if checks and checks[0][2] == "Good" and (sharpe or 0) >= (ssharpe or 0)
                else "Compare yourself with simply owning SPY: if you trail it for years, the extra work is not paying."))
     best, worst = mo.idxmax(), mo.idxmin()
-    cost = (pf["cost"] * pf["shares"]).sum() if "cost" in pf.columns and pf["cost"].notna().all() else None
+    cost = (pf["cost"] * pf["shares"] * pf["usd"]).sum() if "cost" in pf.columns and pf["cost"].notna().all() else None
     mine = (total / cost - 1) * 100 if cost else None
-    k = [kpi("Your return since buying", mine, "spct1"), kpi("This mix, last 12 months", y1, "spct1"), kpi("SPY, last 12 months", sy1, "spct1"), kpi("Sharpe (this mix)", sharpe),
+    k = [kpi("Your return since buying, without dividends", mine, "spct1"), kpi("This mix, last 12 months", y1, "spct1"), kpi("SPY, last 12 months", sy1, "spct1"), kpi("Sharpe (this mix)", sharpe),
          kpi("Below last high now", dd_now, "spct1"),
          kpi(f"Best month ({best:%b %y})", float(mo.max()) * 100, "spct1"), kpi(f"Worst month ({worst:%b %y})", float(mo.min()) * 100, "spct1"),
          kpi("Months up", float((mo > 0).mean() * 100), "pct1")]
@@ -3536,24 +3604,41 @@ def port(t="", a="", view="", **kw):
         px = px[names]
     was = set(px.attrs.get("was", ())) & set(names)
     pf, split_notes = port_splits(pf)
+    per, fx_line, lost = port_dollars(names)
+    if lost:
+        pf = pf[~pf["ticker"].isin(lost)].reset_index(drop=True)
+        names = [n_ for n_ in names if n_ not in lost]
+        if not names:
+            raise RuntimeError("The exchange rates did not load. Try again in a minute.")
+        px = px[names]
+        was &= set(names)
     last, prev = px.iloc[-1], px.iloc[-2]
+    pf["usd"] = pf["ticker"].map(per)
     pf["price"] = pf["ticker"].map(last)
     pf["d1"] = pf["ticker"].map((last / prev - 1) * 100)
     if was:
         pf.loc[pf["ticker"].isin(was), "d1"] = np.nan
-    pf["value"] = pf["shares"] * pf["price"]
+    pf["value"] = pf["shares"] * pf["price"] * pf["usd"]
     total = float(pf["value"].sum())
     pf["weight"] = pf["value"] / total * 100
     if "cost" in pf.columns:
-        pf["pnl"] = (pf["price"] - pf["cost"]) * pf["shares"]
+        pf["pnl"] = (pf["price"] - pf["cost"]) * pf["shares"] * pf["usd"]
         pf["pnl_pct"] = (pf["price"] / pf["cost"] - 1) * 100
-    rets = px[names].pct_change().dropna()
-    w = (pf.set_index("ticker")["weight"] / 100).reindex(names).values
-    pr = pd.Series(rets.values @ w, index=rets.index)
+    # what this mix did: on the days US stocks trade, and only with holdings that have at least a year of prices
+    spy = closes(["SPY"], "2y")["SPY"].dropna()
+    hist = px[px.index.isin(spy.index)]
+    goal = hist.index[-1] - pd.DateOffset(years=1)
+    young = [n_ for n_ in names if (hist[n_].first_valid_index() or hist.index[-1]) > goal + pd.Timedelta(days=7)]
+    mix = [n_ for n_ in names if n_ not in young]
+    rets = hist[mix].pct_change().dropna() if mix else pd.DataFrame()
+    w = pf.set_index("ticker")["value"].reindex(mix).values
+    pr = pd.Series(rets.values @ (w / w.sum()), index=rets.index) if mix else pd.Series(dtype=float)
+    years = (pr.index[-1] - pr.index[0]).days / 365.25 if len(pr) else 0
+    span = "2 years" if years > 1.9 else f"since {pr.index[0]:%b %Y}" if len(pr) else ""
     curve = (1 + pr).cumprod()
 
     try:
-        opt, onote = (port_models(rets), "") if len(names) >= 2 and len(rets) > 30 else ({}, "")
+        opt, onote = (port_models(rets), "") if len(mix) >= 2 and len(rets) > 30 else ({}, "")
     except Exception as e:
         loop_log("port models", e)
         opt, onote = {}, "The model weights could not be worked out for this mix."
@@ -3563,12 +3648,13 @@ def port(t="", a="", view="", **kw):
             r[k_] = opt.get(k_, {}).get(r["ticker"])
         r["_cmd"] = f"{r['ticker']} DES"
         r["del"] = f"remove|PORT DEL {r['ticker']}"
-    spy = closes(["SPY"], "2y")["SPY"].pct_change().reindex(pr.index).dropna()
+    spy = spy.pct_change().reindex(pr.index).dropna()
     beta = float(np.cov(pr.reindex(spy.index), spy)[0, 1] / spy.var()) if len(spy) > 30 else None
-    day = None if was else float((pf["value"] * pf["d1"] / 100).sum())
-    k = [kpi("Total value", total, "money"), kpi("Today", day, "smoney"), kpi("Total P&L", float(pf["pnl"].sum()) if "pnl" in pf else None, "smoney"),
-         kpi("Ann. return 2y", float((curve.iloc[-1] ** (252 / len(pr)) - 1) * 100), "spct1"), kpi("Ann. volatility", float(pr.std() * math.sqrt(252) * 100), "pct1"),
-         kpi("Max drawdown", float((curve / curve.cummax() - 1).min() * 100), "spct1"), kpi("Beta vs SPY", beta)]
+    day = None if was else float((pf["value"] - pf["value"] / (1 + pf["d1"] / 100)).sum())
+    k = [kpi("Total value", total, "money"), kpi("Today", day, "smoney"), kpi("Total P&L", float(pf["pnl"].sum()) if "pnl" in pf and pf["pnl"].notna().any() else None, "smoney")]
+    if len(pr):
+        k += [kpi(f"Return a year, {span}", float((curve.iloc[-1] ** (252 / len(pr)) - 1) * 100), "spct1"), kpi("Ann. volatility", float(pr.std() * math.sqrt(252) * 100), "pct1"),
+              kpi("Max drawdown", float((curve / curve.cummax() - 1).min() * 100), "spct1"), kpi("Beta vs SPY", beta)]
     cols = [("ticker", "Ticker", "cmd"), ("shares", "Shares", "num0"), ("cost", "Avg cost", "num2"), ("price", "Price", "num2"), ("d1", "1D", "spct2"), ("value", "Value", "num2"), ("weight", "Weight %", "num1"),
             ("pnl", "P&L", "snum2"), ("pnl_pct", "P&L %", "spct1"), ("mv", "Min-var %", "num1"), ("ms", "Max-Sharpe %", "num1"), ("rp", "Risk-parity %", "num1"), ("del", "", "cmdbtn")]
     bench = (1 + spy).cumprod()
@@ -3580,17 +3666,26 @@ def port(t="", a="", view="", **kw):
     notes = ["This is the SAMPLE portfolio. Add your own position below and the samples disappear."] if sample else []
     if bad:
         notes.append("No price data found for: " + ", ".join(bad) + ". Remove with PORT DEL TICKER.")
+    if lost:
+        notes.append("Left out, because the exchange rate did not load: " + ", ".join(lost) + ".")
+    if fx_line:
+        notes.append(fx_line)
+    if young:
+        notes.append(f"{', '.join(young)} {'has' if len(young) == 1 else 'have'} less than a year of prices, so {'it is' if len(young) == 1 else 'they are'} left out of the yearly figures and the comparison with SPY.")
+    free = pf[pf["cost"].isna()]["ticker"].tolist() if "cost" in pf.columns else []
+    if free and len(free) < len(pf):
+        notes.append(f"Total P&L leaves out {', '.join(free)}: no cost typed in.")
     tabs = [{"param": "view", "options": PORT_VIEWS, "current": view}]
     if view == "Report card":
         ck, summary, cblocks = port_card(pf, names, pr, spy, total, rets)
         return {"title": "PORT", "sub": "report card", "tabs": tabs, "kpis": ck, "notes": split_notes + notes + [summary, "\"Your return since buying\" uses what you actually paid. Everything else asks a different question: how would today's exact mix have done if you had held it for the last year or two? "
                 "So if you bought after a big drop, you can be up while the mix shows a loss. Flags: orange or red means worth a look, not that something is wrong."],
-                "blocks": cblocks + [c1], "next": ["PORT", "CORR", "RISK"],
-                "source": "Prices: yfinance. Sharpe uses the 3-month T-bill rate. Not advice."}
+                "blocks": cblocks + ([c1] if len(pr) else []), "next": ["PORT", "CORR", "RISK"],
+                "source": "Prices: yfinance. The mix and SPY are both with dividends. Sharpe uses the 3-month T-bill rate. Not advice."}
     if onote:
         notes.append(onote)
-    return {"title": "PORT", "sub": "my portfolio", "tabs": tabs, "kpis": k, "notes": split_notes + notes, "blocks": [pform, table(rows, cols), grid(c1, c2)],
-            "source": "Prices: yfinance. Min-variance, max-Sharpe and risk-parity columns are textbook models worked out from 2 years of past returns, not recommendations."}
+    return {"title": "PORT", "sub": "my portfolio", "tabs": tabs, "kpis": k, "notes": split_notes + notes, "blocks": [pform, table(rows, cols), grid(c1, c2) if len(pr) else c2],
+            "source": "Prices: yfinance. P&L is without dividends, the yearly figures and SPY are with them. Min-variance, max-Sharpe and risk-parity columns are textbook models worked out from 2 years of past returns, not recommendations."}
 
 
 # ------------------------------------------------------------------ TAPE: moving ticker and headline crawl
@@ -4522,7 +4617,7 @@ def seas(t="", a="", **kw):
     return {"title": f"{t} SEAS", "sub": "seasonality", "ctx": t, "kpis": k, "kpis_after": True,
             "notes": [f"Based on {len(yrs)} years. Past patterns are weak evidence: a month that was up 7 years out of 10 can easily be down this year."],
             "blocks": [grid(c1, c2), table(rows, [("m", "Month", "text"), ("avg", "Average", "spct1"), ("med", "Median", "spct1"), ("win", "Up years %", "num0"), ("best", "Best", "spct1"), ("worst", "Worst", "spct1"), ("n", "Years", "num0")])],
-            "source": "Daily closes via yfinance, month-end to month-end returns."}
+            "source": "Daily closes via yfinance, month-end to month-end moves of the price, without dividends."}
 
 
 # ------------------------------------------------------------------ CORR: correlation grid
@@ -4619,7 +4714,7 @@ def rot(t="", a="", **kw):
             "blocks": [chart(traces, lay, 460, "Where each sector sits"),
                        table(rows + [spy_row], [("s", "Sector", "cmdbtn"), ("w", "1 week", "spct1"), ("m", "1 month", "spct1"), ("q", "3 months", "spct1"), ("h", "6 months", "spct1"),
                                                 ("y", "Year to date", "spct1"), ("rs", "3M vs S&P", "spct1"), ("ph", "Phase", "text")], "Returns (click a sector to chart it against SPY)")],
-            "source": "Sector SPDR ETFs via yfinance, daily closes"}
+            "source": "Sector SPDR ETFs via yfinance, daily closes, without dividends"}
 
 
 # ------------------------------------------------------------------ IBUY: market-wide insider buying (SEC Form 4, built up in the background)
@@ -5592,7 +5687,7 @@ def energy(t="", a="", **kw):
         if c not in px or px[c].dropna().empty:
             continue
         s = px[c].dropna()
-        rows.append({"t": c, "name": nm, "unit": unit, "last": float(s.iloc[-1]), "d1": moved(px, c), "m1": ret(s, 21), "y1": ret(s, 252), "_cmd": f"{c} GP 1Y"})
+        rows.append({"t": c, "name": nm, "unit": unit, "last": float(s.iloc[-1]), "d1": moved(px, c), "m1": back(s, months=1), "y1": back(s, years=1), "_cmd": f"{c} GP 1Y"})
     for r in rows[:3]:
         k.append(kpi(r["name"], r["last"], "num2"))
     blocks = [table(rows, [("t", "Future", "cmd"), ("name", "What", "text"), ("last", "Price", "num2"), ("unit", "Unit", "text"), ("d1", "1D", "spct2"),

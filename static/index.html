@@ -2464,9 +2464,10 @@ async function chartLoad(){const t=M2.t,k=lineKey(M2.rng),L=(LINES[t]||{})[k];ch
 const CHN=140,CHW=390,CHH=240,CHR=376;let CH=null,chR=0;
 const bendTo=(a,n)=>Array.from({length:n},(_,i)=>{const p=i/(n-1)*(a.length-1),k=Math.floor(p),f=p-k;return a[k]+(k+1<a.length?(a[k+1]-a[k])*f:0);});
 function chartDraw(){const t=M2.t,rng=M2.rng,box=sheetEl&&sheetEl.querySelector('#sh_chart');if(!box)return;const L=(LINES[t]||{})[lineKey(rng)];box.classList.toggle('wait',!L);if(!L){box.querySelector('svg.ln')?.remove();box.querySelector('.shdot')?.remove();cancelAnimationFrame(chR);CH=null;return;}
-  let xs=L.x,ys=L.y;if(lineKey(rng)==='D'){const yr=String(xs[xs.length-1]).slice(0,4),n=rng==='YTD'?xs.filter(x=>String(x).startsWith(yr)).length:(L.cut[rng]||xs.length);xs=xs.slice(-n);ys=ys.slice(-n);}
+  let xs=L.x,ys=L.y;if(lineKey(rng)==='D'){const yr=String(xs[xs.length-1]).slice(0,4),n=rng==='YTD'?xs.filter(x=>String(x).startsWith(yr)).length+1:(L.cut[rng]||xs.length);xs=xs.slice(-n);ys=ys.slice(-n);}
   const pts=ys.map((v,i)=>[i,+v]).filter(p=>isFinite(p[1]));if(pts.length<2)return;
-  const up=pts[pts.length-1][1]>=pts[0][1],mn=Math.min(...pts.map(p=>p[1])),mx=Math.max(...pts.map(p=>p[1])),r=(mx-mn)||1,Y=pts.map(p=>18+(1-(p[1]-mn)/r)*(CHH-36));
+  const q_=rng==='1D'&&M2.q&&M2.q.t===t&&M2.q.abs!=null&&M2.q.last!=null?M2.q:null,from0=q_?q_.last-q_.abs:pts[0][1];   // a day is measured from yesterday's close, not from its first five minutes
+  const up=pts[pts.length-1][1]>=from0,mn=Math.min(...pts.map(p=>p[1])),mx=Math.max(...pts.map(p=>p[1])),r=(mx-mn)||1,Y=pts.map(p=>18+(1-(p[1]-mn)/r)*(CHH-36));
   let sv_=box.querySelector('svg.ln');const first=!sv_;
   if(first){box.insertAdjacentHTML('afterbegin',`<svg class="ln" viewBox="0 0 ${CHW} ${CHH}" preserveAspectRatio="none" aria-hidden="true"><polygon/><polyline fill="none" stroke-width="2.2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg><i class="shdot" aria-hidden="true"></i>`);sv_=box.querySelector('svg.ln');}
   const pg=sv_.querySelector('polygon'),pl=sv_.querySelector('polyline'),dot=box.querySelector('.shdot');
@@ -2474,7 +2475,7 @@ function chartDraw(){const t=M2.t,rng=M2.rng,box=sheetEl&&sheetEl.querySelector(
   pg.setAttribute('fill',up?'url(#m2gu)':'url(#m2gd)');pl.setAttribute('stroke',up?'#3ddc84':'#ff7a70');dot.className='shdot '+(up?'u':'d');dot.style.left=CHR/CHW*100+'%';
   cancelAnimationFrame(chR);const to=bendTo(Y,CHN),from=!first&&CH&&CH.t===t?CH.y:null;CH={t,y:to};
   if(from&&!calm()&&to.some((y,i)=>Math.abs(y-from[i])>1.5)){const t0=performance.now();const st=now=>{if(!CH||CH.t!==t)return;const k=Math.min(1,(now-t0)/460),e=1-Math.pow(1-k,4);const A=to.map((y,i)=>from[i]+(y-from[i])*e);if(k<1){put_(A);CH.y=A;chR=requestAnimationFrame(st);}else{put_(Y);CH.y=to;}};chR=requestAnimationFrame(st);}else put_(Y);
-  const rd=box.querySelector('#sh_rd'),cur=box.querySelector('#sh_cur');const pct=(pts[pts.length-1][1]/pts[0][1]-1)*100;const base=`${rng}: <span class="${cls(pct)}">${sg(pct)}</span>`;rd.innerHTML=base;
+  const rd=box.querySelector('#sh_rd'),cur=box.querySelector('#sh_cur');const pct=q_&&q_.chg!=null?q_.chg:(pts[pts.length-1][1]/from0-1)*100;const base=`${rng}: <span class="${cls(pct)}">${sg(pct)}</span>`;rd.innerHTML=base;
   // press and slide on the chart to read a price
   const at=e=>{const b=box.getBoundingClientRect(),w=b.width*CHR/CHW,x=Math.max(0,Math.min(w,(e.touches?e.touches[0].clientX:e.clientX)-b.left));const i=Math.round(x/w*(pts.length-1));cur.style.display='block';cur.style.left=x+'px';
     rd.textContent=`${nf(pts[i][1],2)} \u00b7 ${String(xs[pts[i][0]]||'').replace('T',' ').slice(0,16)}`;};
