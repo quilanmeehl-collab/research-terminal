@@ -10695,12 +10695,29 @@ def health_blocks():
         add("Backup", f"{_since_words(now - k_['at'])}, {k_['files']} files" + (f", missing or damaged: {', '.join(k_['bad'][:3])}" if k_.get("bad") else ""), not k_.get("bad") and now - k_["at"] < 2 * 86400)
     except Exception:
         add("Backup", "tools/backup.py has not run on this server", False)
+    try:
+        import rt_push
+        good, lost = rt_push.today()
+        people = len({v for v in _gread("push_owner.json", {}).values()})
+        add("Alerts on phones and computers", f"{good} sent today, {lost} not taken, {people} {'person has' if people == 1 else 'people have'} them on", lost <= max(5, good * .2))
+    except Exception as e:
+        loop_log("stats alerts", e)
     free = disk_free()
     add("Free disk space", f"{free:.0f} GB" if free is not None else "unknown", free is None or free > 5)
     mem = _memory()
     if mem:
         add("Memory", f"{sum(x[1] for x in mem) / 1024:.1f} GB in all: " + ", ".join(f"{n_} {mb:,.0f} MB" for n_, mb in mem[:8]), True)
     return [table(rows, [("w", "What", "text"), ("s", "State", "text"), ("ok", "", "text")], "Is everything working")]
+
+
+def own_check():
+    """What the site found when it last checked its own numbers (rt_check.py)."""
+    try:
+        import rt_check
+        return [rt_check.stats_block()]
+    except Exception as e:
+        loop_log("stats self check", e)
+        return []
 
 
 @fn("stats", "Usage stats for the site owner", "STATS", ticker=False, hidden=True)
@@ -10724,7 +10741,7 @@ def stats(t="", a="", **kw):
         errs = (ROOT / "logs" / "errors.log").read_text(encoding="utf-8").splitlines()[-25:][::-1]
     except Exception:
         errs = []
-    return {"title": "STATS", "sub": "usage", "notes": [f"Phone messages sent today: {ntfy_used()} of about {ntfy_most()} that ntfy.sh takes in a day."], "blocks": health_blocks() + [grid(table(days, [("date", "Day", "date"), ("users", "People", "num0"), ("calls", "Page loads", "num0"), ("top", "Most used", "text")], title="By day"),
+    return {"title": "STATS", "sub": "usage", "notes": [f"Phone messages sent today: {ntfy_used()} of about {ntfy_most()} that ntfy.sh takes in a day."], "blocks": health_blocks() + own_check() + [grid(table(days, [("date", "Day", "date"), ("users", "People", "num0"), ("calls", "Page loads", "num0"), ("top", "Most used", "text")], title="By day"),
                                                               table(pages, [("p", "Page", "text"), ("c", "Loads, last 60 days", "num0")], title="Most used pages")),
                                                          {"type": "text", "title": "Recent errors on pages", "text": "\n".join(errs) or "No errors logged.", "mono": True},
                                                          {"type": "text", "title": "Background work, newest first", "text": "\n".join(log_tail("alerts.log")) or "Nothing logged.", "mono": True}],

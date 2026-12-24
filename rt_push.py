@@ -200,7 +200,26 @@ def send(title, body, page="", mark="", timeout=8):
             F.loop_log("push", RuntimeError(type(e).__name__))
     if gone:
         drop(gone)
+    _count(good, len(L) - good - len(gone))
     return good
+
+
+def _count(good, bad):
+    """For the owner's page: how many alerts went out today and how many were not taken."""
+    try:
+        with F.glock("push_day"):
+            d, day = F._gread("push_day.json", {}), time.strftime("%Y-%m-%d")
+            if d.get("day") != day:
+                d = {"day": day, "sent": 0, "failed": 0}
+            d["sent"], d["failed"] = d["sent"] + good, d["failed"] + bad
+            F.wjson(F.DATA / "push_day.json", d)
+    except Exception as e:
+        F.loop_log("push count", e)
+
+
+def today():
+    d = F._gread("push_day.json", {})
+    return (d.get("sent", 0), d.get("failed", 0)) if d.get("day") == time.strftime("%Y-%m-%d") else (0, 0)
 
 
 @F.fn("push", "Alerts on this phone or computer: turn them on or off", "ALRT", ticker=False, group="Portfolio", hidden=True)
