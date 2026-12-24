@@ -3675,9 +3675,9 @@ def port(t="", a="", view="", **kw):
     day = None if was else float((pf["value"] - pf["value"] / (1 + pf["d1"] / 100)).sum())
     k = [kpi("Total value", total, "money"), kpi("Today", day, "smoney"), kpi("Total P&L", float(pf["pnl"].sum()) if "pnl" in pf and pf["pnl"].notna().any() else None, "smoney")]
     if len(pr):
-        k += [kpi(f"Return a year, {span}", float((curve.iloc[-1] ** (252 / len(pr)) - 1) * 100), "spct1"), kpi("Ann. volatility", float(pr.std() * math.sqrt(252) * 100), "pct1"),
+        k += [kpi(f"Yearly return, {span}", float((curve.iloc[-1] ** (252 / len(pr)) - 1) * 100), "spct1"), kpi("Ann. volatility", float(pr.std() * math.sqrt(252) * 100), "pct1"),
               kpi("Max drawdown", float((curve / curve.cummax() - 1).min() * 100), "spct1"), kpi("Beta vs SPY", beta)]
-    cols = [("ticker", "Ticker", "cmd"), ("shares", "Shares", "num0"), ("cost", "Avg cost", "num2"), ("price", "Price", "num2"), ("d1", "1D", "spct2"), ("value", "Value", "num2"), ("weight", "Weight %", "num1"),
+    cols = [("ticker", "Ticker", "cmd"), ("shares", "Shares", "num0" if (pf["shares"] % 1 == 0).all() else "num4"), ("cost", "Avg cost", "num2"), ("price", "Price", "num2"), ("d1", "1D", "spct2"), ("value", "Value", "num2"), ("weight", "Weight %", "num1"),
             ("pnl", "P&L", "snum2"), ("pnl_pct", "P&L %", "spct1"), ("mv", "Min-var %", "num1"), ("ms", "Max-Sharpe %", "num1"), ("rp", "Risk-parity %", "num1"), ("del", "", "cmdbtn")]
     bench = (1 + spy).cumprod()
     x = [d.strftime("%Y-%m-%d") for d in curve.index]
