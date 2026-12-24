@@ -2,7 +2,7 @@
 
 One page function answers every view and command (shapes in the journal API notes). Everything is this person's own file,
 found through F.udir() only: nothing in a request can point at somebody else. Nothing from a journal is logged or sent on."""
-import base64, collections, csv, datetime as dt, io, json, math, re, secrets, time, zlib
+import base64, collections, contextlib, csv, datetime as dt, io, json, math, re, secrets, threading, time, zlib
 from zoneinfo import ZoneInfo
 import rt_functions as F
 import rt_journal_read as R
@@ -220,9 +220,31 @@ def targets(a, answers, names, label, known, accounts):
     return {None: (chosen, name or label)}
 
 
+_BIG = threading.BoundedSemaphore(1)
+
+
+@contextlib.contextmanager
+def big_file(text):
+    """Reading a long file takes seconds and a lot of memory, so each worker reads one at a time. Short ones do not wait."""
+    if len(text) < 150_000:
+        yield
+        return
+    if not _BIG.acquire(timeout=25):
+        bad("Several long files are being read right now. Try again in a minute.")
+    try:
+        yield
+    finally:
+        _BIG.release()
+
+
 def check(a):
     """Read a file and say what would happen. Saves nothing. Returns (preview, plan for the import)."""
     text = file_text(a)
+    with big_file(text):
+        return _check(a, text)
+
+
+def _check(a, text):
     answers = a.get("answers") if isinstance(a.get("answers"), dict) else {}
     with C.reading() as con:
         accounts = {r["id"]: dict(r) for r in con.execute("SELECT * FROM accounts")}
