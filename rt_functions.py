@@ -1228,6 +1228,24 @@ def ret(s, days):
     return (s.iloc[-1] / s.iloc[-1 - days] - 1) * 100
 
 
+def back(s, **off):
+    """The move in % since the last price on or before that long ago, by date: back(s, years=1). Coins have a price every day, stocks do not,
+    so a number of rows is not a length of time. None when the prices do not go back that far."""
+    s = s.dropna()
+    if len(s) < 2:
+        return None
+    goal = s.index[-1] - pd.DateOffset(**off)
+    old = s[s.index <= goal]
+    base = old.iloc[-1] if len(old) else s.iloc[0] if (s.index[0] - goal).days <= 7 else None  # a one-year download can begin a few days late
+    return None if base is None else float(s.iloc[-1] / base - 1) * 100
+
+
+def stock_days(px):
+    """Without the days on which only coins have a price, when stocks are in the table too."""
+    st = [c for c in px.columns if not re.search(r"-[A-Z]{3,4}$|=", c)]
+    return px[px[st].notna().any(axis=1)] if st and len(st) < len(px.columns) else px
+
+
 def ytd(s):
     s = s.dropna()
     if s.empty:
@@ -1480,9 +1498,12 @@ def comp(t="", a="", period="", tickers="", **kw):
     names = list(dict.fromkeys(names))[:8]
     if len(names) < 2:
         names += [x for x in ("SPY", "QQQ") if x not in names]
-    px = closes(names, "5y").ffill()
-    n = {"3M": 64, "6M": 127, "1Y": 253, "2Y": 505, "5Y": 1260}.get(period)
-    win = px[px.index.year == px.index[-1].year] if period == "YTD" else px.tail(n)
+    px = stock_days(closes(names, "5y")).ffill()
+    end = px.index[-1]
+    goal = pd.Timestamp(end.year - 1, 12, 31) if period == "YTD" else end - {"3M": pd.DateOffset(months=3), "6M": pd.DateOffset(months=6), "2Y": pd.DateOffset(years=2), "5Y": pd.DateOffset(years=5)}.get(period, pd.DateOffset(years=1))
+    old = px.index[px.index <= goal]
+    win = px[px.index >= old[-1]] if len(old) else px  # it starts with the last price before the window, so the first day counts too
+    yr = 252 if any(not n_.endswith("-USD") for n_ in names) else 365
     traces, rows = [], []
     for i, nm in enumerate(names):
         if nm not in win:
@@ -1493,17 +1514,17 @@ def comp(t="", a="", period="", tickers="", **kw):
         traces.append({"type": "scatter", "x": [d.strftime("%Y-%m-%d") for d in s.index], "y": (s / s.iloc[0] * 100).round(2).tolist(),
                        "name": nm, "line": {"color": PALETTE[i % len(PALETTE)], "width": 2}})
         full = px[nm].dropna()
-        dr = full.pct_change().dropna().tail(252)
-        rows.append({"t": nm, "last": float(full.iloc[-1]), "p": (s.iloc[-1] / s.iloc[0] - 1) * 100, "m1": ret(full, 21), "m3": ret(full, 63),
-                     "ytd": ytd(full), "y1": ret(full, 252), "vol": float(dr.std() * math.sqrt(252) * 100) if len(dr) > 20 else None,
-                     "dd": float((full.tail(252) / full.tail(252).cummax() - 1).min() * 100), "_cmd": f"{nm} DES"})
+        dr = full.pct_change().dropna().tail(yr)
+        rows.append({"t": nm, "last": float(full.iloc[-1]), "p": (s.iloc[-1] / s.iloc[0] - 1) * 100, "m1": back(full, months=1), "m3": back(full, months=3),
+                     "ytd": ytd(full), "y1": back(full, years=1), "vol": float(dr.std() * math.sqrt(yr) * 100) if len(dr) > 20 else None,
+                     "dd": float((full.tail(yr) / full.tail(yr).cummax() - 1).min() * 100), "_cmd": f"{nm} DES"})
     rows.sort(key=lambda r: -(r["p"] or -1e9))
     okn = [n_ for n_ in names if n_ in px.columns and not px[n_].dropna().empty]
-    corr = px[okn].pct_change().tail(252).corr().round(2) if 2 <= len(okn) <= 8 else None
+    corr = px[okn].pct_change().tail(yr).corr().round(2) if 2 <= len(okn) <= 8 else None
     blocks = [form("{tickers} COMP", [("tickers", "Tickers to compare (separated by spaces)", " ".join(names))], "Compare"),
               chart(traces, {"showlegend": True, "legend": {"orientation": "h", "y": 1.08}, "yaxis": {"title": "start = 100"}}, 420),
-              table(rows, [("t", "Ticker", "cmd"), ("last", "Last", "num2"), ("p", period, "spct1"), ("m1", "1M", "spct1"), ("m3", "3M", "spct1"),
-                           ("ytd", "YTD", "spct1"), ("y1", "1Y", "spct1"), ("vol", "Vol 1Y %", "num1"), ("dd", "Max DD 1Y", "spct1")], "Performance")]
+              table(rows, [("t", "Ticker", "cmd"), ("last", "Last", "num2"), ("p", period, "spct1"), ("m1", "1M", "spct1")] +
+                          [c_ for c_ in (("m3", "3M", "spct1"), ("ytd", "YTD", "spct1"), ("y1", "1Y", "spct1")) if c_[1] != period] + [ ("vol", "Vol 1Y %", "num1"), ("dd", "Max DD 1Y", "spct1")], "Performance")]
     if corr is not None:
         crow = [{"t": i, **{c: corr.loc[i, c] for c in corr.columns}} for i in corr.index]
         blocks.append(table(crow, [("t", "", "text")] + [(c, c, "num2") for c in corr.columns], "Correlation of daily returns, 1Y"))
@@ -1608,8 +1629,8 @@ def perf_rows(tickers, px):
         s = px[nm].dropna()
         if len(s) < 2:
             continue
-        rows.append({"t": nm, "name": NICE.get(nm, ""), "last": float(s.iloc[-1]), "d1": moved(px, nm), "w1": ret(s, 5), "m1": ret(s, 21),
-                     "ytd": ytd(s), "y1": ret(s, 252) if len(s) > 252 else (s.iloc[-1] / s.iloc[0] - 1) * 100, "_cmd": f"{nm} GP"})
+        rows.append({"t": nm, "name": NICE.get(nm, ""), "last": float(s.iloc[-1]), "d1": moved(px, nm), "w1": back(s, weeks=1), "m1": back(s, months=1),
+                     "ytd": ytd(s), "y1": back(s, years=1), "_cmd": f"{nm} GP"})
     return rows
 
 
@@ -1688,7 +1709,7 @@ def wl(t="", a="", **kw):
             "blocks": [grid(form("WL ADD {ticker}", [("ticker", f"Add a ticker to {d['active'].lower()}", "")], "Add"),
                             form("WL NEW {name}", [("name", "Start another list (for example SWINGS or EARNINGS)", "")], "New list")),
                        table(rows, cols) if rows else {"type": "text", "text": "This list is empty. Add a ticker above."}],
-            "source": "yfinance (some quotes delayed)"}
+            "source": "yfinance (some quotes delayed). Moves of a week and longer include dividends."}
 
 
 @fn("mkt", "Market overview: indices, futures, rates, FX, commodities, sectors", "MKT", ticker=False, group="Markets")
@@ -1774,16 +1795,19 @@ def quote(t="", **kw):
         def live():
             try:
                 fi = yft(t).fast_info
-                px["last"], px["prev"] = num(fi["last_price"]), num(fi["previous_close"])
+                px["last"] = num(fi["last_price"])
+                px["prev"] = num(fi["regular_market_previous_close"])  # not "previous_close": that one is the last trade after hours
             except Exception:
                 pass
         th = threading.Thread(target=live, daemon=True)  # both at once: the summary alone takes a second or more
         th.start()
         i = info(t)
         th.join(10)
-        last, prev = px.get("last"), px.get("prev")
-        last = last or num(i.get("currentPrice")) or num(i.get("regularMarketPrice"))
-        prev = prev or num(i.get("previousClose"))
+        last, prev, ylast, yprev = px.get("last"), px.get("prev"), num(i.get("regularMarketPrice")), num(i.get("regularMarketPreviousClose"))
+        last = last or num(i.get("currentPrice")) or ylast
+        if yprev and ylast and last and abs(ylast / last - 1) < 1e-5:  # Yahoo's own summary is from the same moment: use its close of the day before
+            prev = yprev
+        prev = prev or yprev or num(i.get("previousClose"))
         return {"t": t, "name": i.get("longName") or i.get("shortName") or NICE.get(t, t), "last": last,
                 "chg": (last / prev - 1) * 100 if last and prev else None, "abs": last - prev if last and prev else None,
                 "type": i.get("quoteType") or "", "cur": i.get("currency") or "", "exch": i.get("fullExchangeName") or i.get("exchange") or "",
@@ -1829,6 +1853,44 @@ def _heat_name(t):
 
 
 # ------------------------------------------------------------------ DES: company snapshot
+CUR_SMALL = {"GBp": "GBP", "GBX": "GBP", "ILA": "ILS", "ZAc": "ZAR", "ZAC": "ZAR"}  # prices given in hundredths: pence, agorot, cents
+CUR_WORDS = {"USD": "dollars", "EUR": "euros", "GBP": "British pounds", "JPY": "Japanese yen", "CNY": "Chinese yuan", "TWD": "Taiwan dollars", "KRW": "Korean won", "HKD": "Hong Kong dollars",
+             "CAD": "Canadian dollars", "AUD": "Australian dollars", "CHF": "Swiss francs", "DKK": "Danish kroner", "SEK": "Swedish kronor", "NOK": "Norwegian kroner", "INR": "Indian rupees",
+             "BRL": "Brazilian reais", "MXN": "Mexican pesos", "ILS": "Israeli shekels", "ZAR": "South African rand", "SGD": "Singapore dollars", "IDR": "Indonesian rupiah", "ARS": "Argentine pesos"}
+
+
+def cur_iso(c):
+    return CUR_SMALL.get(str(c or ""), str(c or "").upper())
+
+
+def cur_per(c):
+    """How many of the units a price is given in make one of its currency: 100 for London pence, otherwise 1."""
+    return 100 if str(c or "") in CUR_SMALL else 1
+
+
+def cur_words(c):
+    c = cur_iso(c)
+    return CUR_WORDS.get(c, c)
+
+
+def div_yield(t, i):
+    """Dividend yield in %. Yahoo's trailing yield is off for many foreign companies (the dividend is in the home currency, the price is not),
+    so when it cannot be trusted: what was really paid in the last year, from the dividend history, or else Yahoo's own forward yield."""
+    old, new = pct(i.get("trailingAnnualDividendYield")), num(i.get("dividendYield"))  # yfinance 1.9: the first is a fraction, the second already in %
+    rate, px = num(i.get("dividendRate")), num(i.get("currentPrice")) or num(i.get("regularMarketPrice"))
+    if new and (rate and px and 50 < rate / px * 100 / new < 200 or old and 50 < old / new < 200):
+        new *= 100  # half an answer from Yahoo: then it is a fraction as well
+    odd = cur_iso(i.get("currency")) != cur_iso(i.get("financialCurrency") or i.get("currency")) or cur_per(i.get("currency")) > 1 or bool(old and new and not 0.67 < old / new < 1.5)
+    if not odd and (old or 0) <= 15:
+        return old or new
+    d = cache_peek(("divd2", t))
+    if d is None:
+        _bg(("dividends", t), lambda: div_data(t))  # there for the next look
+    paid = (div_summary(t, d) or {}).get("yield") if d else None
+    y = paid if odd and paid else new if odd else old
+    return None if y and y > 15 and not (paid and 0.7 < paid / y < 1.4) else y
+
+
 def metrics(t):
     i = info(t)
     px = num(i.get("currentPrice")) or num(i.get("regularMarketPrice")) or num(i.get("previousClose"))
@@ -1839,8 +1901,8 @@ def metrics(t):
             "nm": pct(i.get("profitMargins")), "roe": pct(i.get("returnOnEquity")), "roa": pct(i.get("returnOnAssets")),
             "revg": pct(i.get("revenueGrowth")), "epsg": pct(i.get("earningsGrowth")), "rev": num(i.get("totalRevenue")), "ebitda": num(i.get("ebitda")),
             "fcf": num(i.get("freeCashflow")), "ocf": num(i.get("operatingCashflow")), "cash": num(i.get("totalCash")), "debt": num(i.get("totalDebt")),
-            "de": num(i.get("debtToEquity")), "beta": num(i.get("beta")), "dy": pct(i.get("trailingAnnualDividendYield")),
-            "shares": num(i.get("sharesOutstanding")), "hi": num(i.get("fiftyTwoWeekHigh")), "lo": num(i.get("fiftyTwoWeekLow")),
+            "de": num(i.get("debtToEquity")), "beta": num(i.get("beta")), "dy": div_yield(t, i),
+            "shares": num(i.get("marketCap")) / px * cur_per(i.get("currency")) if num(i.get("marketCap")) and px else num(i.get("sharesOutstanding")), "cur": i.get("currency"), "hi": num(i.get("fiftyTwoWeekHigh")), "lo": num(i.get("fiftyTwoWeekLow")),
             "tgt": num(i.get("targetMeanPrice")), "rec": i.get("recommendationKey"), "nan": num(i.get("numberOfAnalystOpinions")),
             "si": pct(i.get("shortPercentOfFloat")), "eps": num(i.get("trailingEps")), "feps": num(i.get("forwardEps")),
             "sector": i.get("sector"), "industry": i.get("industry"), "ikey": i.get("industryKey"), "qtype": i.get("quoteType")} | fx_fix(i)
@@ -1848,7 +1910,7 @@ def metrics(t):
 
 def fx_rate(frm, to):
     """How many `to` per one `frm` (for example TWD to USD), from Yahoo, cached a day."""
-    frm, to = str(frm or "").upper(), str(to or "").upper()
+    frm, to = cur_iso(frm), cur_iso(to)
     if not frm or not to or frm == to:
         return 1.0
     def load():
@@ -1862,16 +1924,23 @@ def fx_rate(frm, to):
 def fx_fix(i):
     """Foreign companies (TSM, BABA, ASML...) report cash flow, cash and debt in their own currency while the price is in dollars.
     Convert those to the price's currency so per-share maths (DCF, FCF yield) is not off by the exchange rate."""
-    fin, cur = (i.get("financialCurrency") or "").upper(), (i.get("currency") or "").upper()
+    fin, cur = cur_iso(i.get("financialCurrency")), cur_iso(i.get("currency"))
+    pe, fpe = num(i.get("trailingPE")), num(i.get("forwardPE"))
+    pence = {"fpe": fpe / 100} if cur_per(i.get("currency")) > 1 and pe and fpe and fpe > 20 * pe > 0 else {}  # price in pence, profit in pounds
     if not fin or not cur or fin == cur:
-        return {}
+        return pence
+    keys = (("rev", "totalRevenue"), ("ebitda", "ebitda"), ("fcf", "freeCashflow"), ("ocf", "operatingCashflow"), ("cash", "totalCash"), ("debt", "totalDebt"))
     try:
         r = fx_rate(fin, cur)
     except Exception:
-        return {"fx_bad": f"Reports in {fin}, trades in {cur}, and the exchange rate could not be loaded."}
-    out = {k_: num(i.get(src)) * r if num(i.get(src)) is not None else None
-           for k_, src in (("rev", "totalRevenue"), ("ebitda", "ebitda"), ("fcf", "freeCashflow"), ("ocf", "operatingCashflow"), ("cash", "totalCash"), ("debt", "totalDebt"))}
-    out["fx_note"] = f"Reported in {fin}; money figures converted to {cur} at {r:.4g} {cur} per {fin}."
+        return {**{k_: None for k_ in ("ev", "evrev", "evebitda", "ps", "pb", *(x[0] for x in keys))}, **pence,
+                "fx_bad": f"Reports in {cur_words(fin)}, trades in {cur_words(cur)}, and the exchange rate could not be loaded."}
+    out = {k_: num(i.get(src)) * r if num(i.get(src)) is not None else None for k_, src in keys}
+    # Yahoo divides a price in one currency by sales in the other, so these are worked out here
+    cap, rev, eb = num(i.get("marketCap")), out["rev"], out["ebitda"]
+    ev = cap + (out["debt"] or 0) - (out["cash"] or 0) if cap and (out["debt"] is not None or out["cash"] is not None) else None
+    out.update(ev=ev, ps=cap / rev if cap and rev and rev > 0 else None, evrev=ev / rev if ev is not None and rev and rev > 0 else None, evebitda=ev / eb if ev is not None and eb and eb > 0 else None, pb=None, **pence)
+    out["fx_note"] = f"Reports in {cur_words(fin)}. Money figures are converted to {cur_words(cur)} at {r:.4g} {cur} per {fin}."
     return out
 
 
@@ -1887,7 +1956,7 @@ def des(t="", a="", **kw):
     rng = (m["price"] - m["lo"]) / (m["hi"] - m["lo"]) * 100 if m["price"] and m["hi"] and m["lo"] and m["hi"] > m["lo"] else None
     ed = i.get("earningsTimestampStart") or i.get("earningsTimestamp")
     try:
-        ed = dt.datetime.fromtimestamp(int(ed)).strftime("%Y-%m-%d") if ed else None
+        ed = dt.datetime.fromtimestamp(int(ed)).strftime("%Y-%m-%d") if ed and int(ed) > time.time() - 86400 else None
     except Exception:
         ed = None
     def sec(title, items):
@@ -1897,8 +1966,8 @@ def des(t="", a="", **kw):
                             ("EV/Revenue", m["evrev"], "num1"), ("Price/Sales", m["ps"], "num1"), ("Price/Book", m["pb"], "num1"), ("FCF yield", fcfy, "pct1")])
     prof = sec("Profitability and growth", [("Revenue (TTM)", m["rev"], "big"), ("EBITDA", m["ebitda"], "big"), ("Free cash flow", m["fcf"], "big"),
                                             ("Gross margin", m["gm"], "pct1"), ("Operating margin", m["om"], "pct1"), ("Net margin", m["nm"], "pct1"),
-                                            ("ROE", m["roe"], "pct1"), ("ROA", m["roa"], "pct1"), ("Revenue growth YoY", m["revg"], "spct1"),
-                                            ("Earnings growth YoY", m["epsg"], "spct1")])
+                                            ("ROE", m["roe"], "pct1"), ("ROA", m["roa"], "pct1"), ("Revenue growth, last quarter vs a year ago", m["revg"], "spct1"),
+                                            ("Earnings growth, last quarter vs a year ago", m["epsg"], "spct1")])
     bal = sec("Balance sheet and stock", [("Cash", m["cash"], "big"), ("Total debt", m["debt"], "big"), ("Net debt", netdebt, "big"),
                                           ("Debt/Equity %", m["de"], "num1"), ("Shares out", m["shares"], "big"), ("Beta", m["beta"], "num2"),
                                           ("Dividend yield", m["dy"], "pct2"), ("Short % of float", m["si"], "pct1"),
@@ -1911,7 +1980,7 @@ def des(t="", a="", **kw):
     blocks = [grid(val, prof), grid(bal, street)]
     if i.get("longBusinessSummary"):
         blocks.append({"type": "text", "title": "Business", "text": i["longBusinessSummary"]})
-    return {"title": f"{t} DES", "sub": f"{m['name']} · {m['sector'] or ''} · {m['industry'] or ''}", "ctx": t, "kpis": k, "blocks": blocks,
+    return {"notes": [m[k_] for k_ in ("fx_note", "fx_bad") if m.get(k_)], "title": f"{t} DES", "sub": f"{m['name']} · {m['sector'] or ''} · {m['industry'] or ''}", "ctx": t, "kpis": k, "blocks": blocks,
             "next": [f"{t} GP", f"{t} FA", f"{t} RV", f"{t} DCF", f"{t} EE", f"{t} N", f"{t} INS", f"{t} HDS", f"{t} OMON"],
             "source": "Yahoo Finance via yfinance. Analyst figures are Yahoo's consensus and can be thin."}
 
@@ -2072,10 +2141,17 @@ def rv(t="", a="", peers="", **kw):
     if not ms:
         raise RuntimeError("Yahoo is slow with company numbers right now. Try again in a moment.")
     px = closes([m["t"] for m in ms], "1y").ffill()
-    rows = []
+    rows, home, fx_n = [], next((m["cur"] for m in ms if m["t"] == t), "USD"), 0
     for m in ms:
+        fcfy = m["fcf"] / m["mcap"] * 100 if m["fcf"] and m["mcap"] else None
+        fx_n += bool(m.get("fx_note"))
+        if m["mcap"] and cur_iso(m["cur"]) != cur_iso(home):
+            try:
+                m["mcap"] *= fx_rate(m["cur"], home)
+            except Exception:
+                m["mcap"] = None
         s = px[m["t"]].dropna() if m["t"] in px else pd.Series(dtype=float)
-        rows.append({**m, "y1": ret(s, len(s) - 1) if len(s) > 2 else None, "fcfy": m["fcf"] / m["mcap"] * 100 if m["fcf"] and m["mcap"] else None,
+        rows.append({**m, "y1": back(s, years=1), "fcfy": fcfy,
                      "_cmd": f"{m['t']} DES", "_cls": "total" if m["t"] == t else ""})
     keys = ["pe", "fpe", "evebitda", "ps", "gm", "om", "nm", "roe", "revg", "fcfy", "y1"]
     med = {"t": "Median", "name": "", "_cls": "abs"}
@@ -2096,6 +2172,8 @@ def rv(t="", a="", peers="", **kw):
     notes = ["Peers were picked automatically: same industry or sector, closest in size. Change them in the box."] if auto else []
     if late:
         notes.append(f"Still waiting for {', '.join(late)}." if _fast_on() else f"No numbers from Yahoo for {', '.join(late)}.")
+    if fx_n or any(cur_iso(m["cur"]) != cur_iso(home) for m in ms):
+        notes.append(f"Foreign companies are converted to {cur_words(home)} first, so the ratios can be compared.")
     return {"title": f"{t} RV", "sub": "relative value", "ctx": t, "notes": notes, "params": {"peers": " ".join(n_ for n_ in names if n_ != t)},
             "blocks": blocks, "source": "Yahoo Finance via yfinance"}
 
@@ -2164,11 +2242,26 @@ def wacc_estimate(t, m):
     return round(w, 1), {"rf": rf, "beta": beta, "erp": erp, "ke": ke, "kd": kd, "we": e_ / (e_ + d_) * 100 if e_ + d_ > 0 else 100}
 
 
+MONEY_FIRMS = ("bank", "insurance", "mortgage", "capital markets")  # words in Yahoo's industry names: these hold their customers' money
+
+
+def sales_growth(t, m):
+    """(growth of the last full year in %, the words for it). The latest quarter against a year earlier when there are no yearly sales."""
+    try:
+        inc = sales_by_year(t)
+        a_, b_ = [inc[y] for y in sorted(y for y, v in inc.items() if v)][-2:]
+        if a_ > 0:
+            return (b_ / a_ - 1) * 100, "last year's revenue"
+    except Exception:
+        pass
+    return m.get("revg"), "revenue in the last quarter, against a year before,"
+
+
 def dcf_guard(t, m):
-    """Cash-flow valuation does not fit banks and insurers (their cash flow is mostly customers' money)."""
+    """Cash-flow valuation does not fit banks, brokers and insurers (their cash flow is mostly customers' money)."""
     ind = (m.get("industry") or "").lower()
-    if (m.get("sector") or "") == "Financial Services" and any(w in ind for w in ("bank", "insurance", "mortgage")):
-        raise ValueError(f"{t} is a bank or insurer ({m.get('industry') or 'financial'}). A cash-flow valuation does not work for banks and insurers, because their cash flow "
+    if (m.get("sector") or "") == "Financial Services" and any(w in ind for w in MONEY_FIRMS):
+        raise ValueError(f"{t} is a bank, broker or insurer ({m.get('industry') or 'financial'}). A cash-flow valuation does not work for them, because their cash flow "
                          f"is mostly customers' money moving in and out. Look at {t} RV (price to book and P/E against peers) or {t} SCORE instead.")
     if m.get("fx_bad"):
         raise ValueError(f"{t}: {m['fx_bad']} Try again in a minute.")
@@ -2185,9 +2278,10 @@ def dcf(t="", a="", r="", g="", gt="", fcf="", mode="", **kw):
     nums = [num(x) for x in ar]
     pick = lambda named, i: num(named) if num(named) is not None else (nums[i] if len(nums) > i else None)
     ahead("rate10y", rate10y)
+    ahead(("sales", t), lambda: sales_by_year(t))
     m = metrics(t)
     dcf_guard(t, m)
-    price, shares = m["price"], m["shares"]
+    price, shares = m["price"], m["mcap"] / m["price"] if m["mcap"] and m["price"] else m["shares"]  # every share class, and in the unit of the price (pence in London)
     base = m["fcf"] or ((fcf_ttm(t) or 0) * fx_rate(info(t).get("financialCurrency"), info(t).get("currency")) or None)
     fcf_in = pick(fcf, 3)
     f0 = fcf_in * 1e6 if fcf_in else base
@@ -2198,7 +2292,7 @@ def dcf(t="", a="", r="", g="", gt="", fcf="", mode="", **kw):
     w_sug, wd = wacc_estimate(t, m)
     rv = pick(r, 0)
     rr = (rv if rv is not None else w_sug) / 100
-    revg = m.get("revg")
+    revg, rev_words = sales_growth(t, m)
     gv = pick(g, 1)
     gg = (gv if gv is not None else (min(max(revg, 0), 20) if revg is not None else 8)) / 100
     tv = pick(gt, 2)
@@ -2233,7 +2327,7 @@ def dcf(t="", a="", r="", g="", gt="", fcf="", mode="", **kw):
                                              ("gt", "Terminal growth %", f"{gtt * 100:g}"), ("fcf", "Starting FCF, $M (blank = last 12 months)", f"{fcf_in:g}" if fcf_in else "")], "Calculate fair value")
     notes = [f"At a {rr * 100:g}% WACC and {gg * 100:g}% growth, {t} is worth about {fv:,.2f} a share, {abs(up):.0f}% {'above' if up >= 0 else 'below'} today's price."]
     if gv is None and revg is not None and revg > 20:
-        notes.append(f"Default growth is capped at 20% a year (last year's revenue grew {revg:.0f}%). If you expect faster growth to last, type your own number in the box.")
+        notes.append(f"Default growth is capped at 20% a year ({rev_words} grew {revg:.0f}%). If you expect faster growth to last, type your own number in the box.")
     try:
         imp = dcf_reverse(t, "", str(rr * 100), str(gtt * 100))
         ig = next((k_["v"] for k_ in imp.get("kpis", []) if k_["k"] == "Implied 5y FCF growth"), None)
@@ -2247,7 +2341,7 @@ def dcf(t="", a="", r="", g="", gt="", fcf="", mode="", **kw):
     if m.get("fx_note"):
         notes.append(m["fx_note"])
     sug = (f"Suggested WACC {w_sug:g}%: 10-year Treasury {wd['rf']:.2f}% + beta {wd['beta']:.2f} x {wd['erp']:g}% equity risk premium = {wd['ke']:.1f}% cost of equity, "
-           f"blended with {wd['kd']:.1f}% after-tax cost of debt ({wd['we']:.0f}% equity weight). Default growth is last year's revenue growth, capped at 0 to 20%.")
+           f"blended with {wd['kd']:.1f}% after-tax cost of debt ({wd['we']:.0f}% equity weight). Default growth is how much {rev_words.rstrip(',')} grew, capped at 0 to 20%.")
     return {"title": f"{t} DCF", "sub": "fair value", "ctx": t, "kpis": k, "notes": notes,
             "tabs": [{"param": "mode", "options": ["Fair value", "What the price implies"], "current": "Fair value"}],
             "blocks": [f_, table(grid_rows, gcols, title="Fair value per share: WACC down, growth across"),
@@ -2260,11 +2354,12 @@ def dcf(t="", a="", r="", g="", gt="", fcf="", mode="", **kw):
 def dcf_reverse(t="", a="", r="", gt="", **kw):
     t = T(t)
     ar = [num(x) for x in args(a)]
+    m = metrics(t)
+    revg, rev_words = sales_growth(t, m)
     r = (num(r) or (ar[0] if len(ar) > 0 and ar[0] else 9.0)) / 100
     gt = (num(gt) if num(gt) is not None else (ar[1] if len(ar) > 1 and ar[1] is not None else 2.5)) / 100
-    m = metrics(t)
     dcf_guard(t, m)
-    fcf, price, shares = m["fcf"], m["price"], m["shares"]
+    fcf, price, shares = m["fcf"], m["price"], m["mcap"] / m["price"] if m["mcap"] and m["price"] else m["shares"]
     if not fcf:
         fcf = (fcf_ttm(t) or 0) * fx_rate(info(t).get("financialCurrency"), info(t).get("currency")) or None
     if not (fcf and price and shares):
@@ -2291,12 +2386,12 @@ def dcf_reverse(t="", a="", r="", gt="", **kw):
                   {"xaxis": {"title": "FCF growth, years 1 to 5 (%)"}, "yaxis": {"title": "Value per share"}, "showlegend": True,
                    "legend": {"orientation": "h", "y": 1.1}}, 320, "Value per share by growth rate")
     k = [kpi("Implied 5y FCF growth", g, "spct1"), kpi("Price", price), kpi("FCF (TTM)", fcf, "big"), kpi("FCF yield", fcf / (price * shares) * 100, "pct1"),
-         kpi("Actual rev growth", m["revg"], "spct1"), kpi("Discount rate", r * 100, "pct1"), kpi("Terminal growth", gt * 100, "pct1")]
+         kpi("Actual revenue growth", revg, "spct1"), kpi("Discount rate", r * 100, "pct1"), kpi("Terminal growth", gt * 100, "pct1")]
     notes = ["This is an estimate, not a forecast. Model: free cash flow grows at one rate for 5 years, fades to the terminal rate by year 10, then continues forever."]
     if g is None:
         notes.append("No growth rate between -50% and +150% matches the price at this discount rate.")
     notes.insert(0, f"In plain words: at today's price, the market is paying for free cash flow to grow about {g:.0f}% a year for five years."
-                    f" Revenue grew {m['revg']:.0f}% last year." if g is not None and m["revg"] is not None else "The table shows what growth today's price assumes.")
+                    f" {rev_words[0].upper() + rev_words[1:]} grew {revg:.0f}%." if g is not None and revg is not None else "The table shows what growth today's price assumes.")
     return {"title": f"{t} DCF", "sub": "reverse DCF", "ctx": t, "kpis": k, "notes": notes,
             "blocks": [form("{t} DCF IMPLIED {r} {gt}", [("r", "Discount rate %", f"{r * 100:g}"), ("gt", "Terminal growth %", f"{gt * 100:g}")], "Recalculate"),
                        grid(table(sens, [("r", "Discount rate %", "num1"), ("g", "Implied 5y growth %", "spct1")], "What the price implies"),
@@ -2384,7 +2479,11 @@ def ins(t="", a="", **kw):
         order = [c for c in ("Start Date", "Insider", "Position", "Transaction", "Text", "Shares", "Value") if c in tx.columns]
         blocks.append(df_table(tx[order + [c for c in tx.columns if c not in order]], "Recent transactions", max_rows=50, rename={"Start Date": "Date", "Text": "Detail"}))
     if d["insider_purchases"] is not None:
-        blocks.append(df_table(d["insider_purchases"], "Last 6 months, net activity"))
+        x = d["insider_purchases"].copy()
+        if "Shares" in x.columns:  # the last rows are shares of a whole, given as fractions
+            pc_ = x.iloc[:, 0].astype(str).str.startswith("%")
+            x["Shares"] = [None if num(v) is None else f"{num(v) * 100:.1f}%" if p_ else num(v) for v, p_ in zip(x["Shares"], pc_)]
+        blocks.append(df_table(x, "Last 6 months, net activity", fmts={"Shares": "big", "Trans": "num0"}, rename={"Trans": "Trades"}))
     if d["insider_roster_holders"] is not None:
         r = d["insider_roster_holders"]
         blocks.append(df_table(r.drop(columns=[c for c in ("URL",) if c in r.columns]), "Insider roster"))
@@ -2640,7 +2739,9 @@ def fa(t="", a="", stmt="", freq="ANNUAL", src="", **kw):
                 r_ = fa_yahoo(t, stmt, freq)
                 return r_[0], r_[1], r_[2], r_[3] + f" (SEC path failed: {type(e).__name__} {str(e)[:80]})"
         return fa_yahoo(t, stmt, freq)
+    ahead(("info", t), lambda: info(t))
     rows, pcols, name, source = cached(("fa3", t, stmt, freq, src), 3600, load)
+    fin = cur_iso(info(t).get("financialCurrency") or "USD")
     blocks = []
     if stmt == "IS":
         def find(keys):
@@ -2658,7 +2759,8 @@ def fa(t="", a="", stmt="", freq="ANNUAL", src="", **kw):
     return {"title": f"{t} FA", "sub": STMT[stmt].lower(), "ctx": t, "notes": notes,
             "tabs": [{"param": "stmt", "options": list(STMT), "current": stmt}, {"param": "freq", "options": ["ANNUAL", "QUARTERLY"], "current": freq},
                      {"param": "src", "options": ["SEC", "YAHOO"], "current": src}],
-            "blocks": blocks, "source": f"USD millions, except per-share figures. {source}"}
+            "cur": "" if fin == "USD" else cur_words(fin), "blocks": blocks,
+            "source": f"{'USD millions' if fin == 'USD' else 'In millions of ' + cur_words(fin)}, except per-share figures. {source}"}
 
 
 @fn("cf", "Company filings with links to the documents", "AAPL CF [10-K 10-Q 8-K 4]")
@@ -2851,8 +2953,8 @@ def eco(t="", a="", win="", **kw):
     if key:
         add("Fed funds effective rate", "%", lambda: S_(fred("DFF")), "FRED DFF")
         add("10Y Treasury yield", "%", lambda: S_(fred("DGS10")), "FRED DGS10")
-        add("CPI inflation, YoY", "%", lambda: yoy(S_(fred("CPIAUCSL"))), "FRED CPIAUCSL")
-        add("Core CPI, YoY", "%", lambda: yoy(S_(fred("CPILFESL"))), "FRED CPILFESL")
+        add("CPI inflation, YoY", "%", lambda: yoy(S_(fred("CPIAUCNS"))), "FRED CPIAUCNS")
+        add("Core CPI, YoY", "%", lambda: yoy(S_(fred("CPILFENS"))), "FRED CPILFENS")
         add("Core PCE, YoY", "%", lambda: yoy(S_(fred("PCEPILFE"))), "FRED PCEPILFE")
         add("Unemployment rate", "%", lambda: S_(fred("UNRATE")), "FRED UNRATE")
         add("Nonfarm payrolls, monthly change", "k", lambda: S_(fred("PAYEMS")).diff().dropna(), "FRED PAYEMS", "bar")
@@ -2863,9 +2965,9 @@ def eco(t="", a="", win="", **kw):
         add("Fed funds effective rate", "%", lambda: S_(effr()), "New York Fed EFFR")
         add("10Y Treasury yield", "%", lambda: tsy().set_index("Date")["10 Yr"], "U.S. Treasury")
         try:
-            b = bls(["CUSR0000SA0", "CUSR0000SA0L1E", "LNS14000000", "CES0000000001", "CES0500000003"])
-            add("CPI inflation, YoY", "%", lambda: yoy(S_(b["CUSR0000SA0"])), "BLS CUSR0000SA0")
-            add("Core CPI, YoY", "%", lambda: yoy(S_(b["CUSR0000SA0L1E"])), "BLS CUSR0000SA0L1E")
+            b = bls(["CUUR0000SA0", "CUUR0000SA0L1E", "LNS14000000", "CES0000000001", "CES0500000003"])
+            add("CPI inflation, YoY", "%", lambda: yoy(S_(b["CUUR0000SA0"])), "BLS CUUR0000SA0")
+            add("Core CPI, YoY", "%", lambda: yoy(S_(b["CUUR0000SA0L1E"])), "BLS CUUR0000SA0L1E")
             add("Unemployment rate", "%", lambda: S_(b["LNS14000000"]), "BLS LNS14000000")
             add("Nonfarm payrolls, monthly change", "k", lambda: S_(b["CES0000000001"]).diff().dropna(), "BLS CES0000000001", "bar")
             add("Average hourly earnings, YoY", "%", lambda: yoy(S_(b["CES0500000003"])), "BLS CES0500000003")
@@ -3145,8 +3247,8 @@ def auc(t="", a="", kind="", **kw):
         r.raise_for_status()
         res = []
         for x in r.json():
-            res.append({"security_type": x.get("securityType"), "security_term": x.get("securityTerm"), "auction_date": str(_pick(x, "competitiveAuctionCloseDate", "auctionDate") or "")[:10],
-                        "issue_date": str(x.get("issueDate") or "")[:10], "high_yield": x.get("highYield"), "high_investment_rate": x.get("investmentRate"), "high_discnt_rate": x.get("highRate"),
+            res.append({"security_type": x.get("securityType"), "security_term": x.get("securityTerm"), "original_security_term": x.get("originalSecurityTerm"), "auction_date": str(_pick(x, "competitiveAuctionCloseDate", "auctionDate") or "")[:10],
+                        "issue_date": str(x.get("issueDate") or "")[:10], "high_yield": x.get("highYield"), "high_investment_rate": _pick(x, "investmentRate", "highInvestmentRate"), "high_discnt_rate": _pick(x, "highRate", "highDiscountRate"),
                         "high_discnt_margin": x.get("highDiscountMargin"), "bid_to_cover_ratio": x.get("bidToCoverRatio"), "offering_amt": x.get("offeringAmount"),
                         "total_accepted": _pick(x, "grandTotalParAwarded", "totalAccepted"), "indirect_bidder_accepted": _pick(x, "indirectBiddersCompetitiveParAwarded"),
                         "direct_bidder_accepted": _pick(x, "directBiddersCompetitiveParAwarded"), "primary_dealer_accepted": _pick(x, "primaryDealersCompetitiveParAwarded", "primaryDealerCompetitiveParAwarded"),
@@ -3167,16 +3269,16 @@ def auc(t="", a="", kind="", **kw):
         except Exception:
             pass
         since = (dt.date.today() - dt.timedelta(days=200)).isoformat()
-        r = requests.get(FISCAL + "/v1/accounting/od/auctions_query", params={"filter": f"auction_date:gte:{since}", "sort": "-auction_date", "page[size]": 400}, headers=UA, timeout=40)
+        r = requests.get(FISCAL.rstrip("/") + "/v1/accounting/od/auctions_query", params={"filter": f"auction_date:gte:{since}", "sort": "-auction_date", "page[size]": 400}, headers=UA, timeout=40)
         r.raise_for_status()
         res = r.json().get("data", [])
         try:
-            u = requests.get(FISCAL + "/v1/accounting/od/upcoming_auctions", params={"sort": "auction_date", "page[size]": 100}, headers=UA, timeout=30)
+            u = requests.get(FISCAL.rstrip("/") + "/v1/accounting/od/upcoming_auctions", params={"sort": "auction_date", "page[size]": 100}, headers=UA, timeout=30)
             up = u.json().get("data", []) if u.ok else []
         except Exception:
             up = []
         return res, up, "Fiscal Data"
-    res, up, src_name = cached(("auc2",), 1800, load, disk=True)
+    res, up, src_name = cached(("auc3",), 1800, load, disk=True)
     today = dt.date.today().isoformat()
     done, rows, pend = [], [], []
     for x in res:
@@ -3195,7 +3297,7 @@ def auc(t="", a="", kind="", **kw):
         parts = [num(_pick(x, n_)) for n_ in ("indirect_bidder_accepted", "direct_bidder_accepted", "primary_dealer_accepted")]
         tot = sum(p_ for p_ in parts if p_) if all(p_ is not None for p_ in parts) else (num(_pick(x, "total_accepted")) or 0)
         share = lambda *n_: (num(_pick(x, *n_)) / tot * 100) if tot and num(_pick(x, *n_)) is not None else None
-        done.append({"date": str(x.get("auction_date", ""))[:10], "type": label, "term": _pick(x, "security_term", "original_security_term"), "rate": rate, "btc": btc,
+        done.append({"date": str(x.get("auction_date", ""))[:10], "type": label, "term": _pick(x, "security_term", "original_security_term"), "first": _pick(x, "original_security_term", "security_term"), "rate": rate, "btc": btc,
                      "size": (num(_pick(x, "offering_amt")) or 0) / 1e9 or None, "ind": share("indirect_bidder_accepted"), "dir": share("direct_bidder_accepted"),
                      "pd": share("primary_dealer_accepted"), "cusip": x.get("cusip")})
     rows = [r for r in done if kind == "All" or r["type"].upper() == kind.upper()]
@@ -3209,9 +3311,10 @@ def auc(t="", a="", kind="", **kw):
     nxt = sorted(nxt or pend, key=lambda r: r["date"])
     k = []
     for term in ("2-Year", "10-Year", "30-Year"):
-        hit = next((r for r in done if str(r["term"]).startswith(term) and r["type"] in ("Note", "Bond")), None)
+        hit = next((r for r in done if str(r["first"]).startswith(term) and r["type"] in ("Note", "Bond")), None)
         if hit:
-            k += [kpi(f"{term} high yield", hit["rate"], "pct3"), kpi(f"{term} bid-to-cover", hit["btc"], "num2")]
+            on = dt.date.fromisoformat(hit["date"])
+            k += [kpi(f"{term} high yield, {on:%b} {on.day}", hit["rate"], "pct3"), kpi(f"{term} bid-to-cover", hit["btc"], "num2")]
     blocks = []
     if nxt:
         blocks.append(table(nxt[:20], [("date", "Auction date", "date"), ("type", "Type", "text"), ("term", "Term", "text"), ("size", "Size $B", "num1"), ("issue", "Settles", "date"), ("cusip", "CUSIP", "text")], title="Coming up"))
@@ -3263,12 +3366,12 @@ PORT_VIEWS = ["Holdings", "Report card"]
 
 
 def split_history(t):
-    """[(YYYY-MM-DD, ratio)] stock splits for a ticker, from Yahoo; cached a day."""
+    """[(YYYY-MM-DD, ratio)] stock splits for a ticker, from Yahoo; cached six hours."""
     def load():
         sp = yft(t).splits
         return [(d.strftime("%Y-%m-%d"), float(r)) for d, r in sp.items() if r and float(r) > 0 and float(r) != 1.0]
     try:
-        return cached(("splits", t), 86400, load, disk=True, swr=7 * 86400)
+        return cached(("splits", t), 6 * 3600, load, disk=True, swr=7 * 86400)
     except Exception:
         return []
 
@@ -3306,8 +3409,68 @@ def port_splits(pf):
     return pf, notes
 
 
+def port_spread(pf, names, rets):
+    """How spread out the money is, as (rows for the table, the same as checks)."""
+    wts = pf.set_index("ticker")["weight"].sort_values(ascending=False)
+    top1, top3 = float(wts.iloc[0]), float(wts.iloc[:3].sum())
+    checks = []
+    checks.append(["Biggest position", f"{wts.index[0]} {top1:.0f}%", "Good" if top1 <= 25 else "Watch",
+                   "Over 25% in one stock means one bad report can sink the whole portfolio." if top1 > 25 else "No single stock dominates."])
+    if len(names) <= 3:
+        checks.append(["Number of holdings", f"{len(names)} position{'s' if len(names) != 1 else ''}", "Watch",
+                       "With 3 or fewer holdings, each one swings the whole result. A broad fund like SPY counts as many stocks."])
+    else:
+        checks.append(["Top 3 positions", f"{top3:.0f}% of the money", "Good" if top3 <= 60 else "Watch",
+                       "Most of your result depends on these three." if top3 > 60 else "Spread is reasonable."])
+    if rets is not None and rets.shape[1] >= 2:
+        names = list(rets.columns)
+        cm = rets[names].tail(252).corr().values
+        avgc = float((cm.sum() - len(names)) / (len(names) ** 2 - len(names)))
+        checks.append(["How much your stocks move together", f"{avgc:.2f} average correlation", "Good" if avgc < 0.6 else "Watch",
+                       "High means they tend to rise and fall together, so owning more of them adds less protection." if avgc >= 0.6 else "They do not all move in lockstep, which spreads risk."])
+    return [{"c": c_[0], "r": c_[1], "s": {"Good": "OK", "Watch": "Look"}[c_[2]], "m": c_[3]} for c_ in checks], checks
+
+
+CUR_EXCH = {"L": "GBp", "TO": "CAD", "V": "CAD", "NE": "CAD", "DE": "EUR", "F": "EUR", "PA": "EUR", "AS": "EUR", "MI": "EUR", "MC": "EUR", "BR": "EUR", "HE": "EUR", "LS": "EUR", "VI": "EUR", "IR": "EUR",
+            "T": "JPY", "HK": "HKD", "KS": "KRW", "KQ": "KRW", "SW": "CHF", "AX": "AUD", "ST": "SEK", "CO": "DKK", "OL": "NOK", "NS": "INR", "BO": "INR", "TW": "TWD", "TWO": "TWD", "SS": "CNY",
+            "SZ": "CNY", "SA": "BRL", "MX": "MXN", "TA": "ILA", "JO": "ZAc", "SI": "SGD", "JK": "IDR"}  # for when Yahoo's summary does not answer
+
+
+def port_cur(t):
+    """The currency a holding is priced in. Only tickers of other countries (with a dot) and coins against other money can be anything but dollars."""
+    if "." not in t:
+        return t.rsplit("-", 1)[1] if re.search(r"-(EUR|GBP|CAD|AUD|JPY)$", t) else "USD"
+    try:
+        c = info(t).get("currency")
+    except Exception:
+        c = None
+    return c or CUR_EXCH.get(t.rsplit(".", 1)[1], "USD")
+
+
+def port_dollars(names):
+    """({ticker: dollars for one unit of its price}, one line about the rates used, tickers whose rate did not load)"""
+    per, used, lost = {}, {}, []
+    for n_, c in zip(names, pmap(port_cur, names, n=6)):
+        c = c or "USD"
+        iso = cur_iso(c)
+        if iso == "USD":
+            per[n_] = 1.0 / cur_per(c)
+            continue
+        try:
+            used[iso] = fx_rate(iso, "USD")
+            per[n_] = used[iso] / cur_per(c)
+        except Exception:
+            lost.append(n_)
+    line = "Converted to dollars: " + ", ".join(f"1 {k_} = ${v:.4g}" for k_, v in sorted(used.items())) + ". Price and cost stay in the money each stock trades in" + \
+           (", in London that is pence" if "GBP" in used else "") + ". Moves of the currency itself are not in the yearly figures." if used else ""
+    return per, line, lost
+
+
 def port_card(pf, names, pr, spy, total, rets=None):
-    """Plain-words report card for the portfolio, at today's weights over the last two years."""
+    """Plain-words report card for the portfolio, at today's weights over the last two years. pr is empty when no holding has a year of prices."""
+    if not len(pr):
+        rows, _ = port_spread(pf, names, None)
+        return [], "None of your holdings has a full year of prices yet, so there is nothing to compare with the market.", [table(rows, FLAG_COLS, "Report card")]
     curve, bench = (1 + pr).cumprod(), (1 + spy).cumprod()
     n = len(pr)
     ann = curve.iloc[-1] ** (252 / n) - 1
@@ -3319,15 +3482,13 @@ def port_card(pf, names, pr, spy, total, rets=None):
         rf = 0.04
     sharpe = (ann - rf) / vol if vol else None
     ssharpe = (sann - rf) / (spy.std() * math.sqrt(252)) if sann is not None and spy.std() else None
-    y1 = float(curve.iloc[-1] / curve.iloc[max(0, n - 253)] - 1) * 100
-    sy1 = float(bench.iloc[-1] / bench.iloc[max(0, len(bench) - 253)] - 1) * 100 if len(bench) > 30 else None
+    y1 = float((1 + pr).tail(252).prod() - 1) * 100
+    sy1 = float((1 + spy).tail(252).prod() - 1) * 100 if len(bench) > 30 else None
     mo = (1 + pr).resample("ME").prod() - 1
     smo = (1 + spy).resample("ME").prod() - 1
     dd_now = float(curve.iloc[-1] / curve.cummax().iloc[-1] - 1) * 100
     mdd = float((curve / curve.cummax() - 1).min()) * 100
     smdd = float((bench / bench.cummax() - 1).min()) * 100 if len(bench) > 30 else None
-    wts = pf.set_index("ticker")["weight"].sort_values(ascending=False)
-    top1, top3 = float(wts.iloc[0]), float(wts.iloc[:3].sum())
     checks = []
     if sy1 is not None:
         diff = y1 - sy1
@@ -3337,21 +3498,10 @@ def port_card(pf, names, pr, spy, total, rets=None):
         checks.append(["Return for the risk taken (Sharpe)", f"{sharpe:.2f}" + (f" vs SPY {ssharpe:.2f}" if ssharpe is not None else ""),
                        "Good" if ssharpe is None or sharpe >= ssharpe else "Watch",
                        "How much return you got for each unit of ups and downs, after the T-bill rate. Above 1 is strong, under 0.5 is weak."])
-    checks.append(["Worst drop (2 years)", f"{mdd:.1f}%" + (f" vs SPY {smdd:.1f}%" if smdd is not None else ""),
+    checks.append([f"Worst drop ({'2 years' if (pr.index[-1] - pr.index[0]).days > 690 else f'since {pr.index[0]:%b %Y}'})", f"{mdd:.1f}%" + (f" vs SPY {smdd:.1f}%" if smdd is not None else ""),
                    "Good" if smdd is None or mdd >= smdd - 5 else "Watch", "The biggest fall from a high. Ask yourself if you could sit through it again without selling."])
-    checks.append(["Biggest position", f"{wts.index[0]} {top1:.0f}%", "Good" if top1 <= 25 else "Watch",
-                   "Over 25% in one stock means one bad report can sink the whole portfolio." if top1 > 25 else "No single stock dominates."])
-    if len(names) <= 3:
-        checks.append(["Number of holdings", f"{len(names)} position{'s' if len(names) != 1 else ''}", "Watch",
-                       "With 3 or fewer holdings, each one swings the whole result. A broad fund like SPY counts as many stocks."])
-    else:
-        checks.append(["Top 3 positions", f"{top3:.0f}% of the money", "Good" if top3 <= 60 else "Watch",
-                       "Most of your result depends on these three." if top3 > 60 else "Spread is reasonable."])
-    if len(names) >= 2 and rets is not None:
-        cm = rets[names].tail(252).corr().values
-        avgc = float((cm.sum() - len(names)) / (len(names) ** 2 - len(names)))
-        checks.append(["How much your stocks move together", f"{avgc:.2f} average correlation", "Good" if avgc < 0.6 else "Watch",
-                       "High means they tend to rise and fall together, so owning more of them adds less protection." if avgc >= 0.6 else "They do not all move in lockstep, which spreads risk."])
+    _, more = port_spread(pf, names, rets)
+    checks += more
     rows = [{"c": c_[0], "r": c_[1], "s": c_[2], "m": c_[3]} for c_ in checks]
     for r in rows:
         r["s"] = {"Good": "OK", "Watch": "Look"}[r["s"]]
@@ -3363,9 +3513,9 @@ def port_card(pf, names, pr, spy, total, rets=None):
     summary = (f"{good} of {len(checks)} checks look healthy. " + ("You are beating the market with similar or less risk." if checks and checks[0][2] == "Good" and (sharpe or 0) >= (ssharpe or 0)
                else "Compare yourself with simply owning SPY: if you trail it for years, the extra work is not paying."))
     best, worst = mo.idxmax(), mo.idxmin()
-    cost = (pf["cost"] * pf["shares"]).sum() if "cost" in pf.columns and pf["cost"].notna().all() else None
+    cost = (pf["cost"] * pf["shares"] * pf["usd"]).sum() if "cost" in pf.columns and pf["cost"].notna().all() else None
     mine = (total / cost - 1) * 100 if cost else None
-    k = [kpi("Your return since buying", mine, "spct1"), kpi("This mix, last 12 months", y1, "spct1"), kpi("SPY, last 12 months", sy1, "spct1"), kpi("Sharpe (this mix)", sharpe),
+    k = [kpi("Your return since buying, without dividends", mine, "spct1"), kpi("This mix, last 12 months", y1, "spct1"), kpi("SPY, last 12 months", sy1, "spct1"), kpi("Sharpe (this mix)", sharpe),
          kpi("Below last high now", dd_now, "spct1"),
          kpi(f"Best month ({best:%b %y})", float(mo.max()) * 100, "spct1"), kpi(f"Worst month ({worst:%b %y})", float(mo.min()) * 100, "spct1"),
          kpi("Months up", float((mo > 0).mean() * 100), "pct1")]
@@ -3476,24 +3626,41 @@ def port(t="", a="", view="", **kw):
         px = px[names]
     was = set(px.attrs.get("was", ())) & set(names)
     pf, split_notes = port_splits(pf)
+    per, fx_line, lost = port_dollars(names)
+    if lost:
+        pf = pf[~pf["ticker"].isin(lost)].reset_index(drop=True)
+        names = [n_ for n_ in names if n_ not in lost]
+        if not names:
+            raise RuntimeError("The exchange rates did not load. Try again in a minute.")
+        px = px[names]
+        was &= set(names)
     last, prev = px.iloc[-1], px.iloc[-2]
+    pf["usd"] = pf["ticker"].map(per)
     pf["price"] = pf["ticker"].map(last)
     pf["d1"] = pf["ticker"].map((last / prev - 1) * 100)
     if was:
         pf.loc[pf["ticker"].isin(was), "d1"] = np.nan
-    pf["value"] = pf["shares"] * pf["price"]
+    pf["value"] = pf["shares"] * pf["price"] * pf["usd"]
     total = float(pf["value"].sum())
     pf["weight"] = pf["value"] / total * 100
     if "cost" in pf.columns:
-        pf["pnl"] = (pf["price"] - pf["cost"]) * pf["shares"]
+        pf["pnl"] = (pf["price"] - pf["cost"]) * pf["shares"] * pf["usd"]
         pf["pnl_pct"] = (pf["price"] / pf["cost"] - 1) * 100
-    rets = px[names].pct_change().dropna()
-    w = (pf.set_index("ticker")["weight"] / 100).reindex(names).values
-    pr = pd.Series(rets.values @ w, index=rets.index)
+    # what this mix did: on the days US stocks trade, and only with holdings that have at least a year of prices
+    spy = closes(["SPY"], "2y")["SPY"].dropna()
+    hist = px[px.index.isin(spy.index)]
+    goal = hist.index[-1] - pd.DateOffset(years=1)
+    young = [n_ for n_ in names if (hist[n_].first_valid_index() or hist.index[-1]) > goal + pd.Timedelta(days=7)]
+    mix = [n_ for n_ in names if n_ not in young]
+    rets = hist[mix].pct_change().dropna() if mix else pd.DataFrame()
+    w = pf.set_index("ticker")["value"].reindex(mix).values
+    pr = pd.Series(rets.values @ (w / w.sum()), index=rets.index) if mix else pd.Series(dtype=float)
+    years = (pr.index[-1] - pr.index[0]).days / 365.25 if len(pr) else 0
+    span = "2 years" if years > 1.9 else f"since {pr.index[0]:%b %Y}" if len(pr) else ""
     curve = (1 + pr).cumprod()
 
     try:
-        opt, onote = (port_models(rets), "") if len(names) >= 2 and len(rets) > 30 else ({}, "")
+        opt, onote = (port_models(rets), "") if len(mix) >= 2 and len(rets) > 30 else ({}, "")
     except Exception as e:
         loop_log("port models", e)
         opt, onote = {}, "The model weights could not be worked out for this mix."
@@ -3503,13 +3670,14 @@ def port(t="", a="", view="", **kw):
             r[k_] = opt.get(k_, {}).get(r["ticker"])
         r["_cmd"] = f"{r['ticker']} DES"
         r["del"] = f"remove|PORT DEL {r['ticker']}"
-    spy = closes(["SPY"], "2y")["SPY"].pct_change().reindex(pr.index).dropna()
+    spy = spy.pct_change().reindex(pr.index).dropna()
     beta = float(np.cov(pr.reindex(spy.index), spy)[0, 1] / spy.var()) if len(spy) > 30 else None
-    day = None if was else float((pf["value"] * pf["d1"] / 100).sum())
-    k = [kpi("Total value", total, "money"), kpi("Today", day, "smoney"), kpi("Total P&L", float(pf["pnl"].sum()) if "pnl" in pf else None, "smoney"),
-         kpi("Ann. return 2y", float((curve.iloc[-1] ** (252 / len(pr)) - 1) * 100), "spct1"), kpi("Ann. volatility", float(pr.std() * math.sqrt(252) * 100), "pct1"),
-         kpi("Max drawdown", float((curve / curve.cummax() - 1).min() * 100), "spct1"), kpi("Beta vs SPY", beta)]
-    cols = [("ticker", "Ticker", "cmd"), ("shares", "Shares", "num0"), ("cost", "Avg cost", "num2"), ("price", "Price", "num2"), ("d1", "1D", "spct2"), ("value", "Value", "num2"), ("weight", "Weight %", "num1"),
+    day = None if was else float((pf["value"] - pf["value"] / (1 + pf["d1"] / 100)).sum())
+    k = [kpi("Total value", total, "money"), kpi("Today", day, "smoney"), kpi("Total P&L", float(pf["pnl"].sum()) if "pnl" in pf and pf["pnl"].notna().any() else None, "smoney")]
+    if len(pr):
+        k += [kpi(f"Yearly return, {span}", float((curve.iloc[-1] ** (252 / len(pr)) - 1) * 100), "spct1"), kpi("Ann. volatility", float(pr.std() * math.sqrt(252) * 100), "pct1"),
+              kpi("Max drawdown", float((curve / curve.cummax() - 1).min() * 100), "spct1"), kpi("Beta vs SPY", beta)]
+    cols = [("ticker", "Ticker", "cmd"), ("shares", "Shares", "num0" if (pf["shares"] % 1 == 0).all() else "num4"), ("cost", "Avg cost", "num2"), ("price", "Price", "num2"), ("d1", "1D", "spct2"), ("value", "Value", "num2"), ("weight", "Weight %", "num1"),
             ("pnl", "P&L", "snum2"), ("pnl_pct", "P&L %", "spct1"), ("mv", "Min-var %", "num1"), ("ms", "Max-Sharpe %", "num1"), ("rp", "Risk-parity %", "num1"), ("del", "", "cmdbtn")]
     bench = (1 + spy).cumprod()
     x = [d.strftime("%Y-%m-%d") for d in curve.index]
@@ -3520,17 +3688,26 @@ def port(t="", a="", view="", **kw):
     notes = ["This is the SAMPLE portfolio. Add your own position below and the samples disappear."] if sample else []
     if bad:
         notes.append("No price data found for: " + ", ".join(bad) + ". Remove with PORT DEL TICKER.")
+    if lost:
+        notes.append("Left out, because the exchange rate did not load: " + ", ".join(lost) + ".")
+    if fx_line:
+        notes.append(fx_line)
+    if young:
+        notes.append(f"{', '.join(young)} {'has' if len(young) == 1 else 'have'} less than a year of prices, so {'it is' if len(young) == 1 else 'they are'} left out of the yearly figures and the comparison with SPY.")
+    free = pf[pf["cost"].isna()]["ticker"].tolist() if "cost" in pf.columns else []
+    if free and len(free) < len(pf):
+        notes.append(f"Total P&L leaves out {', '.join(free)}: no cost typed in.")
     tabs = [{"param": "view", "options": PORT_VIEWS, "current": view}]
     if view == "Report card":
         ck, summary, cblocks = port_card(pf, names, pr, spy, total, rets)
         return {"title": "PORT", "sub": "report card", "tabs": tabs, "kpis": ck, "notes": split_notes + notes + [summary, "\"Your return since buying\" uses what you actually paid. Everything else asks a different question: how would today's exact mix have done if you had held it for the last year or two? "
                 "So if you bought after a big drop, you can be up while the mix shows a loss. Flags: orange or red means worth a look, not that something is wrong."],
-                "blocks": cblocks + [c1], "next": ["PORT", "CORR", "RISK"],
-                "source": "Prices: yfinance. Sharpe uses the 3-month T-bill rate. Not advice."}
+                "blocks": cblocks + ([c1] if len(pr) else []), "next": ["PORT", "CORR", "RISK"],
+                "source": "Prices: yfinance. The mix and SPY are both with dividends. Sharpe uses the 3-month T-bill rate. Not advice."}
     if onote:
         notes.append(onote)
-    return {"title": "PORT", "sub": "my portfolio", "tabs": tabs, "kpis": k, "notes": split_notes + notes, "blocks": [pform, table(rows, cols), grid(c1, c2)],
-            "source": "Prices: yfinance. Min-variance, max-Sharpe and risk-parity columns are textbook models worked out from 2 years of past returns, not recommendations."}
+    return {"title": "PORT", "sub": "my portfolio", "tabs": tabs, "kpis": k, "notes": split_notes + notes, "blocks": [pform, table(rows, cols), grid(c1, c2) if len(pr) else c2],
+            "source": "Prices: yfinance. P&L is without dividends, the yearly figures and SPY are with them. Min-variance, max-Sharpe and risk-parity columns are textbook models worked out from 2 years of past returns, not recommendations."}
 
 
 # ------------------------------------------------------------------ TAPE: moving ticker and headline crawl
@@ -4442,6 +4619,11 @@ def seas(t="", a="", **kw):
     if len(px) < 300:
         raise ValueError(f"Not enough price history for {t} to show seasonality.")
     m = px.resample("ME").last().pct_change().dropna() * 100
+    nxt = px.index[-1].date() + dt.timedelta(days=1)
+    while not t.endswith("-USD") and not _trading_day(nxt):
+        nxt += dt.timedelta(days=1)
+    if nxt.month == px.index[-1].month:
+        m = m.iloc[:-1]  # this month is not over yet
     yrs = sorted({d_.year for d_ in m.index})
     names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
     rows = []
@@ -4462,7 +4644,7 @@ def seas(t="", a="", **kw):
     return {"title": f"{t} SEAS", "sub": "seasonality", "ctx": t, "kpis": k, "kpis_after": True,
             "notes": [f"Based on {len(yrs)} years. Past patterns are weak evidence: a month that was up 7 years out of 10 can easily be down this year."],
             "blocks": [grid(c1, c2), table(rows, [("m", "Month", "text"), ("avg", "Average", "spct1"), ("med", "Median", "spct1"), ("win", "Up years %", "num0"), ("best", "Best", "spct1"), ("worst", "Worst", "spct1"), ("n", "Years", "num0")])],
-            "source": "Daily closes via yfinance, month-end to month-end returns."}
+            "source": "Daily closes via yfinance, month-end to month-end moves of the price, without dividends."}
 
 
 # ------------------------------------------------------------------ CORR: correlation grid
@@ -4559,7 +4741,7 @@ def rot(t="", a="", **kw):
             "blocks": [chart(traces, lay, 460, "Where each sector sits"),
                        table(rows + [spy_row], [("s", "Sector", "cmdbtn"), ("w", "1 week", "spct1"), ("m", "1 month", "spct1"), ("q", "3 months", "spct1"), ("h", "6 months", "spct1"),
                                                 ("y", "Year to date", "spct1"), ("rs", "3M vs S&P", "spct1"), ("ph", "Phase", "text")], "Returns (click a sector to chart it against SPY)")],
-            "source": "Sector SPDR ETFs via yfinance, daily closes"}
+            "source": "Sector SPDR ETFs via yfinance, daily closes, without dividends"}
 
 
 # ------------------------------------------------------------------ IBUY: market-wide insider buying (SEC Form 4, built up in the background)
@@ -4575,6 +4757,11 @@ def _ins_conn():
     c.execute("""CREATE TABLE IF NOT EXISTS trades (acc TEXT, filed TEXT, tdate TEXT, ticker TEXT, issuer TEXT, cik INTEGER, owner TEXT, role TEXT,
                  code TEXT, shares REAL, price REAL, value REAL, after REAL, PRIMARY KEY (acc, tdate, shares, price, code))""")
     c.execute("CREATE INDEX IF NOT EXISTS t_date ON trades (tdate)")
+    if "amend" not in {r[1] for r in c.execute("PRAGMA table_info(trades)")}:
+        try:
+            c.execute("ALTER TABLE trades ADD COLUMN amend INTEGER DEFAULT 0")  # 1 = from a corrected form (4/A)
+        except sqlite3.OperationalError:
+            pass  # another process was faster
     return c
 
 
@@ -4606,6 +4793,7 @@ def parse_form4(txt):
     g = lambda el, path: (el.findtext(path) or "").strip() if el is not None else ""
     iss = root.find("issuer")
     ticker = g(iss, "issuerTradingSymbol").upper()
+    amend = int(g(root, "documentType").upper() == "4/A")
     out_owner, roles = [], []
     for ow in root.findall("reportingOwner"):
         out_owner.append(g(ow, "reportingOwnerId/rptOwnerName"))
@@ -4629,7 +4817,7 @@ def parse_form4(txt):
             continue
         out.append({"tdate": g(tr, "transactionDate/value")[:10], "ticker": ticker, "issuer": g(iss, "issuerName"), "cik": int(num(g(iss, "issuerCik")) or 0),
                     "owner": " / ".join(x for x in out_owner if x)[:120], "role": ", ".join(dict.fromkeys(roles))[:80] or "Insider",
-                    "code": code, "shares": sh, "price": px, "value": sh * px, "after": num(g(tr, "postTransactionAmounts/sharesOwnedFollowingTransaction/value"))})
+                    "amend": amend, "code": code, "shares": sh, "price": px, "value": sh * px, "after": num(g(tr, "postTransactionAmounts/sharesOwnedFollowingTransaction/value"))})
     return out
 
 
@@ -4647,6 +4835,15 @@ def ins_day_index(day):
         if path.endswith(".txt"):
             out[path.rsplit("/", 1)[-1][:-4]] = path
     return list(out.items())
+
+
+def ins_twin(c, acc, x):
+    """The same trade in another filing: a corrected form (4/A) repeats what the first one said, with the shares or the price put right.
+    Returns the row id of the one it replaces (for a correction) or that replaces it (for a first form that is read later)."""
+    L = c.execute("SELECT rowid, shares, price FROM trades WHERE owner=? AND ticker=? AND tdate=? AND code=? AND acc!=? AND amend=?",
+                  (x["owner"], x["ticker"], x["tdate"], x["code"], acc, 0 if x["amend"] else 1)).fetchall()
+    near = sorted((r for r in L if r[1] == x["shares"] or r[2] == x["price"]), key=lambda r: (r[1] != x["shares"]) + (r[2] != x["price"]))
+    return (near or L[:1] if len(L) == 1 else near[:1] or [[None]])[0][0]
 
 
 def ins_update(budget=90, days=10):
@@ -4679,8 +4876,13 @@ def ins_update(budget=90, days=10):
                 loop_log("insiders filing", e)
                 continue
             for x in parse_form4(txt):
-                c.execute("INSERT OR IGNORE INTO trades VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                          (acc, day.isoformat(), x["tdate"], x["ticker"], x["issuer"], x["cik"], x["owner"], x["role"], x["code"], x["shares"], x["price"], x["value"], x["after"]))
+                twin = ins_twin(c, acc, x)
+                if twin and not x["amend"]:
+                    continue
+                if twin:
+                    c.execute("DELETE FROM trades WHERE rowid=?", (twin,))
+                c.execute("INSERT OR IGNORE INTO trades (acc,filed,tdate,ticker,issuer,cik,owner,role,code,shares,price,value,after,amend) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                          (acc, day.isoformat(), x["tdate"], x["ticker"], x["issuer"], x["cik"], x["owner"], x["role"], x["code"], x["shares"], x["price"], x["value"], x["after"], x["amend"]))
                 added += 1
             c.execute("INSERT OR IGNORE INTO seen VALUES (?, ?)", (acc, day.isoformat()))
             seen.add(acc)
@@ -4722,14 +4924,14 @@ def ibuy(t="", a="", view="", **kw):
         return {"title": "Insider buying", "notes": ["The terminal is still reading the latest insider filings. Check back in about 15 minutes."], "blocks": []}
     c = _ins_conn()
     code = "S" if "sells" in view else "P"
-    rows = c.execute("SELECT tdate, ticker, issuer, owner, role, shares, price, value, after FROM trades WHERE code=? AND tdate>=? AND ticker!='' "
+    rows = c.execute("SELECT DISTINCT tdate, ticker, issuer, owner, role, shares, price, value, after FROM trades WHERE code=? AND tdate>=? AND ticker!='' "
                      "AND UPPER(ticker) NOT IN ('NONE','N/A','NA','-') ORDER BY value DESC", (code, since)).fetchall()
     nseen, newest = c.execute("SELECT COUNT(*), MAX(filed) FROM seen").fetchone()
     c.close()
     cols = ["date", "t", "co", "who", "role", "shares", "price", "value", "after"]
     rs = [dict(zip(cols, r)) for r in rows]
     if view == "CEO and CFO buys":
-        rs = [r for r in rs if any(k in (r["role"] or "").upper() for k in ("CEO", "CHIEF EXECUTIVE", "CFO", "CHIEF FINANCIAL", "PRESIDENT"))]
+        rs = [r for r in rs if re.search(r"\bC[EF]O\b|CHIEF EXECUTIVE|CHIEF FINANCIAL|(?<!VICE.)(?<!V\.P\. )\bPRESIDENT", (r["role"] or "").upper())]
     notes = []
     if view == "Cluster buys":
         by = {}
@@ -4753,7 +4955,7 @@ def ibuy(t="", a="", view="", **kw):
                 g_["shares"] += r["shares"]
                 g_["n"] += 1
                 g_["date"] = max(g_["date"], r["date"])
-                g_["after"] = r["after"] if r["date"] >= g_["date"] else g_["after"]
+                g_["after"] = max(r["after"] or 0, g_["after"] or 0) or None  # after the last of several buys
                 g_["price"] = g_["value"] / g_["shares"] if g_["shares"] else g_["price"]
             else:
                 grp[k_] = {**r, "n": 1}
@@ -5298,7 +5500,7 @@ def _sqz_build():
                                          ("score", "Watch score", "num0")], "Squeeze watch list")
                        if rows else {"type": "text", "text": "No stocks stand out in the latest fails file."}],
             "next": ["UVOL", "BREADTH", "IBUY"],
-            "source": "SEC fails-to-deliver data (sec.gov) and the terminal's end-of-day price store. Watch score: 50% fails vs volume, 40% one-month move, 10% recent volume. Not advice."}
+            "source": "SEC fails-to-deliver data (sec.gov) and the terminal's end-of-day price store. Watch score: up to 50 points for fails vs volume, up to 30 for recent volume, up to 24 for the one-month move. Not advice."}
 
 
 # ------------------------------------------------------------------ 0.14 to 0.16: Treasury, FX, Energy, dividends, 13F funds, scorecard, 10-K changes, ETFs, IPOs
@@ -5532,7 +5734,7 @@ def energy(t="", a="", **kw):
         if c not in px or px[c].dropna().empty:
             continue
         s = px[c].dropna()
-        rows.append({"t": c, "name": nm, "unit": unit, "last": float(s.iloc[-1]), "d1": moved(px, c), "m1": ret(s, 21), "y1": ret(s, 252), "_cmd": f"{c} GP 1Y"})
+        rows.append({"t": c, "name": nm, "unit": unit, "last": float(s.iloc[-1]), "d1": moved(px, c), "m1": back(s, months=1), "y1": back(s, years=1), "_cmd": f"{c} GP 1Y"})
     for r in rows[:3]:
         k.append(kpi(r["name"], r["last"], "num2"))
     blocks = [table(rows, [("t", "Future", "cmd"), ("name", "What", "text"), ("last", "Price", "num2"), ("unit", "Unit", "text"), ("d1", "1D", "spct2"),
@@ -5587,24 +5789,54 @@ DIV_UNIVERSE = ["AAPL", "MSFT", "JPM", "JNJ", "PG", "KO", "PEP", "XOM", "CVX", "
                 "ADP", "PAYX", "ITW", "EMR", "SWK", "GPC", "LEG", "WBA", "CVS", "ABT", "MDT", "TROW", "BEN", "ARCC", "MAIN", "SCHD", "VYM", "JEPI", "SPY"]
 
 
+def div_gap(days):
+    """The usual number of days between payments, or None. Special payments in between do not move it."""
+    d = [dt.date.fromisoformat(x) for x in days]
+    mid = lambda n_: (lambda g: g[len(g) // 2] if g else None)(sorted((b_ - a_).days for a_, b_ in zip(d, d[n_:])))
+    return 182 if 330 <= (mid(2) or 0) <= 400 else mid(1)  # twice a year is often a small one and a large one, four and eight months apart
+
+
+def div_freq(gap):
+    """Payments a year for that gap. One known payment counts as once a year."""
+    return next((n_ for top, n_ in ((10, 52), (20, 24), (45, 12), (75, 6), (135, 4), (270, 2)) if gap and gap <= top), 1)
+
+
+def div_years(hist):
+    """{year: [usual payment times payments a year, all payments added up]} of the whole history. The first one is not the sum: a payment that slides
+    over New Year, or a first year that began in autumn, would look like a cut or a raise."""
+    by = {}
+    for ds, v in hist:
+        by.setdefault(ds[:4], []).append((ds, v))
+    out, gap = {}, None
+    for y in sorted(by):
+        before = [ds for ds, _ in hist if ds < y][-1:]
+        gap = div_gap(before + [ds for ds, _ in by[y]]) or gap
+        v = sorted(x for _, x in by[y])
+        out[y] = [(v[len(v) // 2] + v[(len(v) - 1) // 2]) / 2 * div_freq(gap), sum(v)]
+    return out
+
+
 def div_data(t):
     def load():
         ahead(("info", t), lambda: info(t))
         s = yft(t).dividends
         d = info(t) or {}
-        hist = [[pd.Timestamp(i).strftime("%Y-%m-%d"), float(v)] for i, v in s.items()] if s is not None and len(s) else []
+        hist = [[pd.Timestamp(i).strftime("%Y-%m-%d"), float(v)] for i, v in s.items() if v and v > 0] if s is not None and len(s) else []
+        name = d.get("longName") or d.get("shortName") or t
+        prop = d.get("sector") == "Real Estate" or "REIT" in (d.get("industry") or "") or bool(re.search(r"\bL\.? ?P\.?$|\bPartners\b", name))
         return {"name": d.get("shortName") or d.get("longName") or t, "price": num(d.get("currentPrice") or d.get("regularMarketPrice") or d.get("navPrice") or d.get("previousClose")),
-                "payout": num(d.get("payoutRatio")), "exdiv": d.get("exDividendDate"), "hist": hist[-90:], "type": d.get("quoteType") or "EQUITY"}
-    return cached(("divd", t), 24 * 3600, load, disk=True, swr=7 * 86400)
+                "payout": num(d.get("payoutRatio")), "exdiv": d.get("exDividendDate"), "hist": hist[-60:], "years": div_years(hist), "prop": prop, "cur": d.get("currency") or "USD",
+                "type": d.get("quoteType") or "EQUITY"}
+    return cached(("divd2", t), 24 * 3600, load, disk=True, swr=7 * 86400)
 
 
 def div_cash(t):
-    """Free cash flow and dividends paid, last full year."""
+    """Free cash flow, cash from operations and dividends paid, last full year."""
     def load():
         c = yft(t).cashflow
         pick = lambda names_: next((num(c.loc[n_].iloc[0]) for n_ in names_ if n_ in c.index), None)
-        return {"fcf": pick(["Free Cash Flow"]), "paid": pick(["Cash Dividends Paid", "Common Stock Dividend Paid"])}
-    return cached(("divcf", t), 86400, load, disk=True, swr=7 * 86400)
+        return {"fcf": pick(["Free Cash Flow"]), "ocf": pick(["Operating Cash Flow"]), "paid": pick(["Cash Dividends Paid", "Common Stock Dividend Paid"])}
+    return cached(("divcf2", t), 86400, load, disk=True, swr=7 * 86400)
 
 
 def div_summary(t, d):
@@ -5612,11 +5844,14 @@ def div_summary(t, d):
     if not hist:
         return None
     today = dt.date.today()
-    yr = [v for ds, v in hist if ds >= ago(372)]
-    if not yr:
-        return None
-    freq = len(yr)
     last_d = hist[-1][0]
+    last = dt.date.fromisoformat(last_d)
+    gap = div_gap([ds for ds, _ in hist[-13:]])
+    freq = div_freq(gap)
+    step = gap or 365
+    if (today - last).days > step * 1.5 + 20:
+        return None  # it stopped paying
+    annual = sum(v for ds, v in hist if (last - dt.date.fromisoformat(ds)).days < 365 - 180 / freq)  # one year of payments: never the same one twice
     nxt, confirmed = None, False
     ex = d.get("exdiv")
     if isinstance(ex, (int, float)) and ex > 0:
@@ -5624,18 +5859,16 @@ def div_summary(t, d):
         if exd > last_d:
             nxt, confirmed = exd, True
     if not nxt:
-        step = max(28, round(365 / freq))
-        n_ = dt.date.fromisoformat(last_d)
-        while n_ <= today - dt.timedelta(days=3):
+        n_ = last
+        while n_ < today or n_ == last:
             n_ += dt.timedelta(days=step)
         nxt = n_.isoformat()
-    annual = sum(yr)
-    price = d.get("price")
+    price, pay = d.get("price"), d.get("payout")
     return {"annual": annual, "freq": freq, "last_amt": hist[-1][1], "last_ex": last_d, "next": nxt, "confirmed": confirmed,
-            "yield": annual / price * 100 if price else None, "payout": d.get("payout") * 100 if d.get("payout") is not None else None}
+            "yield": annual / price * 100 if price else None, "payout": pay * 100 if pay and pay > 0 and not d.get("prop") else None}
 
 
-FREQ_WORD = {1: "once a year", 2: "twice a year", 4: "every quarter", 12: "every month"}
+FREQ_WORD = {1: "once a year", 2: "twice a year", 4: "every quarter", 12: "every month", 52: "every week"}
 
 
 def _div_names():
@@ -5649,7 +5882,7 @@ def div_fill(budget=40):
     for n_ in DIV_UNIVERSE:
         if time.time() - t0 > budget:
             return
-        if cache_peek(("divd", n_)) is None:
+        if cache_peek(("divd2", n_)) is None:
             try:
                 div_data(n_)
             except Exception as e:
@@ -5666,7 +5899,7 @@ def divcal(t="", a="", view="", **kw):
     mine, names = _div_names()
     rows, waiting, fetched = [], 0, 0
     for n_ in names:
-        d = cache_peek(("divd", n_))
+        d = cache_peek(("divd2", n_))
         if d is None and (n_ in mine or (not hosted() and fetched < 12)):
             try:
                 d = div_data(n_)
@@ -5707,57 +5940,68 @@ def div(t="", a="", **kw):
     if not s:
         return {"title": f"{t} DIV", "sub": "dividends", "ctx": t, "blocks": [{"type": "text", "text": f"{t} does not pay a regular dividend right now."}],
                 "next": [f"{t} SCORE", "DIVCAL"], "source": "Yahoo Finance"}
-    by = {}
-    for ds, v in d["hist"]:
-        by[ds[:4]] = by.get(ds[:4], 0) + v
+    years = d.get("years") or {}
     this_year = str(dt.date.today().year)
-    full = sorted(y for y in by if y < this_year)
+    full = sorted(y for y in years if y < this_year)
+    rate = {y: years[y][0] for y in full}
     streak = 0
     for i in range(len(full) - 1, 0, -1):
-        if by[full[i]] > by[full[i - 1]] * 1.001:
+        if rate[full[i]] > rate[full[i - 1]] * 1.001 and int(full[i]) - int(full[i - 1]) == 1:
             streak += 1
         else:
             break
-    cuts = [y for i, y in enumerate(full) if i and by[y] < by[full[i - 1]] * 0.9 and int(y) >= int(this_year) - 10]
-    checks = []
+    cuts = [y for i, y in enumerate(full) if i and (rate[y] < rate[full[i - 1]] * 0.9 or int(y) - int(full[i - 1]) > 1) and int(y) >= int(this_year) - 10]
+    checks, known = [], False
     p = s["payout"]
-    if p is not None:
-        checks.append(flag_row("Payout ratio (share of profit paid out)", f"{p:.0f}%", "OK" if 0 < p <= 60 else ("Look" if 0 < p <= 85 else "Risk"),
-                               "Under 60% leaves room to keep paying in a bad year." if 0 < p <= 60 else
-                               "Most of the profit goes to the dividend, so there is little cushion." if 0 < p <= 85 else
-                               "Paying out more than it earns (or earning nothing) cannot last without borrowing. REITs and partnerships are the exception: they report profit differently."))
+    cf_ = {}
     try:
         cf_ = div_cash(t)
-        if cf_.get("fcf") is not None and cf_.get("paid"):
-            cover = cf_["fcf"] / abs(cf_["paid"])
-            checks.append(flag_row("Cash cover (free cash flow / dividends)", f"{cover:.1f}x", "OK" if cover >= 1.5 else ("Look" if cover >= 1 else "Risk"),
-                                   "Cash coming in easily pays the dividend." if cover >= 1.5 else "Cash covers the dividend, but only just." if cover >= 1 else
-                                   "The company paid out more cash than it made last year."))
     except Exception:
         pass
+    if d.get("prop") and cf_.get("ocf") and cf_["ocf"] > 0 and cf_.get("paid"):
+        known, p = True, abs(cf_["paid"]) / cf_["ocf"] * 100
+        checks.append(flag_row("Payout (share of the cash from operations)", f"{p:.0f}%", "OK" if p <= 85 else ("Look" if p <= 100 else "Risk"),
+                               ("Leaves some cash after the dividend. " if p <= 85 else "Nearly all the cash goes to the dividend. " if p <= 100 else "It paid out more than the business brought in. ") +
+                               "Real estate companies and partnerships are judged by cash here, because their buildings and pipes lose value on paper and make profit look too small."))
+    elif p is not None:
+        known = True
+        checks.append(flag_row("Payout ratio (share of profit paid out)", f"{p:.0f}%", "OK" if p <= 60 else ("Look" if p <= 85 else "Risk"),
+                               "Under 60% leaves room to keep paying in a bad year." if p <= 60 else
+                               "Most of the profit goes to the dividend, so there is little cushion." if p <= 85 else
+                               "Paying out nearly everything it earns, or more, leaves no cushion." if p <= 100 else "Paying out more than it earns cannot last without borrowing."))
+    if not d.get("prop") and cf_.get("fcf") is not None and cf_.get("paid"):
+        known = True
+        cover = cf_["fcf"] / abs(cf_["paid"])
+        checks.append(flag_row("Cash cover (free cash flow / dividends)", f"{cover:.1f}x", "OK" if cover >= 1.5 else ("Look" if cover >= 1 else "Risk"),
+                               "Cash coming in easily pays the dividend." if cover >= 1.5 else "Cash covers the dividend, but only just." if cover >= 1 else
+                               "The company paid out more cash than it made last year."))
     checks.append(flag_row("Years of raises in a row", str(streak), "OK" if streak >= 10 else ("Look" if streak >= 3 else "n/a"),
                            "A long record of raises means management treats the dividend as a priority." if streak >= 10 else
                            "Some history of raises." if streak >= 3 else "No steady raising record yet."))
     checks.append(flag_row("Cuts in the last 10 years", ", ".join(cuts) if cuts else "None", "Risk" if cuts else "OK",
-                           "A cut happened before, so it can happen again. A one-time special dividend the year before can also look like a cut." if cuts else
+                           "The usual payment was lower than the year before, or left out. It can happen again." if cuts else
                            "No cuts found in the last 10 years."))
     inf = info(t) or {}
     td, tc, eb = num(inf.get("totalDebt")), num(inf.get("totalCash")), num(inf.get("ebitda"))
     if td is not None and tc is not None and eb and eb > 0:
         nd = (td - tc) / eb
-        checks.append(flag_row("Debt (net debt / yearly earnings)", "net cash" if nd <= 0 else f"{nd:.1f}x", "OK" if nd < 2.5 else ("Look" if nd < 4 else "Risk"),
-                               "Debt is low, so the dividend does not compete with lenders." if nd < 2.5 else
-                               "Moderate debt. In a downturn, lenders get paid before shareholders." if nd < 4 else "Heavy debt can squeeze the dividend if business slows."))
+        lo_, hi_ = (6, 8) if d.get("prop") else (2.5, 4)  # buildings and pipelines are bought with loans: about 5 to 6 times is usual there
+        checks.append(flag_row("Debt (net debt / yearly earnings)", "net cash" if nd <= 0 else f"{nd:.1f}x", "OK" if nd < lo_ else ("Look" if nd < hi_ else "Risk"),
+                               ("Usual for this kind of company, which buys with loans." if d.get("prop") and nd > 2.5 else "Debt is low, so the dividend does not compete with lenders.") if nd < lo_ else
+                               "Moderate debt. In a downturn, lenders get paid before shareholders." if nd < hi_ else "Heavy debt can squeeze the dividend if business slows."))
     risks, looks = sum(1 for c_ in checks if c_["s"] == "Risk"), sum(1 for c_ in checks if c_["s"] == "Look")
-    verdict = "At risk" if risks >= 2 else ("Watch" if risks or looks >= 2 else "Looks safe")
-    k = [kpi("Dividend yield", s["yield"], "pct2"), kpi("Per share, last 12 months", s["annual"], "money"), kpi("Payout ratio", s["payout"], "pct0"),
+    verdict = "Not enough data" if not known else "At risk" if risks >= 2 else ("Watch" if risks or looks >= 2 else "Looks safe")
+    usd = d.get("cur", "USD") == "USD"
+    amt = f"${s['last_amt']:.3f}" if usd else f"{s['last_amt']:.3f} {'pence' if d['cur'] == 'GBp' else d['cur']}"
+    k = [kpi("Dividend yield", s["yield"], "pct2"), kpi("Per share, last 12 months", s["annual"], "money" if usd else "num3"), kpi("Paid out of cash from operations" if d.get("prop") else "Payout ratio", p, "pct0"),
          kpi("Years of raises", streak, "num0"), kpi("Next ex-dividend" + ("" if s["confirmed"] else " (est.)"), s["next"], "text"), kpi("Safety", verdict, "text")]
     yrs = full[-12:]
     blocks = [table(checks, FLAG_COLS, "Dividend safety checks"),
-              chart([{"type": "bar", "x": yrs, "y": [round(by[y], 4) for y in yrs], "name": "Dividends per share", "marker": {"color": "rgba(61,220,132,.7)"}}],
-                    {"xaxis": {"type": "category"}, "yaxis": {"title": "$ per share"}}, 240, "Dividends paid per share each year")]
+              chart([{"type": "bar", "x": yrs, "y": [round(years[y][1], 4) for y in yrs], "name": "Dividends per share", "marker": {"color": "rgba(61,220,132,.7)"}}],
+                    {"xaxis": {"type": "category"}, "yaxis": {"title": "$ per share" if usd else "per share"}}, 240, "Dividends paid per share each year")]
     return {"title": f"{t} DIV", "sub": f"dividends · {d.get('name', t)}", "ctx": t, "kpis": k,
-            "notes": [f"Pays {FREQ_WORD.get(s['freq'], str(s['freq']) + ' times a year')}, ${s['last_amt']:.3f} a share last time (ex-dividend {s['last_ex']}). Verdict: {verdict}. "
+            "notes": [f"Pays {FREQ_WORD.get(s['freq'], str(s['freq']) + ' times a year')}, {amt} a share last time (ex-dividend {s['last_ex']}). Verdict: {verdict}. "
+                      + ("Neither the payout nor the cash behind it is known, so there is no verdict on safety. " if not known else "") +
                       "This is a quick screen, not a promise: companies can change dividends at any board meeting."],
             "blocks": blocks, "next": [f"{t} SCORE", "DIVCAL", f"{t} FA"],
             "source": "Yahoo Finance dividend history, payout ratio, cash flow statement and balance sheet."}
@@ -5810,21 +6054,27 @@ def score(t="", a="", **kw):
                                "OK" if om >= 15 else ("Look" if om >= 0 else "Risk"),
                                "Keeps a good share of every sale as profit." if om >= 15 else "Profitable, but on thin margins." if om >= 0 else "Loses money on its core business."))
     td, tc, eb = num(d.get("totalDebt")), num(d.get("totalCash")), num(d.get("ebitda"))
-    if td is not None and tc is not None and tc >= td:
+    bank = d.get("sector") == "Financial Services" and (not eb or any(w in (d.get("industry") or "").lower() for w in MONEY_FIRMS))
+    if bank:
+        checks.append(flag_row("Debt", "not meaningful here", "n/a", "Banks, brokers and insurers hold their customers' money, and it is not counted as debt. So more cash than debt says nothing about safety."))
+    elif td is not None and tc is not None and tc >= td:
         checks.append(flag_row("Debt", "more cash than debt", "OK", "Has more cash than debt, so a bad year will not sink it."))
     elif td is not None and eb and eb > 0:
         nd = (td - (tc or 0)) / eb
         checks.append(flag_row("Debt: net debt / yearly earnings", f"{nd:.1f}x", "OK" if nd < 2 else ("Look" if nd < 4 else "Risk"),
                                "Debt is easy to carry." if nd < 2 else "A fair amount of debt." if nd < 4 else "Heavy debt: watch interest costs and refinancing."))
-    elif (d.get("sector") or "") == "Financial Services":
-        checks.append(flag_row("Debt", "not meaningful for banks", "n/a", "Banks and insurers borrow as part of the business, so this check does not apply."))
     elif td:
         checks.append(flag_row("Debt", "debt with no earnings to cover it", "Risk", "Has debt but no operating earnings to pay it down."))
     fcf, ni = num(d.get("freeCashflow")), num(d.get("netIncomeToCommon"))
-    if fcf is not None:
+    if fcf is not None and not bank:
         conv = fcf / ni if ni and ni > 0 else None
-        checks.append(flag_row("Cash: free cash flow", ("$" + (f"{fcf / 1e9:.1f}B" if abs(fcf) >= 1e9 else f"{fcf / 1e6:.0f}M")) + (f", {conv * 100:.0f}% of profit" if conv else ""),
-                               "OK" if fcf > 0 and (conv is None or conv >= 0.8) else ("Look" if fcf > 0 else "Risk"),
+        fx_ = fx_fix(d)
+        cu = cur_iso(d.get("financialCurrency") if fx_.get("fx_bad") else d.get("currency")) or "USD"
+        cu = "$" if cu == "USD" else cu + " "
+        fcf = fx_.get("fcf") or fcf
+        checks.append(flag_row("Cash: free cash flow", (cu + (f"{fcf / 1e9:.1f}B" if abs(fcf) >= 1e9 else f"{fcf / 1e6:.0f}M")) + (f", {conv * 100:.0f}% of profit" if conv else ""),
+                               "OK" if fcf > 0 and (conv or (0 if ni is not None else 1)) >= 0.8 else ("Look" if fcf > 0 else "Risk"),
+                               "Reports a loss, but still brings in cash. Find out why: often pay in shares or money paid ahead by customers." if fcf > 0 and ni is not None and ni <= 0 else
                                "Profits turn into real cash." if fcf > 0 and (conv is None or conv >= 0.8) else
                                "Makes cash, but less than its reported profit." if fcf > 0 else "Burns cash: it needs outside money or savings to keep going."))
     tpe, fpe = num(d.get("trailingPE")), num(d.get("forwardPE"))
@@ -6029,16 +6279,51 @@ def f13_update(budget=90):
             done += 1
         except Exception as e:
             loop_log(f"13f {key}", e)
-    # Also rebuild when the summary no longer matches the fund list (a fund added, removed or its SEC number corrected)
+    # Also rebuild once after the update that knows about splits, and when the summary no longer matches the fund list (a fund added, removed or its SEC number corrected)
     summ = _f13_json("_summary.json") or []
-    if done or {int(x["cik"]) for x in summ if str(x.get("cik") or "").isdigit()} != {int(f[3]) for f in F13_FUNDS if (F13_DIR / f"{f[3]}.json").exists()}:
+    if done or not (F13_DIR / "_splits.json").exists() or {int(x["cik"]) for x in summ if str(x.get("cik") or "").isdigit()} != {int(f[3]) for f in F13_FUNDS if (F13_DIR / f"{f[3]}.json").exists()}:
         f13_rebuild()
     return done
 
 
-def _chg(cur, prev_sh):
+def f13_splits(recs):
+    """Splits between two filings, {cusip: [[day, ratio]]}, so that a split does not look like buying. Only asked for where the price per share
+    and the number of shares in the filings jumped the opposite way, that is a few dozen of thousands of stocks."""
+    cm, nm = _maps()
+    if not cm:
+        return None
+    ask, votes = {}, {}
+    for r in recs:
+        old = {h["cusip"]: h for h in r.get("prev") or [] if not h["pc"] and h["shares"] and h["value"]}
+        for h in r.get("hold") or []:
+            o = old.get(h["cusip"]) if not h["pc"] and h["shares"] and h["value"] else None
+            more, price = (h["shares"] / o["shares"], (o["value"] / o["shares"]) / (h["value"] / h["shares"])) if o else (1, 1)
+            if not 0.72 < more < 1.4 and 0.5 < price / more < 2:
+                ask[h["cusip"]] = ticker_for(h["cusip"], h["name"], cm, nm)
+                votes[h["cusip"]] = votes.get(h["cusip"], 0) + 1
+    ask = {c_: ask[c_] for c_ in sorted(ask, key=lambda c_: -votes[c_])[:300]}
+    return {c_: sp for c_, sp in zip(ask, pmap(lambda t_: split_history(t_) if t_ else [], list(ask.values()), n=4)) if sp}
+
+
+def f13_prev(r, splits):
+    """{cusip: shares held a quarter before, in today's shares}, or None without an earlier filing."""
+    if r.get("prev") is None:
+        return None
+    out = {}
+    for h in r["prev"]:
+        if not h["pc"]:
+            f = 1.0
+            for d, x in (splits or {}).get(h["cusip"]) or []:
+                f *= x if str(r.get("prev_period") or "9") < d <= str(r.get("period") or "") else 1
+            out[h["cusip"]] = h["shares"] * f
+    return out
+
+
+def _chg(cur, prev_sh, value=0):
     if prev_sh is None:
         return "New", None
+    if not cur and value:
+        return "", None  # a bond: reported in dollars, not in shares
     if not cur:
         return "Sold all", -100.0
     pct = (cur / prev_sh - 1) * 100 if prev_sh else None
@@ -6051,34 +6336,38 @@ def f13_rebuild():
     """Summaries for the FUNDS page and a by-security index for OWN, rebuilt after new filings."""
     funds, own = [], {}
     listed = {str(f[3]) for f in F13_FUNDS}
+    splits = f13_splits(_f13_json_path(p_) or {} for p_ in F13_DIR.glob("*.json") if p_.stem in listed)  # one file at a time: some are large
+    if splits is not None:
+        wjson(F13_DIR / "_splits.json", splits)
     for p_ in sorted(F13_DIR.glob("*.json")):
         if p_.name.startswith("_") or p_.stem not in listed:
             continue  # files left over from a fund whose SEC number was corrected
-        try:
-            r = json.loads(p_.read_text(encoding="utf-8"))
-        except Exception:
+        r = _f13_json_path(p_)
+        if not r:
             continue
         if r.get("error") or r.get("hold") is None:
             funds.append({k_: r.get(k_) for k_ in ("key", "name", "mgr", "cik", "error", "entity")})
             continue
         hold = [h for h in r["hold"] if not h["pc"]]
-        prev = {h["cusip"]: h["shares"] for h in (r.get("prev") or []) if not h["pc"]} if r.get("prev") is not None else None
+        prev = f13_prev(r, splits)
         tot = sum(h["value"] for h in hold) or 1
         new = sold = added = trimmed = 0
         cur_c = {h["cusip"] for h in hold}
         for h in hold:
-            st, pct = _chg(h["shares"], prev.get(h["cusip"]) if prev is not None else 0)
+            st, pct = _chg(h["shares"], prev.get(h["cusip"]) if prev is not None else 0, h["value"])
             if prev is None:
                 st, pct = "", None
             new += st == "New"
             added += st == "Added"
             trimmed += st == "Trimmed"
-            own.setdefault(h["cusip"], []).append([r["key"], h["name"], h["value"], h["value"] / tot * 100, h["shares"], st, pct])
+            if h["shares"] or not h["value"]:  # bonds are not shares: they stay on the fund's own page
+                own.setdefault(h["cusip"], []).append([r["key"], h["name"], h["value"], h["value"] / tot * 100, h["shares"], st, pct])
         if prev is not None:
             for h in r.get("prev") or []:
                 if not h["pc"] and h["cusip"] not in cur_c:
                     sold += 1
-                    own.setdefault(h["cusip"], []).append([r["key"], h["name"], 0, 0, 0, "Sold all", -100.0])
+                    if h["shares"]:
+                        own.setdefault(h["cusip"], []).append([r["key"], h["name"], 0, 0, 0, "Sold all", -100.0])
         funds.append({"key": r["key"], "name": r["name"], "mgr": r["mgr"], "cik": r["cik"], "period": r.get("period"), "filed": r.get("filed"), "value": tot,
                       "n": len(hold), "top": [[h["cusip"], h["name"]] for h in hold[:3]], "new": new, "added": added, "trimmed": trimmed, "sold": sold})
     wjson(F13_DIR / "_summary.json", funds)
@@ -6156,14 +6445,16 @@ def _fund_page(f_, cm, nm):
     rec = _f13_json(f"{f_['cik']}.json") or {}
     hold = [h for h in rec.get("hold") or [] if not h["pc"]]
     prev = {h["cusip"]: h for h in (rec.get("prev") or []) if not h["pc"]} if rec.get("prev") is not None else None
+    before = f13_prev(rec, _f13_json("_splits.json"))
     tot = sum(h["value"] for h in hold) or 1
     rows = []
     for h in hold:
-        st, pct = _chg(h["shares"], (prev.get(h["cusip"]) or {}).get("shares") if prev is not None else 0)
+        st, pct = _chg(h["shares"], before.get(h["cusip"]) if prev is not None else 0, h["value"])
         if prev is None:
             st, pct = "", None
-        tk = ticker_for(h["cusip"], h["name"], cm, nm)
-        rows.append({"t": tk or "-", "name": h["name"].title(), "value": h["value"], "w": h["value"] / tot * 100, "sh": h["shares"],
+        bond = bool(h["value"] and not h["shares"])
+        tk = cm.get(h["cusip"], "") if bond else ticker_for(h["cusip"], h["name"], cm, nm)
+        rows.append({"t": tk or "-", "name": h["name"].title() + (" (bond)" if bond else ""), "value": h["value"], "w": h["value"] / tot * 100, "sh": h["shares"],
                      "st": st + (f" {pct:+.0f}%" if st in ("Added", "Trimmed") and pct is not None else ""), "_cmd": f"{tk} DES" if tk else ""})
     cur = {h["cusip"] for h in hold}
     sold = [{"t": ticker_for(c_, h["name"], cm, nm) or "-", "name": h["name"].title(), "value": h["value"]} for c_, h in (prev or {}).items() if c_ not in cur]
@@ -6355,10 +6646,13 @@ def etf_holdings(t):
         if not href:
             return {"rows": [], "src": src, "period": "", "net": None}
         out = nport_parse(sec_text(href[0].rsplit("/", 1)[0] + "/primary_doc.xml"))
-        out["src"] = src
-        out["rows"] = out["rows"][:800]
+        every = out["rows"]
+        out.update(src=src, n=len(every), mix={}, rows=every[:800], more=[[_etf_key(r), round(r["w"], 5)] for r in every[800:5000]])  # the small ones: only what the overlap needs
+        for r in every:
+            c_ = ASSET_CAT.get(r["cat"], "Other")
+            out["mix"][c_] = out["mix"].get(c_, 0) + r["w"]
         return out
-    return cached(("etfh", t), 7 * 86400, load, disk=True, swr=30 * 86400)
+    return cached(("etfh2", t), 7 * 86400, load, disk=True, swr=30 * 86400)
 
 
 def _etf_top10(t):
@@ -6399,17 +6693,18 @@ def etf(t="", a="", **kw):
     if t1:
         notes.append(f"Only the top 10 holdings are available for {t}.")
     if not other:
-        mix = {}
-        for r in r1:
-            c_ = ASSET_CAT.get(r["cat"], "Other")
-            mix[c_] = mix.get(c_, 0) + r["w"]
-        k = [kpi("Holdings", len(r1), "num0"), kpi("Top 10 weight", sum(r["w"] for r in r1[:10]), "pct1"), kpi("Biggest holding", r1[0]["w"], "pct2"),
+        mix, n1 = h1.get("mix") or {}, max(h1.get("n") or 0, len(r1))
+        if not mix:
+            for r in r1:
+                c_ = ASSET_CAT.get(r["cat"], "Other")
+                mix[c_] = mix.get(c_, 0) + r["w"]
+        k = [kpi("Holdings", n1 if not t1 else None, "num0"), kpi("Top 10 weight", sum(r["w"] for r in r1[:10]), "pct1"), kpi("Biggest holding", r1[0]["w"], "pct2"),
              kpi("Fund size", h1.get("net"), "big"), kpi("As of", h1.get("period") or "-", "text")]
         notes.append("Compare with another fund by typing both, like QQQ ETF VGT. A high overlap means owning both adds little diversification.")
         blocks = [form(t + " ETF {other}", [("other", "Compare with another fund", "")], "Compare"),
                   table([{"t": r["tk"] or "-", "name": r["name"], "w": r["w"], "val": r["val"] or None, "cat": ASSET_CAT.get(r["cat"], "Other"), "_cmd": f"{r['tk']} DES" if r["tk"] else ""}
                          for r in r1[:50]], [("t", "Ticker", "cmd"), ("name", "Name", "text"), ("w", "Weight", "pct2"), ("val", "Value", "big"), ("cat", "Type", "text")],
-                        f"Top {min(50, len(r1))} of {len(r1)} holdings"),
+                        f"Top {min(50, len(r1))} of {n1:,} holdings" if not t1 else "Top 10 holdings"),
                   chart([{"type": "pie", "labels": list(mix), "values": [round(v, 2) for v in mix.values()], "hole": 0.55, "textinfo": "label+percent"}], {}, 260, "What it holds")]
         return {"title": f"{t} ETF", "sub": "what's inside", "ctx": t, "kpis": k, "notes": notes, "blocks": blocks, "next": [f"{t} GP", f"{t} DIV"],
                 "source": "SEC EDGAR form N-PORT (holdings are made public about 60 days after each quarter)" if not t1 else "Yahoo Finance top 10 holdings"}
@@ -6433,8 +6728,30 @@ def etf(t="", a="", **kw):
         w1 = m1[k1]
         ov += min(w1, r["w"])
         common.append({"t": r["tk"] or "-", "name": r["name"], "w1": w1, "w2": r["w"], "min": min(w1, r["w"]), "_cmd": f"{r['tk']} DES" if r["tk"] else ""})
+    names_ = len(common)
+    small2 = {}
+    for key, w in h2.get("more") or [] if not t2 else []:
+        small2[key] = small2.get(key, 0) + w
+    small1 = {}
+    for key, w in h1.get("more") or [] if not t1 else []:
+        small1[key] = small1.get(key, 0) + w
+    big2 = {}
+    for r in r2:
+        big2[_etf_key(r)] = big2.get(_etf_key(r), 0) + r["w"]
+    for key, w in small2.items():  # beyond the 800 biggest lines of either fund
+        w1 = m1.get(key) or small1.get(key)
+        if w1 and key not in seen:
+            ov += min(w1, w)
+            names_ += 1
+    for key, w in small1.items():
+        if key in big2 and key not in seen and key not in small2:
+            ov += min(w, big2[key])
+            names_ += 1
+    n1, n2 = max(h1.get("n") or 0, len(r1)), max(h2.get("n") or 0, len(r2))
+    if max(n1, n2) > 5000:
+        notes.append("Only the 5,000 biggest holdings of each fund are compared, so the overlap is a rough minimum.")
     common.sort(key=lambda r: -r["min"])
-    k = [kpi("Overlap by weight", min(ov, 100.0), "pct1"), kpi("Shared holdings", len(common), "num0"), kpi(f"{t} holdings", len(r1), "num0"), kpi(f"{other} holdings", len(r2), "num0")]
+    k = [kpi("Overlap by weight", min(ov, 100.0), "pct1"), kpi("Shared holdings", names_, "num0"), kpi(f"{t} holdings", n1 if not t1 else None, "num0"), kpi(f"{other} holdings", n2 if not t2 else None, "num0")]
     if t1 or t2:
         notes.append("One of these funds only has its top 10 holdings available, so the overlap is a rough minimum.")
     notes.append("Overlap adds up the smaller weight of every stock both funds own. Over 50% means they are largely the same bet; under 20% means they really are different.")
@@ -6783,6 +7100,7 @@ def paper_fill(p, o, price):
         if cur["sh"] <= 0:
             p["pos"].pop(t_)
         o["realized"] = realized
+    o["fill"] = price
     p["trades"].append({"ts": dt.datetime.now().isoformat(timespec="seconds"), "side": o["side"], "t": t_, "sh": sh, "px": price,
                         "value": sh * price, "type": "Limit" if o.get("limit") else "Market", "realized": o.get("realized")})
     p["trades"] = p["trades"][-500:]
@@ -6795,11 +7113,15 @@ def paper_try_orders(p, px, now=None):
         return []
     done, keep = [], []
     et = et_now()
+    soon_ = p.get("split_ck", "")[:10] < et.date().isoformat() and (et.hour, et.minute) < (9, 40)  # today's splits are still being looked up
     for o in p["orders"]:
+        if soon_ and et_day(o["ts"]) < et.date().isoformat():
+            keep.append(o)
+            continue
         price = px.get(o["t"])
-        if o.get("at_open") and o.get("limit") is None:
-            # Placed while the market was closed: wait for the first minute to print, then fill at today's opening price,
-            # never at yesterday's close.
+        if o.get("at_open"):
+            # Placed while the market was closed: wait for the first minute to print, then use today's opening price,
+            # never yesterday's close. A limit order that the opening price does not reach goes on as a normal one.
             if (et.hour, et.minute) < (9, 31):
                 keep.append(o)
                 continue
@@ -6808,6 +7130,7 @@ def paper_try_orders(p, px, now=None):
                 keep.append(o)
                 continue
             price = op_
+            o.pop("at_open")
         if not price:
             keep.append(o)
             continue
@@ -6841,28 +7164,113 @@ def paper_open_price(t, day):
         return None
 
 
-def paper_splits(p, today):
-    """Apply stock splits since the last check to positions and open orders (shares times ratio, prices divided by it)."""
-    ck = p.get("split_ck") or p.get("created", today)[:10]
-    if ck >= today:
-        return []
+def first_minute():
+    """The minute after the bell, when Yahoo's last price can still be yesterday's close."""
+    n_ = et_now()
+    return market_open() and (n_.hour, n_.minute) == (9, 30)
+
+
+def et_day(ts):
+    """The New York day of a time that this server wrote down."""
+    from zoneinfo import ZoneInfo
+    return dt.datetime.fromisoformat(ts).astimezone(ZoneInfo("America/New_York")).date().isoformat()
+
+
+_PSPLIT = {"slot": "", "v": {}}
+
+
+def paper_split_list(names, slot):
+    """{ticker: [[day, ratio]]} for the splits of the last three months, asked from Yahoo in a few requests for everybody together, once per slot
+    (a part of the day: a copy from yesterday would miss today's split). Only the background job asks. None for a ticker that did not come back."""
+    if _PSPLIT["slot"] != slot:
+        _PSPLIT.update(slot=slot, v={})
+    out = _PSPLIT["v"]
+    new = sorted(set(names) - set(out))
+    for i in range(0, len(new), 100):
+        part = new[i:i + 100]
+        df = _yf().download(part, period="3mo", interval="1d", auto_adjust=False, actions=True, progress=False, threads=True, group_by="ticker")
+        for t_ in part:
+            out[t_] = None
+            try:
+                x = (df[t_] if isinstance(df.columns, pd.MultiIndex) else df).dropna(subset=["Close"])
+                if len(x):
+                    out[t_] = [[f"{d:%Y-%m-%d}", float(r)] for d, r in x["Stock Splits"].items() if r and r > 0 and r != 1] if "Stock Splits" in x else []
+            except KeyError:
+                pass
+    return out
+
+
+def paper_split(p, t, d, r, today):
+    """One split for one account. It only touches shares held before the day of the split; the trades themselves stay as they were made.
+    Walks back from today's holding to what was held that morning, multiplies that, and goes through the later trades again.
+    Returns a sentence for the account's history, or None when nothing was held."""
+    late = [x for x in p["trades"] if x["t"] == t and et_day(x["ts"]) >= d]
+    if len(p["trades"]) >= 500 and et_day(p["trades"][0]["ts"]) >= d:
+        return None  # the old trades are gone from the file, so nobody can tell
+    cur = p["pos"].get(t) or {}
+    q, c = cur.get("sh", 0), cur.get("cost")
+    for x in reversed(late):
+        if x["side"] == "SELL":
+            if c is None and x.get("realized") is not None:
+                c = x["px"] - x["realized"] / x["sh"]
+            q += x["sh"]
+        else:
+            was = q
+            q = max(0, q - x["sh"])
+            c = (c * was - x["sh"] * x["px"]) / q if q > 1e-6 and c is not None else None
+    if q <= 1e-6 or c is None:
+        return None
+    before, extra = q, q * (r - 1)
+    q, c, back = q * r, c / r, 0.0
+    for x in late:
+        if x["side"] == "BUY":
+            c = (c * q + x["sh"] * x["px"]) / (q + x["sh"])
+            q += x["sh"]
+        else:
+            n_ = min(q, x["sh"])
+            back += (x["sh"] - n_) * x["px"]  # sold more than there was: only possible after a missed reverse split
+            x["realized"] = (x["px"] - c) * n_
+            q -= n_
+    p["cash"] -= back
+    if q > 1e-6:
+        p["pos"][t] = {**cur, "sh": round(q, 4), "cost": c}
+    else:
+        p["pos"].pop(t, None)
+    f = lambda v: f"{round(v, 4):,g}" if v < 1e6 else f"{v:,.0f}"
+    words = (f"{t} split {r:g} for 1" if r >= 1 else f"{t} joined every {1 / r:g} shares into 1") + f" on {d}. Your {f(before)} shares became {f(before * r)}."
+    if today > d:
+        try:  # the value line of the days in between
+            px = closes([t], "1y")[t].dropna()
+            for h in p.get("hist", []):
+                if d <= h[0] < today:
+                    h[1] = round(h[1] + extra * float(px[px.index <= h[0]].iloc[-1]), 2)
+        except Exception as e:
+            loop_log("paper split history", e)
+        words += f" We missed it at first and put it right on {today}: until then your account showed too {'little' if r > 1 else 'much'}."
+        if back > 0.005:
+            words += f" You had sold more shares than there were, so ${back:,.2f} was taken back."
+    return words
+
+
+def paper_splits(p, today, splits):
+    """Apply every split since the account was opened that is not in p["splits"] yet. Orders from before the split change with it."""
     done = []
-    for t_ in sorted(set(p["pos"]) | {o["t"] for o in p["orders"]}):
-        for d, r in split_history(t_):
-            if ck < d <= today and r > 0:
-                if t_ in p["pos"]:
-                    v = p["pos"][t_]
-                    v["sh"], v["cost"] = round(v["sh"] * r, 4), v["cost"] / r
-                for o in p["orders"]:
-                    if o["t"] == t_:
-                        o["sh"] = round(o["sh"] * r, 4)
-                        if o.get("limit"):
-                            o["limit"] = o["limit"] / r
-                        if o.get("ref"):
-                            o["ref"] = o["ref"] / r
-                p.setdefault("splits", []).append([d, t_, r])
-                done.append(f"{t_} {r:g}-for-1" if r >= 1 else f"{t_} 1-for-{1 / r:g}")
-    p["split_ck"] = today
+    for t_ in sorted({x["t"] for x in p["trades"]} | set(p["pos"]) | {o["t"] for o in p["orders"]}):
+        for d, r in sorted(splits.get(t_) or []):
+            if not p.get("created", today)[:10] <= d <= today or any(x[0] == d and x[1] == t_ for x in p.get("splits", [])):
+                continue
+            words = paper_split(p, t_, d, r, today)
+            old = [o for o in p["orders"] if o["t"] == t_ and et_day(o["ts"]) < d]
+            for o in old:
+                o["sh"] = math.floor(o["sh"] * r + 1e-6)
+                for k_ in ("limit", "ref"):
+                    if o.get(k_):
+                        o[k_] = o[k_] / r
+            p["orders"] = [o for o in p["orders"] if o["sh"] > 0]
+            if words or old:
+                p.setdefault("splits", []).append([d, t_, r])  # the memory: never twice
+                p.setdefault("log", []).append([today, words or f"{t_} split on {d}. Your open order was changed to match."])
+                done.append(t_)
     return done
 
 
@@ -6954,7 +7362,7 @@ def paper(t="", a="", view="", raw="", **kw):
             if filled:
                 wjson(paper_file(), p)
                 msg = (msg + " " if msg else "") + " ".join(
-                    (f"Filled: {o['side'].lower()} {o['sh']:g} {o['t']} at {px[o['t']]:,.2f}." if not o.get("status") else f"Order {o['id']} {o['status']}") for o in filled)
+                    (f"Filled: {o['side'].lower()} {o['sh']:g} {o['t']} at {o['fill']:,.2f}." if not o.get("status") else f"Order {o['id']} {o['status']}") for o in filled)
     val = paper_value(p, px)
     ret = (val / p["start"] - 1) * 100
     day = 0.0
@@ -6981,7 +7389,7 @@ def paper(t="", a="", view="", raw="", **kw):
         notes.append(msg)
     notes.append(("The market is open: market orders fill right away at the current price." if is_open else
                   f"The market is closed. Orders you place now fill when it opens ({next_open_text()}), at the price then.")
-                 + " Prices can be a few minutes behind. No fees, no shorting, no borrowing.")
+                 + " Prices can be a few minutes behind. No fees, no shorting, no borrowing. Dividends are not paid in.")
     if not p["trades"]:
         notes.append("New here? You have $100,000 of pretend money. Buy a stock below and watch how it does. "
                      "Nothing here is real money and nothing is advice.")
@@ -7001,6 +7409,8 @@ def paper(t="", a="", view="", raw="", **kw):
                  for x in reversed(p["trades"][-50:])]
         blocks.append(table(trows, [("ts", "When", "text"), ("side", "Side", "text"), ("t", "Ticker", "text"), ("sh", "Shares", "num0"), ("px", "Price", "num2"),
                                     ("value", "Value", "money"), ("r", "Gain on sale", "smoney")], "Trade history"))
+    if p.get("log"):
+        blocks.append(table([{"d": x[0], "w": x[1]} for x in reversed(p["log"][-20:])], [("d", "When", "date"), ("w", "What happened", "text")], "Splits"))
     if len(p.get("hist", [])) >= 2:
         h_ = p["hist"]
         blocks.append(chart([{"x": [x[0] for x in h_], "y": [x[1] for x in h_], "type": "scatter", "mode": "lines", "name": "Account value"}],
@@ -7047,9 +7457,9 @@ def paper_cmd(ar, raw=""):
             sh = p["pos"].get(t_, {}).get("sh", 0) - pending
         else:
             sh = num(ar[2])
-        if not sh or sh <= 0 or sh != int(sh):
+        if not sh or sh <= 0 or (sh != int(sh) and ar[2] != "ALL"):  # a split can leave a part of a share, and ALL sells that too
             raise ValueError("Shares must be a whole number above zero." if op == "BUY" or ar[2] != "ALL" else f"You do not own any {t_} that is not already in a sell order.")
-        sh = int(sh)
+        sh = int(sh) if sh == int(sh) else sh
         lim = num(ar[3]) if len(ar) > 3 and ar[3] != "-" else None
         if lim is not None and lim <= 0:
             raise ValueError("A limit price must be above zero.")
@@ -7079,7 +7489,9 @@ def paper_cmd(ar, raw=""):
             if sh > have - pending:
                 raise ValueError(f"You own {have:g} {t_}" + (f" and {pending:g} are already in sell orders." if pending else ".") + " No shorting here.")
         o = {"id": p.get("next_id", 1), "side": op, "t": t_, "sh": sh, "limit": lim, "ref": price, "ts": dt.datetime.now().isoformat(timespec="seconds")}
-        if not market_open():
+        open_ = market_open()
+        first = first_minute()
+        if not open_ or first:
             o["at_open"] = True
         p["next_id"] = o["id"] + 1
         p["last_cmd"] = {"sig": sig, "at": now}
@@ -7089,7 +7501,7 @@ def paper_cmd(ar, raw=""):
             if need > free + 1e-6:
                 raise ValueError(f"Not enough cash: {sh:g} {t_} at about {lim or price:,.2f} is {need:,.2f}, you have {free:,.2f} free.")
         hit = lim is None or (price <= lim if op == "BUY" else price >= lim)
-        if market_open() and hit:
+        if open_ and hit and not first:
             err = paper_fill(p, o, price)
             if err:
                 raise ValueError(err)
@@ -7097,6 +7509,8 @@ def paper_cmd(ar, raw=""):
             return f"Done: {'bought' if op == 'BUY' else 'sold'} {sh:g} {t_} at {price:,.2f}."
         p["orders"].append(o)
         wjson(paper_file(), p)
+        if lim is None and first:
+            return f"Order {o['id']} placed: {op.lower()} {sh:g} {t_}. The market opened a moment ago, so it fills at the opening price in a minute."
         if lim is None:
             return f"Order {o['id']} placed: {op.lower()} {sh:g} {t_}. The market is closed, so it fills at the open ({next_open_text()})."
         return f"Order {o['id']} placed: {op.lower()} {sh:g} {t_} if the price reaches {lim:,.2f} (now {price:,.2f}). It stays open until it fills or you cancel it."
@@ -7274,6 +7688,35 @@ def _leader_stocks(rows, who):
             "next": ["LEADERS"], "source": "Pretend money only. Values use the latest prices from Yahoo Finance. Not advice."}
 
 
+def idea_prices(splits, now):
+    """Keep the price of every idea comparable: the opening price for one posted while the market was closed, and in today's shares after a split.
+    x["at"] is the day the price is from, x["sp"] the splits already worked in."""
+    day, got = now.date().isoformat(), {}
+    for t_ in {x["t"] for x in _ideas() if x.get("wait")}:
+        got[t_] = paper_open_price(t_, day)
+        if not got[t_] and now.hour >= 10:  # no opening price came: the price now
+            try:
+                got[t_] = paper_price(t_)
+            except Exception:
+                pass
+    with glock("ideas"):
+        L, change = _ideas(), False
+        for x in L:
+            if x.get("wait"):
+                if got.get(x["t"]):
+                    x.update(px=got[x["t"]], at=day)
+                    x.pop("wait")
+                    change = True
+                continue
+            for d, r in sorted(splits.get(x["t"]) or []):
+                if x.get("px") and d not in x.get("sp", []) and (x.get("at") or et_day(x["ts"])) < d <= day:
+                    x["px"] /= r
+                    x.setdefault("sp", []).append(d)
+                    change = True
+        if change:
+            wjson(DATA / "ideas.json", L)
+
+
 def paper_jobs():
     """Background: fill orders for everyone, save each account's value after the close, refresh the leaderboard."""
     ud = DATA / "users"
@@ -7282,16 +7725,27 @@ def paper_jobs():
         users.append(None)
     is_open = market_open()
     now = et_now()
-    snap = now.weekday() < 5 and now.date().isoformat() not in PAPER_HOLIDAYS and (now.hour, now.minute) >= (16, 15)
+    day = now.date().isoformat()
+    slot = day + ("b" if now.hour >= 15 else "")  # splits are looked up twice a day: right after the open, and before the close for one that Yahoo lists late
+    splits = {}
+    if is_open and (now.hour, now.minute) >= (9, 31):
+        accts = [p for p in (_f13_json_path(paper_file(u)) or {} for u in users) if p.get("trades") or p.get("orders")]
+        try:
+            if _PSPLIT["slot"] != slot or any(p.get("split_ck", "") < slot for p in accts):
+                splits = paper_split_list({x["t"] for p in accts for x in p.get("trades", []) + p.get("orders", [])} | {x["t"] for x in _ideas()}, slot)
+            idea_prices(splits, now)
+        except Exception as e:
+            loop_log("paper splits", e)
+    snap = now.weekday() < 5 and day not in PAPER_HOLIDAYS and (now.hour, now.minute) >= (16, 15)
     for u in users:
         tok = S.USER.set(u)
         try:
             p = paper_read()
             if not p:
                 continue
+            want_split = bool(splits) and (p["trades"] or p["orders"]) and p.get("split_ck", "") < slot
             want_fill = is_open and p["orders"]
-            want_snap = snap and (not p.get("hist") or p["hist"][-1][0] != now.date().isoformat())
-            want_split = is_open and (p["pos"] or p["orders"]) and p.get("split_ck", "") < now.date().isoformat()
+            want_snap = snap and (not p.get("hist") or p["hist"][-1][0] != day)
             if not (want_fill or want_snap or want_split):
                 continue
             tick = set(p["pos"]) | {o["t"] for o in p["orders"]}
@@ -7299,11 +7753,13 @@ def paper_jobs():
             with ulock("paper"):
                 p = paper_read()
                 if want_split:
-                    paper_splits(p, now.date().isoformat())
+                    paper_splits(p, day, splits)
+                    if all(splits.get(t_) is not None for t_ in tick):
+                        p["split_ck"] = slot
                 if want_fill:
                     paper_try_orders(p, px)
                 if want_snap:
-                    p.setdefault("hist", []).append([now.date().isoformat(), round(paper_value(p, px), 2)])
+                    p.setdefault("hist", []).append([day, round(paper_value(p, px), 2)])
                     p["hist"] = p["hist"][-400:]
                 wjson(paper_file(), p)
         except Exception as e:
@@ -8213,6 +8669,8 @@ def sheet(t="", full="", **kw):
     except Exception as e:
         loop_log("sheet stats", e)
     if (out["type"] or "EQUITY") == "EQUITY":
+        fin = cur_iso((info(t) or {}).get("financialCurrency"))
+        out["cur"] = "" if fin in ("", "USD") else cur_words(fin)  # the currency of sales and profit, in words, when it is not dollars
         try:
             sc = score(t)
             rows = sc["blocks"][0]["rows"]
@@ -8328,7 +8786,7 @@ def ptab(**kw):
     me = next((n_ for n_, u_ in paper_names().items() if u_ == (uid() or "local")), None)
     rows = (_paper_board_read() or {}).get("rows", [])
     rank = next((i + 1 for i, r in enumerate(rows) if me and r["name"] == me), None)
-    return {"signed": True, "val": val, "ret": (val / p["start"] - 1) * 100, "gain": val - p["start"], "cash": p["cash"], "name": me, "share": paper_share(), "words": share_words(p), "rank": rank, "of": len(rows), "open": market_open(),
+    return {"signed": True, "log": [{"d": x[0], "w": x[1]} for x in p.get("log", [])[-10:]][::-1], "val": val, "ret": (val / p["start"] - 1) * 100, "gain": val - p["start"], "cash": p["cash"], "name": me, "share": paper_share(), "words": share_words(p), "rank": rank, "of": len(rows), "open": market_open(),
             "hist": [[str(x[0])[:10], round(float(x[1]), 2)] for x in p.get("hist", [])[-250:]], "pos": pos, "orders": [{"id": o["id"], "side": o["side"], "t": o["t"], "sh": o["sh"], "limit": o.get("limit")} for o in p["orders"]],
             "trades": [{"ts": x["ts"][:10], "side": x["side"], "t": x["t"], "sh": x["sh"], "px": x["px"]} for x in p["trades"][-20:]][::-1]}
 
@@ -8418,7 +8876,7 @@ def today(**kw):
     try:
         p = paper_read(uid()) if uid() else paper_read()
         if p and p.get("trades"):
-            px = paper_prices(list(p["pos"])[:12])
+            px = paper_prices(p["pos"])
             val = paper_value(p, {k_: v_ for k_, v_ in px.items() if v_})
             nm = next((n_ for n_, u_ in paper_names().items() if u_ == me), None)
             rows = (_paper_board_read() or {}).get("rows", [])
@@ -8564,6 +9022,7 @@ def ideas(t="", a="", raw="", **kw):
             px0 = None
         if not px0:
             raise ValueError(f"Could not get a price for {tk}. Check the ticker.")
+        live = market_open() and not first_minute()  # otherwise its price is the next opening price, like an order in the paper account
         with glock("ideas"):
             L = _ideas()
             today = dt.datetime.now().date().isoformat()
@@ -8572,9 +9031,11 @@ def ideas(t="", a="", raw="", **kw):
             if any(x["u"] == me and x["t"] == tk and x["text"] == text for x in L[-50:]):
                 return ideas(a="MINE")
             nid = max([x["id"] for x in L] or [0]) + 1
-            L.append({"id": nid, "u": me, "name": nm, "t": tk, "v": vw, "text": text, "ts": dt.datetime.now().isoformat(timespec="seconds"), "px": px0, "likes": []})
+            L.append({"id": nid, "u": me, "name": nm, "t": tk, "v": vw, "text": text, "ts": dt.datetime.now().isoformat(timespec="seconds"),
+                      **({"px": px0} if live else {"px": None, "wait": 1}), "likes": []})
             wjson(DATA / "ideas.json", L[-3000:])
-        msg, ar = f"Posted. {tk} was {px0:,.2f} when you posted; the page tracks it from here.", []
+        msg, ar = (f"Posted. {tk} was {px0:,.2f} when you posted; the page tracks it from here." if live else
+                   f"Posted. The market is closed, so the page tracks {tk} from its next opening price."), []
     if ar[:1] == ["REPORT"] and len(ar) > 1 and num(ar[1]):
         iid = int(num(ar[1]))
         with glock("ideas"):
@@ -8646,7 +9107,7 @@ def ideas(t="", a="", raw="", **kw):
     rows = []
     for x in sel:
         now = px.get(x["t"])
-        r_ = (now / x["px"] - 1) * 100 if now and x["px"] else None
+        r_ = (now / x["px"] - 1) * 100 if now and x.get("px") else None
         call = ""
         if r_ is not None and x["v"] != "Watching" and abs(r_) >= 1:
             call = "Right so far" if (r_ > 0) == (x["v"] == "Bullish") else "Wrong so far"
@@ -8655,7 +9116,7 @@ def ideas(t="", a="", raw="", **kw):
             acts.append(f"delete|IDEAS DEL {x['id']}")
         if x["u"] != me and me not in x.get("reports", []):
             acts.append(f"report|IDEAS REPORT {x['id']}")
-        rows.append({"when": x["ts"][:10], "who": x["name"], "t": x["t"], "v": x["v"], "text": x["text"], "p0": x["px"], "r": r_, "call": call,
+        rows.append({"when": x["ts"][:10], "who": x["name"], "t": x["t"], "v": x["v"], "text": x["text"], "p0": x["px"] or "at the next open", "r": r_, "call": call,
                      "likes": len(x["likes"]), "act": acts[0] if acts else "", "act2": acts[1] if len(acts) > 1 else "", "act3": acts[2] if len(acts) > 2 else "", "_cmd": f"{x['t']} DES"})
     nm = my_name()
     blocks = []
@@ -8669,6 +9130,7 @@ def ideas(t="", a="", raw="", **kw):
                   if rows else {"type": "text", "title": view, "text": "No ideas here yet."})
     return {"title": "IDEAS", "sub": "member ideas", "notes": ([msg] if msg else []) + [
         "Members' own ideas, with the price when each was posted and how it has moved since. \"Right so far\" means the stock moved at least 1% the way they called it. "
+        "An idea posted while the market is closed starts at the next opening price, and prices from before a stock split are converted. "
         "These are opinions from other members, not advice. Do your own research."],
             "blocks": blocks, "next": ["IDEAS TOP", "IDEAS MINE", "LISTS", "LEARN"], "source": "Prices from Yahoo Finance, may be delayed. Posts are members' opinions."}
 
@@ -9242,7 +9704,8 @@ def sec_setup(title, sub):
 # ------------------------------------------------------------------ SCREEN: screener over every SEC filer (XBRL frames)
 SCR_FLOW = {"rev": ["RevenueFromContractWithCustomerExcludingAssessedTax", "Revenues", "SalesRevenueNet", "RevenueFromContractWithCustomerIncludingAssessedTax"],
             "ni": ["NetIncomeLoss"], "op": ["OperatingIncomeLoss"], "ocf": ["NetCashProvidedByUsedInOperatingActivities"], "capex": ["PaymentsToAcquirePropertyPlantAndEquipment"]}
-SCR_INST = {"cash": ["CashAndCashEquivalentsAtCarryingValue"], "eq": ["StockholdersEquity"], "debt": ["LongTermDebt", "LongTermDebtNoncurrent"]}
+SCR_INST = {"cash": ["CashAndCashEquivalentsAtCarryingValue"], "eq": ["StockholdersEquity"], "liab": ["Liabilities"], "short": ["ShortTermBorrowings", "CommercialPaper"],
+            "debt": ["LongTermDebt", "LongTermDebtNoncurrent", "LongTermDebtAndCapitalLeaseObligations", "ConvertibleNotesPayable", "ConvertibleNotesPayableNoncurrent", "SeniorNotes", "NotesPayable"]}
 
 
 def screen_base():
@@ -9293,20 +9756,28 @@ def screen_base():
             ni, opi, ocf, capex = a_.get("ni"), a_.get("op"), a_.get("ocf"), a_.get("capex")
             fcf = ocf - (capex or 0) if ocf is not None else None
             i_ = inst.get(cik, {})
-            cash, eq, debt = (i_.get(k_, (None, None))[1] for k_ in ("cash", "eq", "debt"))
+            cash, eq, debt, short, liab = (i_.get(k_, (None, None))[1] for k_ in ("cash", "eq", "debt", "short", "liab"))
+            owes = None if debt is None and short is None else (debt or 0) + (short or 0)
             out.append([tk, names.get(cik, ""), rev, (rev / prev - 1) * 100 if prev and prev > 1e7 else None, ni / rev * 100 if ni is not None else None,
                         opi / rev * 100 if opi is not None else None, fcf / rev * 100 if fcf is not None else None,
-                        ni / eq * 100 if ni is not None and eq and eq > 0 else None, cash - (debt or 0) if cash is not None else None,
-                        a_.get("end", ""), 1 if (ni is not None and ni > 0 and b_.get("ni") is not None and b_["ni"] < 0) else 0])
+                        ni / eq * 100 if ni is not None and eq and eq > 0 else None, cash - owes if cash is not None and owes is not None else None,
+                        a_.get("end", ""), 1 if (ni is not None and ni > 0 and b_.get("ni") is not None and b_["ni"] < 0) else 0,
+                        cash if owes is None and cash is not None and liab is not None and cash >= liab else None])  # no debt reported, and the cash covers everything it owes
         return out
-    return cached(("screenbase3",), 20 * 3600, build, disk=True, swr=45 * 86400)
+    if not _saved(("screenbase4",)):  # the first time after an update: last week's list now, the new one behind the page
+        old = _saved_value(("screenbase3",))
+        if old:
+            _bg(("screenbase4",), lambda: cached(("screenbase4",), 20 * 3600, build, disk=True, swr=45 * 86400))
+            return old
+    return cached(("screenbase4",), 20 * 3600, build, disk=True, swr=45 * 86400)
 
 
 SCR_VIEWS = {"Fast growers": ("Sales up 25% to 300%, at least $250M in sales (bigger jumps are usually a tiny base or a merger)", lambda r: r["rev"] >= 2.5e8 and 25 <= (r["g"] or -1) <= 300, "g"),
              "Profitable growth": ("Sales up 15%+, keeps 15%+ of sales as profit, $250M+ sales", lambda r: r["rev"] >= 2.5e8 and (r["g"] or -1) >= 15 and (r["nm"] or -1) >= 15, "g"),
              "Cash machines": ("Turns 20%+ of sales into free cash, $500M+ sales", lambda r: r["rev"] >= 5e8 and (r["fm"] or -1) >= 20, "fm"),
              "High margin": ("Operating margin 30%+, $500M+ sales", lambda r: r["rev"] >= 5e8 and (r["om"] or -1) >= 30, "om"),
-             "Net cash": ("Profitable, more cash than debt, cash pile over half a year of sales", lambda r: r["rev"] >= 1e8 and (r["nm"] or -1) > 0 and (r["nc"] or -1) >= 0.5 * r["rev"], "nc"),
+             "Net cash": ("Profitable, more cash than debt, cash pile over half a year of sales. A dash means the company reports no debt under the usual names: it is only listed when its cash covers everything it owes",
+                          lambda r: r["rev"] >= 1e8 and (r["nm"] or -1) > 0 and (r["nc"] or r.get("clear") or -1) >= 0.5 * r["rev"], "nc"),
              "Turnarounds": ("Lost money last year, profitable this year, $100M+ sales, biggest first (one-off gains over 60% of sales left out)", lambda r: r["rev"] >= 1e8 and r["turn"] and (r["nm"] or 0) <= 60, "rev")}
 
 
@@ -9353,7 +9824,7 @@ def screen(t="", a="", view="", **kw):
     view = next((v for v in all_views if v.upper() == (view or "").upper()), "") or ("Custom" if ar and ar[0] == "CUSTOM" else "Fast growers")
     if view in saved:
         ar = ["CUSTOM"] + ["" if x is None else f"{x:g}" for x in saved[view]]
-    keys = ("t", "name", "rev", "g", "nm", "om", "fm", "roe", "nc", "fy", "turn")
+    keys = ("t", "name", "rev", "g", "nm", "om", "fm", "roe", "nc", "fy", "turn", "clear")
     rows = [dict(zip(keys, r)) for r in screen_base()]
     v = [num(x) if x != "" else None for x in ar[1:5]] if ar and ar[0] == "CUSTOM" else []
     v += [None] * (4 - len(v))

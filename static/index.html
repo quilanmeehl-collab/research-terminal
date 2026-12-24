@@ -508,6 +508,8 @@ const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&g
 const nf=(v,d)=>Number(v).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
 const col=(v,s)=>/[1-9]/.test(s)?`<span class="${v>=0?'up':'dn'}">${v>=0?'+':''}${s}</span>`:`<span class="dim">${s.replace('-','')}</span>`;   // a move that rounds to nothing gets no sign
 function big(v){const a=Math.abs(v);if(a>=1e12)return nf(v/1e12,2)+'T';if(a>=1e9)return nf(v/1e9,2)+'B';if(a>=1e6)return nf(v/1e6,1)+'M';if(a>=1e4)return nf(v/1e3,1)+'K';return nf(v,a<100?2:0);}
+// a line of a statement that is not money in total: per share, or a rate. Those are printed as they are, the rest in millions
+const perShare=(v,r)=>Math.abs(v)<1e5&&(v%1!==0||/\bEPS\b|per share|pershare|\brate\b/i.test(r?r.label+' '+(r._concept||''):''));
 function fmt(v,f,row){
   if(f==='auto')f=(row&&row._fmt)||'text';
   if(v===null||v===undefined||v==='')return '<span class="dim">-</span>';
@@ -519,7 +521,7 @@ function fmt(v,f,row){
   if(typeof v!=='number'){const n=Number(v);if(isNaN(n))return esc(v);v=n;}
   if(f==='big')return big(v);if(f==='money')return '$'+nf(v,2);
   if(f==='smoney')return Math.abs(v)<.005?'<span class="dim">$0.00</span>':`<span class="${v>=0?'up':'dn'}">${v>=0?'+':'-'}$${nf(Math.abs(v),2)}</span>`;
-  if(f==='fin'){const a=Math.abs(v);return a>=1e5?nf(v/1e6,0):nf(v,2);}
+  if(f==='fin'){const a=Math.abs(v);return perShare(v,row)?nf(v,2):nf(v/1e6,a>=1e7||!a?0:a>=1e5?1:3);}
   if(f==='pctx')return nf(v*100,2)+'%';if(f==='spct1x')return col(v,nf(v*100,1)+'%');
   const m=/^(s?)(num|pct)(\d)$/.exec(f);
   if(m){const s=nf(v,+m[3])+(m[2]==='pct'?'%':'');return m[1]?col(v,s):s;}
@@ -1326,6 +1328,7 @@ async function savePref(o){Object.assign(PREFS,o);applyStrips();bootKeep();try{a
 function etOpen(){const f=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short',hour:'numeric',minute:'numeric',hour12:false}).formatToParts(new Date());
   const g=k=>(f.find(x=>x.type===k)||{}).value;const wd=g('weekday'),m=(+g('hour')%24)*60+(+g('minute'));return !['Sat','Sun'].includes(wd)&&m>=570&&m<960;}
 let MKT_OPEN=null,SESS='';   // from the server: is the US stock market really open (holidays and early closes included)
+const dayWord=t=>!SESS||SESS==='open'||SESS==='post'||/[=^]|-USD$/.test(t||'')?'today':'last session';   // before the bell and on weekends the move on screen is the last trading day's
 function etParts(){const f=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short',hour:'numeric',minute:'numeric',hour12:false}).formatToParts(new Date());
   const g=k=>(f.find(x=>x.type===k)||{}).value;return {wd:g('weekday'),m:(+g('hour')%24)*60+(+g('minute'))};}
 function futOpen(){const {wd,m}=etParts();if(wd==='Sat')return false;if(wd==='Sun')return m>=1080;if(wd==='Fri')return m<1020;return !(m>=1020&&m<1080);}   // CME: Sun 6pm to Fri 5pm, daily 5 to 6pm break
@@ -2398,7 +2401,7 @@ function sheetOpen(t){t=String(t||'').trim().toUpperCase();if(!t)return;ensureSh
   const had=SHEETS.get(t),k=had?null:known(t);
   if(had)sheetDraw(t,had.d,Date.now()-had.at>20000);
   else if(k&&k.last!=null){if(k.name)sheetEl.querySelector('#sh_nm').textContent=k.name;sheetEl.querySelector('#sh_tk').textContent=t;   // the row you tapped already had the price
-    sheetEl.querySelector('#sh_body').innerHTML=`<div class="shpx wasold"><div class="big">${nf(k.last,2)}</div>${k.chg==null?'':`<div class="chg ${cls(k.chg)}">${sg(k.chg)} today</div>`}</div>${chartBox(t)}<div class="skel" style="padding:18px;animation:none"><div class="row"><div class="sk"></div><div class="sk"></div><div class="sk"></div></div><div class="sk big" style="height:110px"></div></div>`;}
+    sheetEl.querySelector('#sh_body').innerHTML=`<div class="shpx wasold"><div class="big">${nf(k.last,2)}</div>${k.chg==null?'':`<div class="chg ${cls(k.chg)}">${sg(k.chg)} ${dayWord(t)}</div>`}</div>${chartBox(t)}<div class="skel" style="padding:18px;animation:none"><div class="row"><div class="sk"></div><div class="sk"></div><div class="sk"></div></div><div class="sk big" style="height:110px"></div></div>`;}
   else sheetEl.querySelector('#sh_body').innerHTML='<div class="skel" style="padding:18px 18px 0;animation:none"><div class="sk" style="height:44px;width:50%"></div></div>'+chartBox(t)+'<div class="skel" style="padding:18px;animation:none"><div class="row"><div class="sk"></div><div class="sk"></div><div class="sk"></div></div></div>';
   M2.drawn=t;chartLoad();
   sheetEl.querySelector('#sh_body').scrollTop=0;requestAnimationFrame(()=>sheetEl.classList.add('open'));document.documentElement.style.overflow='hidden';document.body.classList.add('sheeton');starPaint();segTo(sheetEl.querySelector('.shrng'),'rng');if(lq())ltMood();
@@ -2407,7 +2410,7 @@ function sheetOpen(t){t=String(t||'').trim().toUpperCase();if(!t)return;ensureSh
 function sheetClose(quiet){if(!sheetEl||!sheetEl.classList.contains('open'))return;sheetEl.classList.remove('open');document.documentElement.style.overflow='';document.body.classList.remove('sheeton');if(lq())ltMood();
   if(M2.q&&M2.t){M2.last={t:M2.t,last:M2.q.last,chg:M2.q.chg};lastPaint();}}
 function lastPaint(){let el=document.querySelector('.m2last');if(!el){el=document.createElement('div');el.className='m2last';el.setAttribute('role','button');document.body.appendChild(el);el.onclick=()=>M2.last&&sheetOpen(M2.last.t);}
-  const L=M2.last;if(!L){el.classList.remove('show');return;}el.innerHTML=`<span class="m2av">${av(L.t)}</span><b>${esc(L.t)} ${L.last==null?'':nf(L.last,2)}</b><span class="${cls(L.chg)}" style="font-size:13px">${sg(L.chg)} today</span>${sv('chev')}`;el.classList.add('show');document.body.classList.add('haslast');}
+  const L=M2.last;if(!L){el.classList.remove('show');return;}el.innerHTML=`<span class="m2av">${av(L.t)}</span><b>${esc(L.t)} ${L.last==null?'':nf(L.last,2)}</b><span class="${cls(L.chg)}" style="font-size:13px">${sg(L.chg)} ${dayWord(L.t)}</span>${sv('chev')}`;el.classList.add('show');document.body.classList.add('haslast');}
 function lastFresh(q){const L=M2.last,x=L&&(q||[]).find(z=>z&&z.t===L.t);if(!x||x.last==null||(x.last===L.last&&x.chg===L.chg))return;M2.last={t:L.t,last:x.last,chg:x.chg};lastPaint();}
 // What the page already knows about a stock from the lists on screen
 function known(t){for(const k of ['wl','tape','mhub']){const d=(MEM[k]||{}).d;if(!d)continue;const x=(d.quotes||d.idx||[]).find(z=>z.t===t);if(x)return x;}return null;}
@@ -2434,7 +2437,7 @@ function sheetDraw(t,d,old){const body=sheetEl.querySelector('#sh_body');
   sheetEl.querySelector('.shcta').style.display=stock?'':'none';starPaint();
   let ext='';if(stock&&typeof SESS!=='undefined'&&SESS!=='open'){const e2=(SESS==='pre'&&q.pre&&q.pre_ts>(q.close_ts||0))?['Pre-market',q.pre]:(q.post&&q.post_ts>(q.close_ts||0))?['After hours',q.post]:null;
     if(e2&&q.last)ext=`<div class="ext">${e2[0]} ${nf(e2[1],2)} <span class="${cls(e2[1]-q.last)}">${sg((e2[1]/q.last-1)*100)}</span></div>`;}
-  let h=`<div class="shpx${old?' wasold':''}"><div class="big">${q.last==null?'':nf(q.last,2)}</div>${q.chg==null?'':`<div class="chg ${cls(q.chg)}">${q.abs==null?'':(q.chg>=0?'+':'\u2212')+nf(Math.abs(q.abs),2)+' '}(${sg(q.chg)}) today</div>`}${ext}</div>
+  let h=`<div class="shpx${old?' wasold':''}"><div class="big">${q.last==null?'':nf(q.last,2)}</div>${q.chg==null?'':`<div class="chg ${cls(q.chg)}">${q.abs==null?'':(q.chg>=0?'+':'\u2212')+nf(Math.abs(q.abs),2)+' '}(${sg(q.chg)}) ${dayWord(t)}</div>`}${ext}</div>
    ${chartBox(t)}`;
   if((d.stats||[]).length)h+=`<div class="shstats${d.stats.length===4?' n4':''}">${d.stats.map(s=>`<div><small>${esc(s.l)}</small><b>${esc(s.v)}</b></div>`).join('')}</div>`;
   h+='<div class="shcards">';
@@ -2443,7 +2446,7 @@ function sheetDraw(t,d,old){const body=sheetEl.querySelector('#sh_body');
   if(d.pos)h+=card('Your paper position','Trade','PAPER',`<div style="display:flex;align-items:baseline;gap:10px"><span style="font-size:24px;font-weight:700">$${nf(d.pos.val,0)}</span><span class="${cls(d.pos.pl)}" style="font-size:15px;font-weight:500">${mon(d.pos.pl)} (${sg(d.pos.plpct,1)})</span></div><div class="d" style="font-size:13px;margin-top:4px">${nf(d.pos.sh,d.pos.sh%1?2:0)} shares, bought at ${nf(d.pos.cost,2)}</div>`);
   if(d.ideas){const I=d.ideas,tot=I.bull+I.bear;h+=card('What members think','Ideas','IDEAS',(tot?`<div style="display:flex;height:8px;border-radius:4px;overflow:hidden;margin-bottom:8px;background:#262b3d"><span style="flex:${I.bull};background:#3ddc84"></span><span style="flex:${I.bear};background:#ff7a70"></span></div>`:'')+
     `<div style="display:flex;justify-content:space-between;font-size:13px"><span class="m2up">${I.bull} bullish</span><span class="m2dn">${I.bear} bearish</span></div>`+(I.judged>=3?`<div class="d" style="font-size:13px;margin-top:8px">${Math.round(I.right/I.judged*100)}% of these calls are right so far</div>`:''));}
-  if(d.rev&&d.rev.rows.length>1){const mx=Math.max(...d.rev.rows.map(r=>r.v));h+=card('Financials','All numbers',t+' FA',`<div class="d" style="margin-bottom:10px">Sales ${esc(d.rev.last)}${d.rev.g==null?'':', '+(d.rev.g>=0?'up ':'down ')+nf(Math.abs(d.rev.g),0)+'% from the year before'}</div><div class="shbars">${d.rev.rows.map((r,i,A)=>`<span><em>${bigf(r.v)}</em><i class="${i===A.length-1?'now':''}" style="height:${Math.max(6,r.v/mx*46).toFixed(0)}px"></i>${esc(r.y)}</span>`).join('')}</div>`);}
+  if(d.rev&&d.rev.rows.length>1){const mx=Math.max(...d.rev.rows.map(r=>r.v));h+=card('Financials','All numbers',t+' FA',`<div class="d" style="margin-bottom:10px">Sales ${esc(d.rev.last)}${d.cur?' '+esc(d.cur):''}${d.rev.g==null?'':', '+(d.rev.g>=0?'up ':'down ')+nf(Math.abs(d.rev.g),0)+'% from the year before'}</div><div class="shbars">${d.rev.rows.map((r,i,A)=>`<span><em>${bigf(r.v)}</em><i class="${i===A.length-1?'now':''}" style="height:${Math.max(6,r.v/mx*46).toFixed(0)}px"></i>${esc(r.y)}</span>`).join('')}</div>`);}
   h+='</div>';
   const L=(d.type==='EQUITY'?EQ.concat(EQ_MORE):NONEQ).filter(x=>x[0]!=='DES'&&x[0]!=='SCORE'&&(typeof FN==='undefined'||FN[x[0]]));
   h+=`<div class="m2sec" style="margin:22px 18px 8px"><h2>More on ${esc(t.replace(/^\^/,''))}</h2></div><div class="shgrid">${L.map(x=>`<div data-shrun="${esc(t)} ${x[0]}" role="button">${esc(x[1])}</div>`).join('')}</div>`;
@@ -2465,9 +2468,10 @@ async function chartLoad(){const t=M2.t,k=lineKey(M2.rng),L=(LINES[t]||{})[k];ch
 const CHN=140,CHW=390,CHH=240,CHR=376;let CH=null,chR=0;
 const bendTo=(a,n)=>Array.from({length:n},(_,i)=>{const p=i/(n-1)*(a.length-1),k=Math.floor(p),f=p-k;return a[k]+(k+1<a.length?(a[k+1]-a[k])*f:0);});
 function chartDraw(){const t=M2.t,rng=M2.rng,box=sheetEl&&sheetEl.querySelector('#sh_chart');if(!box)return;const L=(LINES[t]||{})[lineKey(rng)];box.classList.toggle('wait',!L);if(!L){box.querySelector('svg.ln')?.remove();box.querySelector('.shdot')?.remove();cancelAnimationFrame(chR);CH=null;return;}
-  let xs=L.x,ys=L.y;if(lineKey(rng)==='D'){const yr=String(xs[xs.length-1]).slice(0,4),n=rng==='YTD'?xs.filter(x=>String(x).startsWith(yr)).length:(L.cut[rng]||xs.length);xs=xs.slice(-n);ys=ys.slice(-n);}
+  let xs=L.x,ys=L.y;if(lineKey(rng)==='D'){const yr=String(xs[xs.length-1]).slice(0,4),n=rng==='YTD'?xs.filter(x=>String(x).startsWith(yr)).length+1:(L.cut[rng]||xs.length);xs=xs.slice(-n);ys=ys.slice(-n);}
   const pts=ys.map((v,i)=>[i,+v]).filter(p=>isFinite(p[1]));if(pts.length<2)return;
-  const up=pts[pts.length-1][1]>=pts[0][1],mn=Math.min(...pts.map(p=>p[1])),mx=Math.max(...pts.map(p=>p[1])),r=(mx-mn)||1,Y=pts.map(p=>18+(1-(p[1]-mn)/r)*(CHH-36));
+  const q_=rng==='1D'&&M2.q&&M2.q.t===t&&M2.q.abs!=null&&M2.q.last!=null?M2.q:null,from0=q_?q_.last-q_.abs:pts[0][1];   // a day is measured from yesterday's close, not from its first five minutes
+  const up=pts[pts.length-1][1]>=from0,mn=Math.min(...pts.map(p=>p[1])),mx=Math.max(...pts.map(p=>p[1])),r=(mx-mn)||1,Y=pts.map(p=>18+(1-(p[1]-mn)/r)*(CHH-36));
   let sv_=box.querySelector('svg.ln');const first=!sv_;
   if(first){box.insertAdjacentHTML('afterbegin',`<svg class="ln" viewBox="0 0 ${CHW} ${CHH}" preserveAspectRatio="none" aria-hidden="true"><polygon/><polyline fill="none" stroke-width="2.2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg><i class="shdot" aria-hidden="true"></i>`);sv_=box.querySelector('svg.ln');}
   const pg=sv_.querySelector('polygon'),pl=sv_.querySelector('polyline'),dot=box.querySelector('.shdot');
@@ -2475,7 +2479,7 @@ function chartDraw(){const t=M2.t,rng=M2.rng,box=sheetEl&&sheetEl.querySelector(
   pg.setAttribute('fill',up?'url(#m2gu)':'url(#m2gd)');pl.setAttribute('stroke',up?'#3ddc84':'#ff7a70');dot.className='shdot '+(up?'u':'d');dot.style.left=CHR/CHW*100+'%';
   cancelAnimationFrame(chR);const to=bendTo(Y,CHN),from=!first&&CH&&CH.t===t?CH.y:null;CH={t,y:to};
   if(from&&!calm()&&to.some((y,i)=>Math.abs(y-from[i])>1.5)){const t0=performance.now();const st=now=>{if(!CH||CH.t!==t)return;const k=Math.min(1,(now-t0)/460),e=1-Math.pow(1-k,4);const A=to.map((y,i)=>from[i]+(y-from[i])*e);if(k<1){put_(A);CH.y=A;chR=requestAnimationFrame(st);}else{put_(Y);CH.y=to;}};chR=requestAnimationFrame(st);}else put_(Y);
-  const rd=box.querySelector('#sh_rd'),cur=box.querySelector('#sh_cur');const pct=(pts[pts.length-1][1]/pts[0][1]-1)*100;const base=`${rng}: <span class="${cls(pct)}">${sg(pct)}</span>`;rd.innerHTML=base;
+  const rd=box.querySelector('#sh_rd'),cur=box.querySelector('#sh_cur');const pct=q_&&q_.chg!=null?q_.chg:(pts[pts.length-1][1]/from0-1)*100;const base=`${rng}: <span class="${cls(pct)}">${sg(pct)}</span>`;rd.innerHTML=base;
   // press and slide on the chart to read a price
   const at=e=>{const b=box.getBoundingClientRect(),w=b.width*CHR/CHW,x=Math.max(0,Math.min(w,(e.touches?e.touches[0].clientX:e.clientX)-b.left));const i=Math.round(x/w*(pts.length-1));cur.style.display='block';cur.style.left=x+'px';
     rd.textContent=`${nf(pts[i][1],2)} \u00b7 ${String(xs[pts[i][0]]||'').replace('T',' ').slice(0,16)}`;};
@@ -2525,8 +2529,8 @@ function tradeDraw(seg,d,old){const box=document.getElementById('m2tr');if(!box|
       :'<div class="m2card" style="margin:12px 0 0"><div class="d">No stocks yet. All of it is cash. Tap + to make your first practice trade.</div></div>';
   if(seg==='Orders')list=d.orders.length?d.orders.map(o=>`<div class="m2row"><span class="mg"><b>${esc(o.side.charAt(0)+o.side.slice(1).toLowerCase())} ${nf(o.sh,0)} ${esc(o.t)}</b><small>${o.limit?'Limit '+nf(o.limit,2):'Fills when the market opens'}</small></span><button class="m2x" data-m2cancel="${o.id}" style="display:inline-block">Cancel</button></div>`).join('')
       :'<div class="m2card" style="margin:12px 0 0"><div class="d">No open orders.</div></div>';
-  if(seg==='History')list=d.trades.length?d.trades.map(x=>`<div class="m2row" data-sheet="${esc(x.t)}" role="button"><span class="mg"><b>${x.side==='BUY'?'Bought':'Sold'} ${nf(x.sh,x.sh%1?2:0)} ${esc(x.t)}</b><small>${esc(x.ts)}</small></span><span class="r"><b>${nf(x.px,2)}</b></span></div>`).join('')
-      :'<div class="m2card" style="margin:12px 0 0"><div class="d">No trades yet.</div></div>';
+  if(seg==='History')list=(d.log||[]).map(x=>`<div class="m2row"><span class="mg"><b>Split</b><small style="white-space:normal">${esc(x.d)}. ${esc(x.w)}</small></span></div>`).join('')+(d.trades.length?d.trades.map(x=>`<div class="m2row" data-sheet="${esc(x.t)}" role="button"><span class="mg"><b>${x.side==='BUY'?'Bought':'Sold'} ${nf(x.sh,x.sh%1?2:0)} ${esc(x.t)}</b><small>${esc(x.ts)}</small></span><span class="r"><b>${nf(x.px,2)}</b></span></div>`).join('')
+      :'<div class="m2card" style="margin:12px 0 0"><div class="d">No trades yet.</div></div>');
   put(box,`<div class="m2big1"><small>Account value</small><b>${money(d.val)}</b><span class="${cls(d.ret)}">${mon(d.gain)} (${sg(d.ret)}) all time</span></div>
     <div class="m2two">${d.share?`<div data-run="LEADERS" role="button"><small>Leaderboard</small><b class="m2acc">${d.rank?'#'+d.rank+' of '+d.of:'Not ranked yet'}</b></div>`:'<div data-shareask="1" role="button"><small>Who can see it</small><b class="m2acc">Only you</b></div>'}<div><small>Cash to spend</small><b>${money(d.cash)}</b></div></div>
     <div class="m2tabs">${segs.map(x=>`<span class="${x===seg?'on':''}" data-m2tseg="${x}" role="button">${x}${x==='Orders'&&d.orders.length?' ('+d.orders.length+')':''}</span>`).join('')}</div>
