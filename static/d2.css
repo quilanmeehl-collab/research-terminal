@@ -209,7 +209,7 @@ body.d2 .gpw .lwleg{left:24px;top:12px;font-size:13px;color:var(--dim);max-width
 body.d2 .gpw .indbar{position:absolute;left:18px;top:56px;z-index:4;margin:0;gap:4px;max-width:calc(100% - 130px)}
 body.d2 .indbtn,body.d2 .indtag{height:28px;padding:0 10px;border-radius:9px;border:0;background:var(--chip);color:var(--read);font-size:12.5px;font-weight:500}body.d2 .indbtn:hover,body.d2 .indtag:hover{background:var(--selt)}body.d2 .indtag b{color:var(--faint)}
 body.d2 .gpb{flex:none;display:flex;align-items:center;gap:6px;padding:8px 24px 8px;border-top:1px solid var(--ln);flex-wrap:wrap}
-body.d2 .gpb .rs{margin:0 0 0 12px;font-size:13px;color:var(--dim)}body.d2 .gpb .rs b{font-weight:600}body.d2 .gpb .sp{flex:1}
+body.d2 .gpb:has(.ivb) .rgb .t{min-width:43px;padding:0 6px}body.d2 .gpb .ivb{display:inline-flex;align-items:center;gap:5px;height:32px;padding:0 11px;border-radius:10px;border:1px solid var(--ln);color:var(--text);font-size:13px;font-weight:500;white-space:nowrap}body.d2 .gpb .rs{margin:0 0 0 12px;font-size:13px;color:var(--dim)}body.d2 .gpb .rs b{font-weight:600}body.d2 .gpb .sp{flex:1}
 body.d2 .gpn{flex:none;padding:0 24px 8px;font-size:12.5px;color:var(--dim)}
 
 /* Statements */
@@ -329,7 +329,7 @@ body.d2 .lwhint{color:var(--faint)}
 /* two cards side by side only where there is room for two: it depends on what is folded, not on the window */
 body.d2 #d2sc{container:pg/inline-size}
 /* the bar under the chart stays on one row on smaller screens */
-@container pg (max-width:985px){body.d2 .gpb{padding:8px 16px}body.d2 .gpb .rgb .t{min-width:41px;padding:0 5px}}@container pg (max-width:888px){body.d2 .gpb .rs{display:none}body.d2 .gpb .seg .t{padding:0 7px}}@container pg (max-width:800px){body.d2 .gpb .rgb .t{min-width:36px;padding:0 3px}}
+@container pg (max-width:985px){body.d2 .gpb{padding:8px 16px}body.d2 .gpb .rgb .t{min-width:41px;padding:0 5px}}@container pg (max-width:888px){body.d2 .gpb:has(.ivb) .rgb .t{min-width:0;padding:0 6px}body.d2 .gpb .ivb{padding:0 8px}body.d2 .gpb .rs{display:none}body.d2 .gpb .seg .t{padding:0 7px}}@container pg (max-width:800px){body.d2 .gpb .rgb .t{min-width:36px;padding:0 3px}}
 @container pg (max-width:640px){body.d2 .sum .two,body.d2 .d2home .two,body.d2 .own,body.d2 .mk2{grid-template-columns:minmax(0,1fr)}body.d2 .idx{grid-template-columns:repeat(2,minmax(0,1fr))}body.d2 .idx.sm{grid-template-columns:repeat(3,minmax(0,1fr))}}
 body.d2 .dp>div{container:dp/inline-size}@container dp (max-width:300px){body.d2 .dw>svg{display:none}body.d2 .dw>b{flex:1;width:auto}}@container dp (max-width:222px){body.d2 .dw>span{display:none}}body.d2 .dp .dcp{flex-wrap:wrap;row-gap:2px;overflow:hidden}body.d2 .dp .rgb{overflow-x:auto;scrollbar-width:none;max-width:100%}body.d2 .dp .rgb::-webkit-scrollbar{display:none}@container dp (max-width:300px){body.d2 .dnw{flex-direction:column;gap:1px}body.d2 .dnw span:first-child{width:auto}}body.d2 .dp .pb-lead{font-size:18px}body.d2 .dp .pb-sub{font-size:14px}body.d2 .dp .wxbig{font-size:18px}@container dp (max-width:252px){body.d2 .dbs{flex-wrap:wrap}body.d2 .dp .brs{gap:6px}body.d2 .dp .brs .c{min-width:0}body.d2 .dbs .bs{flex:1 0 100%!important}}
 /* a phone turned sideways, or a very low window: only what matters stays, and a chart gets the whole screen */
