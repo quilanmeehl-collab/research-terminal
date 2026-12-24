@@ -165,9 +165,9 @@ RTX.setup=(el,b,p)=>{
       <div class="wxbar"><div class="wxleg"><span><i></i>After ${esc(b.after)}</span><span><i class="o"></i>Ordinary day</span></div>${tabs()}</div>
       <div class="wxread"></div><div class="wxpic"></div>
       <p class="wxcap">The lines are the middle case. The shaded area holds the middle half of cases after the signal, the two thin grey lines the same for an ordinary day. Counting starts at the next morning's opening price.</p>
-      <p class="wxcap">These are today's biggest companies, so ones that went under are missing and all numbers look a little too good, for the ordinary days too. Trading costs and dividends are not counted. The past does not repeat on schedule.</p>
+      <p class="wxcap">These are today's biggest companies, so ones that went under are missing and all numbers look a little too good. This favors drops and jumpy stocks more than ordinary days, most of all after 20 and 60 days. Trading costs and dividends are not counted. The past does not repeat on schedule.</p>
       <div class="wxf2">${facts()}</div>${years()}${now()}<div class="wxnew">${newest()}</div>
-      <h3>How the verdict is decided</h3><p class="wxwhy">Signals often come on the same days, when the whole market moves. So each signal is compared with all stocks on the same day. A difference only counts if it is at least 0.3 points and too large to be explained easily by luck. It needs 100 cases on 30 different days. With 15 setups and 4 time spans, a few can still look special by chance.</p></div>`;
+      <h3>How the verdict is decided</h3><p class="wxwhy">Signals often come on the same days, when the whole market moves. So each signal is compared with all stocks on the same day. A difference only counts if it is at least 0.3 points (1 point after 20 days, 2 after 60) and too large to be explained easily by luck. It needs 100 cases on 30 different days. With 15 setups and 4 time spans, a few can still look special by chance.</p></div>`;
     const g=el.querySelector('.wxg'),on=g&&g.querySelector('.on');
     if(g&&g.scrollWidth>g.clientWidth){if(x!=null)g.scrollLeft=x;const r=on.getBoundingClientRect(),q=g.getBoundingClientRect();if(r.left<q.left||r.right>q.right)g.scrollLeft+=r.left-q.left-(q.width-r.width)/2;}
     draw();}

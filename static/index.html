@@ -626,7 +626,8 @@ const GLOSS=[
 [/ATM IV|implied vol|^IV/i,'Implied volatility: how big a yearly move options traders are pricing in. Higher means options are expensive and traders expect big moves.'],
 [/implied minus realized/i,'Options pricing compared with how much the stock actually moves. Positive means options look expensive compared with real moves.'],
 [/skew/i,'How much more traders pay for downside protection (puts) than upside bets (calls). Higher means more fear of a drop.'],
-[/implied move|move options are pricing|move implied/i,'The size of the up or down move options are pricing in for that date, worked out from the at-the-money straddle price.'],
+[/expected move/i,'How far options expect the price to go, up or down. It stays inside about two times in three. Worked out from what a call plus a put at today\'s price cost.'],
+[/options price for the report/i,'The average move options expect from the earnings report alone, without the ordinary days around it.'],
 [/average past move|biggest past move|last reaction/i,'How much the stock moved on past earnings days, up or down.'],
 [/beat rate/i,'How often the company reported profit above what analysts expected.'],
 [/gamma flip/i,'The price where dealers\' hedging switches. Above it they tend to calm moves down; below it they tend to make moves bigger.'],
@@ -673,8 +674,10 @@ function lwChart(id,b){const LW=window.LightweightCharts,el=$(id),tr=recolor(b.t
     handleScroll:{mouseWheel:true,pressedMouseMove:true,horzTouchDrag:true,vertTouchDrag:false},handleScale:{mouseWheel:true,pinch:true,axisPressedMouseMove:true,axisDoubleClickReset:true}});
   // a scale with room under a low price would run below zero: those labels stay empty
   const plus=!tr.some(t=>!(t.pane||t.yaxis)&&(t.low||t.y||[]).some(v=>v<0)),PF=plus?{priceFormat:{type:'custom',minMove:.01,formatter:v=>v<0?'':v.toFixed(2)}}:{};
-  const lineStyle=d=>d==='dot'?1:d==='dash'?2:0;let main=null,lower=false;const leg=$(id+'_l');const legSeries=[];
+  const lineStyle=d=>d==='dot'?1:d==='dash'?2:0;let main=null,lower=false,room=null;const leg=$(id+'_l');const legSeries=[];
   const all=ch.__s=[];
+  // within a day a long average can be far away: it may stretch the picture by a third, not squash the candles
+  if(intra&&tr[0].type==='candlestick'){const L=tr[0].low.filter(v=>v!=null),H=tr[0].high.filter(v=>v!=null),lo=Math.min(...L),hi=Math.max(...H),m=(hi-lo)*.33;if(hi>lo)room=[lo-m,hi+m];}
   tr.forEach(t=>{const pane=t.pane||(t.yaxis==='y3'?1:0);if(pane)lower=Math.max(lower||0,pane);
     if(t.type==='candlestick'){main=ch.addSeries(LW.CandlestickSeries,{upColor:css('--up'),downColor:css('--dn'),borderVisible:false,wickUpColor:css('--up'),wickDownColor:css('--dn'),...PF},0);all.push(main);
       main.setData(lwData(t));legSeries.push([t.name,main,'ohlc']);return;}
@@ -684,6 +687,7 @@ function lwChart(id,b){const LW=window.LightweightCharts,el=$(id),tr=recolor(b.t
       s_.setData(lwData(t));legSeries.push([t.name,s_,'v']);return;}
     const ln=t.line||{};const s_=ch.addSeries(LW.LineSeries,{color:ln.color||css('--amber'),lineWidth:Math.max(1,Math.round(ln.width||1)),lineStyle:lineStyle(ln.dash),lastValueVisible:!pane||!/histogram|%D|Signal/.test(t.name),priceLineVisible:false,crosshairMarkerVisible:true,...(pane?{}:PF)},pane);all.push(s_);
     s_.setData(lwData(t));if(!main&&!pane)main=s_;legSeries.push([t.name,s_,'v']);
+    if(room&&!pane)s_.applyOptions({autoscaleInfoProvider:o=>{const r=o();if(!r||!r.priceRange)return r;const [lo,hi]=room;return {...r,priceRange:{minValue:Math.max(r.priceRange.minValue,lo),maxValue:Math.min(r.priceRange.maxValue,hi)}};}});
     (t.levels||(/^RSI/.test(t.name)?[30,70]:[])).forEach(v=>s_.createPriceLine({price:v,color:css('--line'),lineWidth:1,lineStyle:2,axisLabelVisible:false}));});
   if(lower){try{const ps=ch.panes();ps[0].setStretchFactor(lower>2?4:3);ps.slice(1).forEach(x=>x.setStretchFactor(1));el.style.height=(parseInt(el.style.height)||380)+Math.max(0,lower-1)*110+'px';}catch(e){}}
   const ed=(lay.shapes||[]).filter(sh=>sh.xref==='x'&&sh.x0);if(ed.length&&main&&LW.createSeriesMarkers){LW.createSeriesMarkers(main,ed.map(sh=>({time:lwTime(sh.x0),position:'aboveBar',color:'#7fb3ff',shape:'circle',text:'E'})));}
@@ -896,6 +900,7 @@ function soon(line){const w=parseCmd(line);if(!w||window.d2Soon&&d2Soon(w.f,w.t)
   addEventListener('pointerover',e=>{if(e.pointerType!=='mouse')return;const g=goal(e),k=g&&g.at;if(k===at)return;at=k;clearTimeout(tm);if(g)tm=setTimeout(g.go,110);},{passive:true});   // resting on it for a tenth of a second
   addEventListener('pointerdown',e=>{if(e.button)return;const g=goal(e);if(g&&(e.pointerType==='mouse'||e.target.closest('.stab,nav,.tab,[data-pg]')))g.go();},{passive:true,capture:true});}   // a finger on a list is usually scrolling
 const pgSig=d=>JSON.stringify([d.kpis,d.blocks,d.notes,d.tabs]);
+const tabName=(t,o)=>t.labels&&t.labels[o]||LABEL[o]||o;
 const typingIn=el=>el.contains(document.activeElement)&&/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName);
 // Same page, new numbers: put them in place. True when nothing needs to be drawn again.
 function pagePatch(p,d){if(pgSig(d)===p.sig)return true;const bl=d.blocks||[];
@@ -905,7 +910,7 @@ function pagePatch(p,d){if(pgSig(d)===p.sig)return true;const bl=d.blocks||[];
   const names=JSON.stringify(bl.map(b=>b.traces.map(x=>x.name+x.type)));if(names!==p.names)return false;
   if(!bl.every((b,i)=>lwPatch(p.lw[i],b)))return false;
   const v=p.el.querySelectorAll('.kpis .kpi .v');if(v.length===(d.kpis||[]).length)d.kpis.forEach((k,i)=>{v[i].innerHTML=fmt(k.v,k.fmt||'num2');});
-  p.sig=pgSig(d);return true;}
+  if(window.d2Chg)d2Chg(p,d);p.sig=pgSig(d);return true;}
 // Pages with a drawing of their own, the same in every layout
 const mapSum=d=>{const k=Object.fromEntries((d.kpis||[]).map(x=>[x.k,String(x.v)])),n=(k['Up / down']||'').split('/').map(x=>x.trim()),one=(l,v)=>{if(!v)return '';const m=v.match(/^(.*?)\s*([+\-\u2212][\d.,]+%)$/);return `<span>${l} <b>${esc(m?SECN[m[1]]||m[1]:v)}</b>${m?` <i class="${/^\+/.test(m[2])?'up':'dn'}">${esc(m[2])}</i>`:''}</span>`;};
   return (n.length>1?`<span><b class="up">${esc(n[0])}</b> up, <b class="dn">${esc(n[1])}</b> down</span>`:'')+one('Best',k['Best sector'])+one('Worst',k['Worst sector'])+one('Biggest move',k['Biggest mover']);};
@@ -997,7 +1002,7 @@ async function load(p,how){if(window.d2Load&&d2Load(p,how))return;if(XPAGE[p.fn]
   const charts=[];let h=window.d2Page?d2Page(p,d,charts):'';if(!h&&OWN[p.fn]&&!p.desk)try{h=OWN[p.fn](p,d,charts)||'';}catch(e){console.log('page',p.fn,e);h='';}const own=!!h;p.sig=pgSig(d);p.names=JSON.stringify((d.blocks||[]).map(b=>(b.traces||[]).map(x=>x.name+x.type)));
   if(!own){
   if(d.ind)h+=`<div class="indbar"><span class="indbtn" data-ind="open">${ICN['sliders']||''}Indicators</span>${d.ind.items.map((it,i)=>`<span class="indtag" data-ind="edit" data-i="${i}">${esc(indShort(it.name))}${it.n?' '+it.n:''}<b data-ind="del" data-i="${i}" aria-label="Remove" title="Remove">×</b></span>`).join('')}</div>`;
-  if(d.tabs&&d.tabs.length)h+=`<div class="tabsrow">${d.tabs.map(t=>`<div class="tabs">${t.options.map(o=>`<span class="tab${o===t.current?' on':''}" data-p="${esc(t.param)}" data-v="${esc(o)}">${esc(LABEL[o]||o)}</span>`).join('')}</div>`).join('')}</div>`;
+  if(d.tabs&&d.tabs.length)h+=`<div class="tabsrow">${d.tabs.map(t=>`<div class="tabs">${t.options.map(o=>`<span class="tab${o===t.current?' on':''}" data-p="${esc(t.param)}" data-v="${esc(o)}">${esc(tabName(t,o))}</span>`).join('')}</div>`).join('')}</div>`;
   const BEG=PREFS.beginner==='on';
   const K=d.kpis&&d.kpis.length?`<div class="kpis">${d.kpis.map(k=>{const gl=glossFor(k.k);return `<div class="kpi"><div class="k${gl?' gl':''}"${gl?` data-gl="${esc(gl)}" title="${esc(gl)}"`:''}>${esc(k.k)}</div><div class="v">${fmt(k.v,k.fmt||'num2')}</div>${BEG&&gl?`<div class="kx">${esc(gl)}</div>`:''}</div>`;}).join('')}</div>`:'';
   if(BEG&&FN[p.fn])h+=`<div class="note beg"><b>What this page is for:</b> ${esc(FN[p.fn].desc)}</div>`;
@@ -1402,6 +1407,7 @@ function fresh(p){const el=p.el&&p.el.querySelector('.fresh');if(!el)return;if(!
     el.className='fresh sess';el.innerHTML=sessPill(SESS)+'<span class="fw">'+(SESS==='pre'?'Price is the last close. Pre-market price is in the header.':SESS==='post'?'Price is today\'s close. After-hours price is in the header.':'Showing the last close. Prices update at 4 am Eastern.')+'</span>';
     el.style.display='';el.title=SESS_T[SESS][1];return;}
   else if(!stockOpen){txt='Market closed · updated '+age;}
+  else if(/^(OMON|GEX|FLOW|VOL)$/.test(p.fn)){cls='old';txt='Delayed about 15 min · updated '+age;tip='Free option prices from Yahoo are about 15 minutes late. The page says from when they are.';}
   else if(k==='index'){cls='old';txt='Delayed a few min · updated '+age;tip='Free index levels can run a few minutes behind.';}
   else if(s_<180){cls='live';txt='Live · '+age;}else{cls='old';txt='Delayed · '+age;}
   el.className='fresh '+cls;el.innerHTML='<span class="dot"></span>'+esc(txt).replace(/^(Live|Delayed|Futures closed|Market closed|Currency markets closed)(.*)$/,'$1<span class="fx">$2</span>');el.style.display='';

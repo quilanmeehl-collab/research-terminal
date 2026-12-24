@@ -7,6 +7,11 @@ so there is nothing extra to set up. Only one copy can run at a time: it holds d
 import os
 import sys
 import time
+
+os.environ["TZ"] = "America/New_York"  # the market's clock, as in server.py
+if hasattr(time, "tzset"):
+    time.tzset()
+
 import pathlib
 import traceback
 

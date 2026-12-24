@@ -3,7 +3,6 @@
 The sums are small functions that take plain data and give numbers back, so they can be checked by hand.
 A daily row is [date "2026-12-22", open, high, low, close]. A bar is [time (aware, New York), open, high, low, close, volume]."""
 import datetime as dt
-import math
 from zoneinfo import ZoneInfo
 
 import rt_functions as F
@@ -55,7 +54,7 @@ def session_days(now, kind):
 def bar_day(t, kind):
     """The trading day a bar belongs to. A futures day starts at 6 pm the evening before."""
     if kind == "future":
-        return (t + dt.timedelta(hours=6)).date()
+        return F.fut_day(t)
     return t.astimezone(UTC).date() if kind == "crypto" else t.date()
 
 
@@ -254,24 +253,6 @@ def days_left(plan):
     return max(n, 1)
 
 
-def atm_iv(rows, price, today):
-    """Average implied volatility of the call and the put nearest to the price, in the nearest expiry at least a day away.
-    rows as F.opt_chain gives them: [expiry, days, 'C'|'P', strike, oi, volume, iv, last]. Returns (iv, expiry) or (None, None)."""
-    later = sorted({r[0] for r in rows if (dt.date.fromisoformat(r[0]) - today).days >= 1})
-    for exp in later[:2]:
-        ch = [r for r in rows if r[0] == exp and r[3]]
-        for k in sorted({r[3] for r in ch}, key=lambda k: abs(k - price))[:3]:
-            ivs = {r[2]: r[6] for r in ch if r[3] == k and 0.03 < r[6] < 5}  # Yahoo leaves near-zero junk when a quote is missing
-            if "C" in ivs and "P" in ivs:
-                return (ivs["C"] + ivs["P"]) / 2, exp
-    return None, None
-
-
-def implied_move(price, iv, days, per_year=252):
-    """One standard deviation: price x volatility x square root of the share of a year."""
-    return price * iv * math.sqrt(days / per_year)
-
-
 def atr(done, n=14):
     """Average true range: a day's high to low, stretched to include yesterday's close when it gapped."""
     if len(done) < n + 1:
@@ -395,10 +376,10 @@ def get_bars(t, interval):
 
 
 def get_options(sym):
-    rows = F.opt_chain(sym)
+    ch, rows = F.opt_load(sym), F.opt_chain(sym)
     spot = F.opt_spot(sym)
     _, by, flip, _, _ = F.gex_calc(rows, spot)
-    return rows, spot, by, flip
+    return ch, spot, by, flip
 
 
 def get_earnings(t, today):
@@ -453,6 +434,8 @@ def build(t, span, now):
     daily = fill_daily(daily, bars, last_day, kind)
     iso = plan.isoformat()
     done = [r for r in daily if r[0] < iso]
+    if kind == "future" and span == "DAY":  # futures trade a short day on most stock holidays, the exchange counts it to the next day
+        done = [r for r in done if F._trading_day(dt.date.fromisoformat(r[0]))]
     if len(done) < 2:
         raise ValueError(f"{t} does not have enough price history for a plan yet.")
     if bars:
@@ -475,10 +458,10 @@ def build(t, span, now):
             rows.append([iso, stats["open"], stats["hi"] if "hi" in stats else stats["open"], stats["lo"] if "lo" in stats else stats["open"], last])
         levels = week_levels(rows, plan, last)
 
-    iv = exp = None
+    priced = None
     approx = False
     if opts:
-        rows_o, spot, by, flip = opts
+        ch, spot, by, flip = opts
         shift = 0.0
         if kind == "future":
             shift = index_gap(bars, spot, now)
@@ -488,7 +471,12 @@ def build(t, span, now):
             if flip and abs(flip / (last - shift) - 1) > 0.12:
                 flip = None
             levels += option_levels(call, put, flip, shift)
-            iv, exp = atm_iv(rows_o, last - shift, now.date())
+            fri = plan + dt.timedelta(days=4 - plan.weekday())
+            while not F._trading_day(fri) and fri > plan:
+                fri -= dt.timedelta(days=1)
+            priced = F.opt_move(ch, plan, 1.0, now) if span == "DAY" else F.opt_move(ch, fri, F.opt_sessions(fri, now), now)
+            if ch["state"] != "ok":
+                missing.append(F.opt_when(ch))
         else:
             missing.append("Option levels need today's futures prices, which did not load.")
     elif opt_sym:
@@ -506,11 +494,11 @@ def build(t, span, now):
         x["v"], x["dist"] = round(x["v"], dp), round(x["dist"], 2)
 
     move = None
-    if iv:
+    if priced:
         n = 1 if span == "DAY" else days_left(plan)
         base = done[-1][4] if span == "DAY" else last
-        size = implied_move(base, iv, n)
-        move = {"pct": size / base * 100, "size": size, "lo": base - size, "hi": base + size, "base": base, "days": n, "exp": exp, "approx": approx,
+        size = base * priced["pct"] / 100
+        move = {"pct": priced["pct"], "size": size, "lo": base - size, "hi": base + size, "base": base, "days": n, "day": priced["day"], "exp": F.day_text(priced["exp"]), "approx": approx,
                 "from": f"{day_word(dt.date.fromisoformat(done[-1][0]), today).lower()} close" if span == "DAY" else "the price now"}
         if span == "DAY":
             move["from"] = move["from"] if move["from"].split("'")[0] in ("today", "yesterday") else move["from"].capitalize()
