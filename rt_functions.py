@@ -1956,7 +1956,7 @@ def des(t="", a="", **kw):
     rng = (m["price"] - m["lo"]) / (m["hi"] - m["lo"]) * 100 if m["price"] and m["hi"] and m["lo"] and m["hi"] > m["lo"] else None
     ed = i.get("earningsTimestampStart") or i.get("earningsTimestamp")
     try:
-        ed = dt.datetime.fromtimestamp(int(ed)).strftime("%Y-%m-%d") if ed else None
+        ed = dt.datetime.fromtimestamp(int(ed)).strftime("%Y-%m-%d") if ed and int(ed) > time.time() - 86400 else None
     except Exception:
         ed = None
     def sec(title, items):
@@ -1966,8 +1966,8 @@ def des(t="", a="", **kw):
                             ("EV/Revenue", m["evrev"], "num1"), ("Price/Sales", m["ps"], "num1"), ("Price/Book", m["pb"], "num1"), ("FCF yield", fcfy, "pct1")])
     prof = sec("Profitability and growth", [("Revenue (TTM)", m["rev"], "big"), ("EBITDA", m["ebitda"], "big"), ("Free cash flow", m["fcf"], "big"),
                                             ("Gross margin", m["gm"], "pct1"), ("Operating margin", m["om"], "pct1"), ("Net margin", m["nm"], "pct1"),
-                                            ("ROE", m["roe"], "pct1"), ("ROA", m["roa"], "pct1"), ("Revenue growth YoY", m["revg"], "spct1"),
-                                            ("Earnings growth YoY", m["epsg"], "spct1")])
+                                            ("ROE", m["roe"], "pct1"), ("ROA", m["roa"], "pct1"), ("Revenue growth, last quarter vs a year ago", m["revg"], "spct1"),
+                                            ("Earnings growth, last quarter vs a year ago", m["epsg"], "spct1")])
     bal = sec("Balance sheet and stock", [("Cash", m["cash"], "big"), ("Total debt", m["debt"], "big"), ("Net debt", netdebt, "big"),
                                           ("Debt/Equity %", m["de"], "num1"), ("Shares out", m["shares"], "big"), ("Beta", m["beta"], "num2"),
                                           ("Dividend yield", m["dy"], "pct2"), ("Short % of float", m["si"], "pct1"),
@@ -2242,11 +2242,26 @@ def wacc_estimate(t, m):
     return round(w, 1), {"rf": rf, "beta": beta, "erp": erp, "ke": ke, "kd": kd, "we": e_ / (e_ + d_) * 100 if e_ + d_ > 0 else 100}
 
 
+MONEY_FIRMS = ("bank", "insurance", "mortgage", "capital markets")  # words in Yahoo's industry names: these hold their customers' money
+
+
+def sales_growth(t, m):
+    """(growth of the last full year in %, the words for it). The latest quarter against a year earlier when there are no yearly sales."""
+    try:
+        inc = sales_by_year(t)
+        a_, b_ = [inc[y] for y in sorted(y for y, v in inc.items() if v)][-2:]
+        if a_ > 0:
+            return (b_ / a_ - 1) * 100, "last year's revenue"
+    except Exception:
+        pass
+    return m.get("revg"), "revenue in the last quarter, against a year before,"
+
+
 def dcf_guard(t, m):
-    """Cash-flow valuation does not fit banks and insurers (their cash flow is mostly customers' money)."""
+    """Cash-flow valuation does not fit banks, brokers and insurers (their cash flow is mostly customers' money)."""
     ind = (m.get("industry") or "").lower()
-    if (m.get("sector") or "") == "Financial Services" and any(w in ind for w in ("bank", "insurance", "mortgage")):
-        raise ValueError(f"{t} is a bank or insurer ({m.get('industry') or 'financial'}). A cash-flow valuation does not work for banks and insurers, because their cash flow "
+    if (m.get("sector") or "") == "Financial Services" and any(w in ind for w in MONEY_FIRMS):
+        raise ValueError(f"{t} is a bank, broker or insurer ({m.get('industry') or 'financial'}). A cash-flow valuation does not work for them, because their cash flow "
                          f"is mostly customers' money moving in and out. Look at {t} RV (price to book and P/E against peers) or {t} SCORE instead.")
     if m.get("fx_bad"):
         raise ValueError(f"{t}: {m['fx_bad']} Try again in a minute.")
@@ -2263,6 +2278,7 @@ def dcf(t="", a="", r="", g="", gt="", fcf="", mode="", **kw):
     nums = [num(x) for x in ar]
     pick = lambda named, i: num(named) if num(named) is not None else (nums[i] if len(nums) > i else None)
     ahead("rate10y", rate10y)
+    ahead(("sales", t), lambda: sales_by_year(t))
     m = metrics(t)
     dcf_guard(t, m)
     price, shares = m["price"], m["mcap"] / m["price"] if m["mcap"] and m["price"] else m["shares"]  # every share class, and in the unit of the price (pence in London)
@@ -2276,7 +2292,7 @@ def dcf(t="", a="", r="", g="", gt="", fcf="", mode="", **kw):
     w_sug, wd = wacc_estimate(t, m)
     rv = pick(r, 0)
     rr = (rv if rv is not None else w_sug) / 100
-    revg = m.get("revg")
+    revg, rev_words = sales_growth(t, m)
     gv = pick(g, 1)
     gg = (gv if gv is not None else (min(max(revg, 0), 20) if revg is not None else 8)) / 100
     tv = pick(gt, 2)
@@ -2311,7 +2327,7 @@ def dcf(t="", a="", r="", g="", gt="", fcf="", mode="", **kw):
                                              ("gt", "Terminal growth %", f"{gtt * 100:g}"), ("fcf", "Starting FCF, $M (blank = last 12 months)", f"{fcf_in:g}" if fcf_in else "")], "Calculate fair value")
     notes = [f"At a {rr * 100:g}% WACC and {gg * 100:g}% growth, {t} is worth about {fv:,.2f} a share, {abs(up):.0f}% {'above' if up >= 0 else 'below'} today's price."]
     if gv is None and revg is not None and revg > 20:
-        notes.append(f"Default growth is capped at 20% a year (last year's revenue grew {revg:.0f}%). If you expect faster growth to last, type your own number in the box.")
+        notes.append(f"Default growth is capped at 20% a year ({rev_words} grew {revg:.0f}%). If you expect faster growth to last, type your own number in the box.")
     try:
         imp = dcf_reverse(t, "", str(rr * 100), str(gtt * 100))
         ig = next((k_["v"] for k_ in imp.get("kpis", []) if k_["k"] == "Implied 5y FCF growth"), None)
@@ -2325,7 +2341,7 @@ def dcf(t="", a="", r="", g="", gt="", fcf="", mode="", **kw):
     if m.get("fx_note"):
         notes.append(m["fx_note"])
     sug = (f"Suggested WACC {w_sug:g}%: 10-year Treasury {wd['rf']:.2f}% + beta {wd['beta']:.2f} x {wd['erp']:g}% equity risk premium = {wd['ke']:.1f}% cost of equity, "
-           f"blended with {wd['kd']:.1f}% after-tax cost of debt ({wd['we']:.0f}% equity weight). Default growth is last year's revenue growth, capped at 0 to 20%.")
+           f"blended with {wd['kd']:.1f}% after-tax cost of debt ({wd['we']:.0f}% equity weight). Default growth is how much {rev_words.rstrip(',')} grew, capped at 0 to 20%.")
     return {"title": f"{t} DCF", "sub": "fair value", "ctx": t, "kpis": k, "notes": notes,
             "tabs": [{"param": "mode", "options": ["Fair value", "What the price implies"], "current": "Fair value"}],
             "blocks": [f_, table(grid_rows, gcols, title="Fair value per share: WACC down, growth across"),
@@ -2338,9 +2354,10 @@ def dcf(t="", a="", r="", g="", gt="", fcf="", mode="", **kw):
 def dcf_reverse(t="", a="", r="", gt="", **kw):
     t = T(t)
     ar = [num(x) for x in args(a)]
+    m = metrics(t)
+    revg, rev_words = sales_growth(t, m)
     r = (num(r) or (ar[0] if len(ar) > 0 and ar[0] else 9.0)) / 100
     gt = (num(gt) if num(gt) is not None else (ar[1] if len(ar) > 1 and ar[1] is not None else 2.5)) / 100
-    m = metrics(t)
     dcf_guard(t, m)
     fcf, price, shares = m["fcf"], m["price"], m["mcap"] / m["price"] if m["mcap"] and m["price"] else m["shares"]
     if not fcf:
@@ -2369,12 +2386,12 @@ def dcf_reverse(t="", a="", r="", gt="", **kw):
                   {"xaxis": {"title": "FCF growth, years 1 to 5 (%)"}, "yaxis": {"title": "Value per share"}, "showlegend": True,
                    "legend": {"orientation": "h", "y": 1.1}}, 320, "Value per share by growth rate")
     k = [kpi("Implied 5y FCF growth", g, "spct1"), kpi("Price", price), kpi("FCF (TTM)", fcf, "big"), kpi("FCF yield", fcf / (price * shares) * 100, "pct1"),
-         kpi("Actual rev growth", m["revg"], "spct1"), kpi("Discount rate", r * 100, "pct1"), kpi("Terminal growth", gt * 100, "pct1")]
+         kpi("Actual revenue growth", revg, "spct1"), kpi("Discount rate", r * 100, "pct1"), kpi("Terminal growth", gt * 100, "pct1")]
     notes = ["This is an estimate, not a forecast. Model: free cash flow grows at one rate for 5 years, fades to the terminal rate by year 10, then continues forever."]
     if g is None:
         notes.append("No growth rate between -50% and +150% matches the price at this discount rate.")
     notes.insert(0, f"In plain words: at today's price, the market is paying for free cash flow to grow about {g:.0f}% a year for five years."
-                    f" Revenue grew {m['revg']:.0f}% last year." if g is not None and m["revg"] is not None else "The table shows what growth today's price assumes.")
+                    f" {rev_words[0].upper() + rev_words[1:]} grew {revg:.0f}%." if g is not None and revg is not None else "The table shows what growth today's price assumes.")
     return {"title": f"{t} DCF", "sub": "reverse DCF", "ctx": t, "kpis": k, "notes": notes,
             "blocks": [form("{t} DCF IMPLIED {r} {gt}", [("r", "Discount rate %", f"{r * 100:g}"), ("gt", "Terminal growth %", f"{gt * 100:g}")], "Recalculate"),
                        grid(table(sens, [("r", "Discount rate %", "num1"), ("g", "Implied 5y growth %", "spct1")], "What the price implies"),
@@ -2462,7 +2479,11 @@ def ins(t="", a="", **kw):
         order = [c for c in ("Start Date", "Insider", "Position", "Transaction", "Text", "Shares", "Value") if c in tx.columns]
         blocks.append(df_table(tx[order + [c for c in tx.columns if c not in order]], "Recent transactions", max_rows=50, rename={"Start Date": "Date", "Text": "Detail"}))
     if d["insider_purchases"] is not None:
-        blocks.append(df_table(d["insider_purchases"], "Last 6 months, net activity"))
+        x = d["insider_purchases"].copy()
+        if "Shares" in x.columns:  # the last rows are shares of a whole, given as fractions
+            pc_ = x.iloc[:, 0].astype(str).str.startswith("%")
+            x["Shares"] = [None if num(v) is None else f"{num(v) * 100:.1f}%" if p_ else num(v) for v, p_ in zip(x["Shares"], pc_)]
+        blocks.append(df_table(x, "Last 6 months, net activity", fmts={"Shares": "big", "Trans": "num0"}, rename={"Trans": "Trades"}))
     if d["insider_roster_holders"] is not None:
         r = d["insider_roster_holders"]
         blocks.append(df_table(r.drop(columns=[c for c in ("URL",) if c in r.columns]), "Insider roster"))
@@ -2932,8 +2953,8 @@ def eco(t="", a="", win="", **kw):
     if key:
         add("Fed funds effective rate", "%", lambda: S_(fred("DFF")), "FRED DFF")
         add("10Y Treasury yield", "%", lambda: S_(fred("DGS10")), "FRED DGS10")
-        add("CPI inflation, YoY", "%", lambda: yoy(S_(fred("CPIAUCSL"))), "FRED CPIAUCSL")
-        add("Core CPI, YoY", "%", lambda: yoy(S_(fred("CPILFESL"))), "FRED CPILFESL")
+        add("CPI inflation, YoY", "%", lambda: yoy(S_(fred("CPIAUCNS"))), "FRED CPIAUCNS")
+        add("Core CPI, YoY", "%", lambda: yoy(S_(fred("CPILFENS"))), "FRED CPILFENS")
         add("Core PCE, YoY", "%", lambda: yoy(S_(fred("PCEPILFE"))), "FRED PCEPILFE")
         add("Unemployment rate", "%", lambda: S_(fred("UNRATE")), "FRED UNRATE")
         add("Nonfarm payrolls, monthly change", "k", lambda: S_(fred("PAYEMS")).diff().dropna(), "FRED PAYEMS", "bar")
@@ -2944,9 +2965,9 @@ def eco(t="", a="", win="", **kw):
         add("Fed funds effective rate", "%", lambda: S_(effr()), "New York Fed EFFR")
         add("10Y Treasury yield", "%", lambda: tsy().set_index("Date")["10 Yr"], "U.S. Treasury")
         try:
-            b = bls(["CUSR0000SA0", "CUSR0000SA0L1E", "LNS14000000", "CES0000000001", "CES0500000003"])
-            add("CPI inflation, YoY", "%", lambda: yoy(S_(b["CUSR0000SA0"])), "BLS CUSR0000SA0")
-            add("Core CPI, YoY", "%", lambda: yoy(S_(b["CUSR0000SA0L1E"])), "BLS CUSR0000SA0L1E")
+            b = bls(["CUUR0000SA0", "CUUR0000SA0L1E", "LNS14000000", "CES0000000001", "CES0500000003"])
+            add("CPI inflation, YoY", "%", lambda: yoy(S_(b["CUUR0000SA0"])), "BLS CUUR0000SA0")
+            add("Core CPI, YoY", "%", lambda: yoy(S_(b["CUUR0000SA0L1E"])), "BLS CUUR0000SA0L1E")
             add("Unemployment rate", "%", lambda: S_(b["LNS14000000"]), "BLS LNS14000000")
             add("Nonfarm payrolls, monthly change", "k", lambda: S_(b["CES0000000001"]).diff().dropna(), "BLS CES0000000001", "bar")
             add("Average hourly earnings, YoY", "%", lambda: yoy(S_(b["CES0500000003"])), "BLS CES0500000003")
@@ -3226,8 +3247,8 @@ def auc(t="", a="", kind="", **kw):
         r.raise_for_status()
         res = []
         for x in r.json():
-            res.append({"security_type": x.get("securityType"), "security_term": x.get("securityTerm"), "auction_date": str(_pick(x, "competitiveAuctionCloseDate", "auctionDate") or "")[:10],
-                        "issue_date": str(x.get("issueDate") or "")[:10], "high_yield": x.get("highYield"), "high_investment_rate": x.get("investmentRate"), "high_discnt_rate": x.get("highRate"),
+            res.append({"security_type": x.get("securityType"), "security_term": x.get("securityTerm"), "original_security_term": x.get("originalSecurityTerm"), "auction_date": str(_pick(x, "competitiveAuctionCloseDate", "auctionDate") or "")[:10],
+                        "issue_date": str(x.get("issueDate") or "")[:10], "high_yield": x.get("highYield"), "high_investment_rate": _pick(x, "investmentRate", "highInvestmentRate"), "high_discnt_rate": _pick(x, "highRate", "highDiscountRate"),
                         "high_discnt_margin": x.get("highDiscountMargin"), "bid_to_cover_ratio": x.get("bidToCoverRatio"), "offering_amt": x.get("offeringAmount"),
                         "total_accepted": _pick(x, "grandTotalParAwarded", "totalAccepted"), "indirect_bidder_accepted": _pick(x, "indirectBiddersCompetitiveParAwarded"),
                         "direct_bidder_accepted": _pick(x, "directBiddersCompetitiveParAwarded"), "primary_dealer_accepted": _pick(x, "primaryDealersCompetitiveParAwarded", "primaryDealerCompetitiveParAwarded"),
@@ -3248,16 +3269,16 @@ def auc(t="", a="", kind="", **kw):
         except Exception:
             pass
         since = (dt.date.today() - dt.timedelta(days=200)).isoformat()
-        r = requests.get(FISCAL + "/v1/accounting/od/auctions_query", params={"filter": f"auction_date:gte:{since}", "sort": "-auction_date", "page[size]": 400}, headers=UA, timeout=40)
+        r = requests.get(FISCAL.rstrip("/") + "/v1/accounting/od/auctions_query", params={"filter": f"auction_date:gte:{since}", "sort": "-auction_date", "page[size]": 400}, headers=UA, timeout=40)
         r.raise_for_status()
         res = r.json().get("data", [])
         try:
-            u = requests.get(FISCAL + "/v1/accounting/od/upcoming_auctions", params={"sort": "auction_date", "page[size]": 100}, headers=UA, timeout=30)
+            u = requests.get(FISCAL.rstrip("/") + "/v1/accounting/od/upcoming_auctions", params={"sort": "auction_date", "page[size]": 100}, headers=UA, timeout=30)
             up = u.json().get("data", []) if u.ok else []
         except Exception:
             up = []
         return res, up, "Fiscal Data"
-    res, up, src_name = cached(("auc2",), 1800, load, disk=True)
+    res, up, src_name = cached(("auc3",), 1800, load, disk=True)
     today = dt.date.today().isoformat()
     done, rows, pend = [], [], []
     for x in res:
@@ -3276,7 +3297,7 @@ def auc(t="", a="", kind="", **kw):
         parts = [num(_pick(x, n_)) for n_ in ("indirect_bidder_accepted", "direct_bidder_accepted", "primary_dealer_accepted")]
         tot = sum(p_ for p_ in parts if p_) if all(p_ is not None for p_ in parts) else (num(_pick(x, "total_accepted")) or 0)
         share = lambda *n_: (num(_pick(x, *n_)) / tot * 100) if tot and num(_pick(x, *n_)) is not None else None
-        done.append({"date": str(x.get("auction_date", ""))[:10], "type": label, "term": _pick(x, "security_term", "original_security_term"), "rate": rate, "btc": btc,
+        done.append({"date": str(x.get("auction_date", ""))[:10], "type": label, "term": _pick(x, "security_term", "original_security_term"), "first": _pick(x, "original_security_term", "security_term"), "rate": rate, "btc": btc,
                      "size": (num(_pick(x, "offering_amt")) or 0) / 1e9 or None, "ind": share("indirect_bidder_accepted"), "dir": share("direct_bidder_accepted"),
                      "pd": share("primary_dealer_accepted"), "cusip": x.get("cusip")})
     rows = [r for r in done if kind == "All" or r["type"].upper() == kind.upper()]
@@ -3290,9 +3311,10 @@ def auc(t="", a="", kind="", **kw):
     nxt = sorted(nxt or pend, key=lambda r: r["date"])
     k = []
     for term in ("2-Year", "10-Year", "30-Year"):
-        hit = next((r for r in done if str(r["term"]).startswith(term) and r["type"] in ("Note", "Bond")), None)
+        hit = next((r for r in done if str(r["first"]).startswith(term) and r["type"] in ("Note", "Bond")), None)
         if hit:
-            k += [kpi(f"{term} high yield", hit["rate"], "pct3"), kpi(f"{term} bid-to-cover", hit["btc"], "num2")]
+            on = dt.date.fromisoformat(hit["date"])
+            k += [kpi(f"{term} high yield, {on:%b} {on.day}", hit["rate"], "pct3"), kpi(f"{term} bid-to-cover", hit["btc"], "num2")]
     blocks = []
     if nxt:
         blocks.append(table(nxt[:20], [("date", "Auction date", "date"), ("type", "Type", "text"), ("term", "Term", "text"), ("size", "Size $B", "num1"), ("issue", "Settles", "date"), ("cusip", "CUSIP", "text")], title="Coming up"))
@@ -4597,6 +4619,11 @@ def seas(t="", a="", **kw):
     if len(px) < 300:
         raise ValueError(f"Not enough price history for {t} to show seasonality.")
     m = px.resample("ME").last().pct_change().dropna() * 100
+    nxt = px.index[-1].date() + dt.timedelta(days=1)
+    while not t.endswith("-USD") and not _trading_day(nxt):
+        nxt += dt.timedelta(days=1)
+    if nxt.month == px.index[-1].month:
+        m = m.iloc[:-1]  # this month is not over yet
     yrs = sorted({d_.year for d_ in m.index})
     names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
     rows = []
@@ -4730,6 +4757,11 @@ def _ins_conn():
     c.execute("""CREATE TABLE IF NOT EXISTS trades (acc TEXT, filed TEXT, tdate TEXT, ticker TEXT, issuer TEXT, cik INTEGER, owner TEXT, role TEXT,
                  code TEXT, shares REAL, price REAL, value REAL, after REAL, PRIMARY KEY (acc, tdate, shares, price, code))""")
     c.execute("CREATE INDEX IF NOT EXISTS t_date ON trades (tdate)")
+    if "amend" not in {r[1] for r in c.execute("PRAGMA table_info(trades)")}:
+        try:
+            c.execute("ALTER TABLE trades ADD COLUMN amend INTEGER DEFAULT 0")  # 1 = from a corrected form (4/A)
+        except sqlite3.OperationalError:
+            pass  # another process was faster
     return c
 
 
@@ -4761,6 +4793,7 @@ def parse_form4(txt):
     g = lambda el, path: (el.findtext(path) or "").strip() if el is not None else ""
     iss = root.find("issuer")
     ticker = g(iss, "issuerTradingSymbol").upper()
+    amend = int(g(root, "documentType").upper() == "4/A")
     out_owner, roles = [], []
     for ow in root.findall("reportingOwner"):
         out_owner.append(g(ow, "reportingOwnerId/rptOwnerName"))
@@ -4784,7 +4817,7 @@ def parse_form4(txt):
             continue
         out.append({"tdate": g(tr, "transactionDate/value")[:10], "ticker": ticker, "issuer": g(iss, "issuerName"), "cik": int(num(g(iss, "issuerCik")) or 0),
                     "owner": " / ".join(x for x in out_owner if x)[:120], "role": ", ".join(dict.fromkeys(roles))[:80] or "Insider",
-                    "code": code, "shares": sh, "price": px, "value": sh * px, "after": num(g(tr, "postTransactionAmounts/sharesOwnedFollowingTransaction/value"))})
+                    "amend": amend, "code": code, "shares": sh, "price": px, "value": sh * px, "after": num(g(tr, "postTransactionAmounts/sharesOwnedFollowingTransaction/value"))})
     return out
 
 
@@ -4802,6 +4835,15 @@ def ins_day_index(day):
         if path.endswith(".txt"):
             out[path.rsplit("/", 1)[-1][:-4]] = path
     return list(out.items())
+
+
+def ins_twin(c, acc, x):
+    """The same trade in another filing: a corrected form (4/A) repeats what the first one said, with the shares or the price put right.
+    Returns the row id of the one it replaces (for a correction) or that replaces it (for a first form that is read later)."""
+    L = c.execute("SELECT rowid, shares, price FROM trades WHERE owner=? AND ticker=? AND tdate=? AND code=? AND acc!=? AND amend=?",
+                  (x["owner"], x["ticker"], x["tdate"], x["code"], acc, 0 if x["amend"] else 1)).fetchall()
+    near = sorted((r for r in L if r[1] == x["shares"] or r[2] == x["price"]), key=lambda r: (r[1] != x["shares"]) + (r[2] != x["price"]))
+    return (near or L[:1] if len(L) == 1 else near[:1] or [[None]])[0][0]
 
 
 def ins_update(budget=90, days=10):
@@ -4834,8 +4876,13 @@ def ins_update(budget=90, days=10):
                 loop_log("insiders filing", e)
                 continue
             for x in parse_form4(txt):
-                c.execute("INSERT OR IGNORE INTO trades VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                          (acc, day.isoformat(), x["tdate"], x["ticker"], x["issuer"], x["cik"], x["owner"], x["role"], x["code"], x["shares"], x["price"], x["value"], x["after"]))
+                twin = ins_twin(c, acc, x)
+                if twin and not x["amend"]:
+                    continue
+                if twin:
+                    c.execute("DELETE FROM trades WHERE rowid=?", (twin,))
+                c.execute("INSERT OR IGNORE INTO trades (acc,filed,tdate,ticker,issuer,cik,owner,role,code,shares,price,value,after,amend) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                          (acc, day.isoformat(), x["tdate"], x["ticker"], x["issuer"], x["cik"], x["owner"], x["role"], x["code"], x["shares"], x["price"], x["value"], x["after"], x["amend"]))
                 added += 1
             c.execute("INSERT OR IGNORE INTO seen VALUES (?, ?)", (acc, day.isoformat()))
             seen.add(acc)
@@ -4877,14 +4924,14 @@ def ibuy(t="", a="", view="", **kw):
         return {"title": "Insider buying", "notes": ["The terminal is still reading the latest insider filings. Check back in about 15 minutes."], "blocks": []}
     c = _ins_conn()
     code = "S" if "sells" in view else "P"
-    rows = c.execute("SELECT tdate, ticker, issuer, owner, role, shares, price, value, after FROM trades WHERE code=? AND tdate>=? AND ticker!='' "
+    rows = c.execute("SELECT DISTINCT tdate, ticker, issuer, owner, role, shares, price, value, after FROM trades WHERE code=? AND tdate>=? AND ticker!='' "
                      "AND UPPER(ticker) NOT IN ('NONE','N/A','NA','-') ORDER BY value DESC", (code, since)).fetchall()
     nseen, newest = c.execute("SELECT COUNT(*), MAX(filed) FROM seen").fetchone()
     c.close()
     cols = ["date", "t", "co", "who", "role", "shares", "price", "value", "after"]
     rs = [dict(zip(cols, r)) for r in rows]
     if view == "CEO and CFO buys":
-        rs = [r for r in rs if any(k in (r["role"] or "").upper() for k in ("CEO", "CHIEF EXECUTIVE", "CFO", "CHIEF FINANCIAL", "PRESIDENT"))]
+        rs = [r for r in rs if re.search(r"\bC[EF]O\b|CHIEF EXECUTIVE|CHIEF FINANCIAL|(?<!VICE.)(?<!V\.P\. )\bPRESIDENT", (r["role"] or "").upper())]
     notes = []
     if view == "Cluster buys":
         by = {}
@@ -4908,7 +4955,7 @@ def ibuy(t="", a="", view="", **kw):
                 g_["shares"] += r["shares"]
                 g_["n"] += 1
                 g_["date"] = max(g_["date"], r["date"])
-                g_["after"] = r["after"] if r["date"] >= g_["date"] else g_["after"]
+                g_["after"] = max(r["after"] or 0, g_["after"] or 0) or None  # after the last of several buys
                 g_["price"] = g_["value"] / g_["shares"] if g_["shares"] else g_["price"]
             else:
                 grp[k_] = {**r, "n": 1}
@@ -5453,7 +5500,7 @@ def _sqz_build():
                                          ("score", "Watch score", "num0")], "Squeeze watch list")
                        if rows else {"type": "text", "text": "No stocks stand out in the latest fails file."}],
             "next": ["UVOL", "BREADTH", "IBUY"],
-            "source": "SEC fails-to-deliver data (sec.gov) and the terminal's end-of-day price store. Watch score: 50% fails vs volume, 40% one-month move, 10% recent volume. Not advice."}
+            "source": "SEC fails-to-deliver data (sec.gov) and the terminal's end-of-day price store. Watch score: up to 50 points for fails vs volume, up to 30 for recent volume, up to 24 for the one-month move. Not advice."}
 
 
 # ------------------------------------------------------------------ 0.14 to 0.16: Treasury, FX, Energy, dividends, 13F funds, scorecard, 10-K changes, ETFs, IPOs
@@ -6007,25 +6054,27 @@ def score(t="", a="", **kw):
                                "OK" if om >= 15 else ("Look" if om >= 0 else "Risk"),
                                "Keeps a good share of every sale as profit." if om >= 15 else "Profitable, but on thin margins." if om >= 0 else "Loses money on its core business."))
     td, tc, eb = num(d.get("totalDebt")), num(d.get("totalCash")), num(d.get("ebitda"))
-    if td is not None and tc is not None and tc >= td:
+    bank = d.get("sector") == "Financial Services" and (not eb or any(w in (d.get("industry") or "").lower() for w in MONEY_FIRMS))
+    if bank:
+        checks.append(flag_row("Debt", "not meaningful here", "n/a", "Banks, brokers and insurers hold their customers' money, and it is not counted as debt. So more cash than debt says nothing about safety."))
+    elif td is not None and tc is not None and tc >= td:
         checks.append(flag_row("Debt", "more cash than debt", "OK", "Has more cash than debt, so a bad year will not sink it."))
     elif td is not None and eb and eb > 0:
         nd = (td - (tc or 0)) / eb
         checks.append(flag_row("Debt: net debt / yearly earnings", f"{nd:.1f}x", "OK" if nd < 2 else ("Look" if nd < 4 else "Risk"),
                                "Debt is easy to carry." if nd < 2 else "A fair amount of debt." if nd < 4 else "Heavy debt: watch interest costs and refinancing."))
-    elif (d.get("sector") or "") == "Financial Services":
-        checks.append(flag_row("Debt", "not meaningful for banks", "n/a", "Banks and insurers borrow as part of the business, so this check does not apply."))
     elif td:
         checks.append(flag_row("Debt", "debt with no earnings to cover it", "Risk", "Has debt but no operating earnings to pay it down."))
     fcf, ni = num(d.get("freeCashflow")), num(d.get("netIncomeToCommon"))
-    if fcf is not None:
+    if fcf is not None and not bank:
         conv = fcf / ni if ni and ni > 0 else None
         fx_ = fx_fix(d)
         cu = cur_iso(d.get("financialCurrency") if fx_.get("fx_bad") else d.get("currency")) or "USD"
         cu = "$" if cu == "USD" else cu + " "
         fcf = fx_.get("fcf") or fcf
         checks.append(flag_row("Cash: free cash flow", (cu + (f"{fcf / 1e9:.1f}B" if abs(fcf) >= 1e9 else f"{fcf / 1e6:.0f}M")) + (f", {conv * 100:.0f}% of profit" if conv else ""),
-                               "OK" if fcf > 0 and (conv is None or conv >= 0.8) else ("Look" if fcf > 0 else "Risk"),
+                               "OK" if fcf > 0 and (conv or (0 if ni is not None else 1)) >= 0.8 else ("Look" if fcf > 0 else "Risk"),
+                               "Reports a loss, but still brings in cash. Find out why: often pay in shares or money paid ahead by customers." if fcf > 0 and ni is not None and ni <= 0 else
                                "Profits turn into real cash." if fcf > 0 and (conv is None or conv >= 0.8) else
                                "Makes cash, but less than its reported profit." if fcf > 0 else "Burns cash: it needs outside money or savings to keep going."))
     tpe, fpe = num(d.get("trailingPE")), num(d.get("forwardPE"))
@@ -6230,16 +6279,51 @@ def f13_update(budget=90):
             done += 1
         except Exception as e:
             loop_log(f"13f {key}", e)
-    # Also rebuild when the summary no longer matches the fund list (a fund added, removed or its SEC number corrected)
+    # Also rebuild once after the update that knows about splits, and when the summary no longer matches the fund list (a fund added, removed or its SEC number corrected)
     summ = _f13_json("_summary.json") or []
-    if done or {int(x["cik"]) for x in summ if str(x.get("cik") or "").isdigit()} != {int(f[3]) for f in F13_FUNDS if (F13_DIR / f"{f[3]}.json").exists()}:
+    if done or not (F13_DIR / "_splits.json").exists() or {int(x["cik"]) for x in summ if str(x.get("cik") or "").isdigit()} != {int(f[3]) for f in F13_FUNDS if (F13_DIR / f"{f[3]}.json").exists()}:
         f13_rebuild()
     return done
 
 
-def _chg(cur, prev_sh):
+def f13_splits(recs):
+    """Splits between two filings, {cusip: [[day, ratio]]}, so that a split does not look like buying. Only asked for where the price per share
+    and the number of shares in the filings jumped the opposite way, that is a few dozen of thousands of stocks."""
+    cm, nm = _maps()
+    if not cm:
+        return None
+    ask, votes = {}, {}
+    for r in recs:
+        old = {h["cusip"]: h for h in r.get("prev") or [] if not h["pc"] and h["shares"] and h["value"]}
+        for h in r.get("hold") or []:
+            o = old.get(h["cusip"]) if not h["pc"] and h["shares"] and h["value"] else None
+            more, price = (h["shares"] / o["shares"], (o["value"] / o["shares"]) / (h["value"] / h["shares"])) if o else (1, 1)
+            if not 0.72 < more < 1.4 and 0.5 < price / more < 2:
+                ask[h["cusip"]] = ticker_for(h["cusip"], h["name"], cm, nm)
+                votes[h["cusip"]] = votes.get(h["cusip"], 0) + 1
+    ask = {c_: ask[c_] for c_ in sorted(ask, key=lambda c_: -votes[c_])[:300]}
+    return {c_: sp for c_, sp in zip(ask, pmap(lambda t_: split_history(t_) if t_ else [], list(ask.values()), n=4)) if sp}
+
+
+def f13_prev(r, splits):
+    """{cusip: shares held a quarter before, in today's shares}, or None without an earlier filing."""
+    if r.get("prev") is None:
+        return None
+    out = {}
+    for h in r["prev"]:
+        if not h["pc"]:
+            f = 1.0
+            for d, x in (splits or {}).get(h["cusip"]) or []:
+                f *= x if str(r.get("prev_period") or "9") < d <= str(r.get("period") or "") else 1
+            out[h["cusip"]] = h["shares"] * f
+    return out
+
+
+def _chg(cur, prev_sh, value=0):
     if prev_sh is None:
         return "New", None
+    if not cur and value:
+        return "", None  # a bond: reported in dollars, not in shares
     if not cur:
         return "Sold all", -100.0
     pct = (cur / prev_sh - 1) * 100 if prev_sh else None
@@ -6252,34 +6336,38 @@ def f13_rebuild():
     """Summaries for the FUNDS page and a by-security index for OWN, rebuilt after new filings."""
     funds, own = [], {}
     listed = {str(f[3]) for f in F13_FUNDS}
+    splits = f13_splits(_f13_json_path(p_) or {} for p_ in F13_DIR.glob("*.json") if p_.stem in listed)  # one file at a time: some are large
+    if splits is not None:
+        wjson(F13_DIR / "_splits.json", splits)
     for p_ in sorted(F13_DIR.glob("*.json")):
         if p_.name.startswith("_") or p_.stem not in listed:
             continue  # files left over from a fund whose SEC number was corrected
-        try:
-            r = json.loads(p_.read_text(encoding="utf-8"))
-        except Exception:
+        r = _f13_json_path(p_)
+        if not r:
             continue
         if r.get("error") or r.get("hold") is None:
             funds.append({k_: r.get(k_) for k_ in ("key", "name", "mgr", "cik", "error", "entity")})
             continue
         hold = [h for h in r["hold"] if not h["pc"]]
-        prev = {h["cusip"]: h["shares"] for h in (r.get("prev") or []) if not h["pc"]} if r.get("prev") is not None else None
+        prev = f13_prev(r, splits)
         tot = sum(h["value"] for h in hold) or 1
         new = sold = added = trimmed = 0
         cur_c = {h["cusip"] for h in hold}
         for h in hold:
-            st, pct = _chg(h["shares"], prev.get(h["cusip"]) if prev is not None else 0)
+            st, pct = _chg(h["shares"], prev.get(h["cusip"]) if prev is not None else 0, h["value"])
             if prev is None:
                 st, pct = "", None
             new += st == "New"
             added += st == "Added"
             trimmed += st == "Trimmed"
-            own.setdefault(h["cusip"], []).append([r["key"], h["name"], h["value"], h["value"] / tot * 100, h["shares"], st, pct])
+            if h["shares"] or not h["value"]:  # bonds are not shares: they stay on the fund's own page
+                own.setdefault(h["cusip"], []).append([r["key"], h["name"], h["value"], h["value"] / tot * 100, h["shares"], st, pct])
         if prev is not None:
             for h in r.get("prev") or []:
                 if not h["pc"] and h["cusip"] not in cur_c:
                     sold += 1
-                    own.setdefault(h["cusip"], []).append([r["key"], h["name"], 0, 0, 0, "Sold all", -100.0])
+                    if h["shares"]:
+                        own.setdefault(h["cusip"], []).append([r["key"], h["name"], 0, 0, 0, "Sold all", -100.0])
         funds.append({"key": r["key"], "name": r["name"], "mgr": r["mgr"], "cik": r["cik"], "period": r.get("period"), "filed": r.get("filed"), "value": tot,
                       "n": len(hold), "top": [[h["cusip"], h["name"]] for h in hold[:3]], "new": new, "added": added, "trimmed": trimmed, "sold": sold})
     wjson(F13_DIR / "_summary.json", funds)
@@ -6357,14 +6445,16 @@ def _fund_page(f_, cm, nm):
     rec = _f13_json(f"{f_['cik']}.json") or {}
     hold = [h for h in rec.get("hold") or [] if not h["pc"]]
     prev = {h["cusip"]: h for h in (rec.get("prev") or []) if not h["pc"]} if rec.get("prev") is not None else None
+    before = f13_prev(rec, _f13_json("_splits.json"))
     tot = sum(h["value"] for h in hold) or 1
     rows = []
     for h in hold:
-        st, pct = _chg(h["shares"], (prev.get(h["cusip"]) or {}).get("shares") if prev is not None else 0)
+        st, pct = _chg(h["shares"], before.get(h["cusip"]) if prev is not None else 0, h["value"])
         if prev is None:
             st, pct = "", None
-        tk = ticker_for(h["cusip"], h["name"], cm, nm)
-        rows.append({"t": tk or "-", "name": h["name"].title(), "value": h["value"], "w": h["value"] / tot * 100, "sh": h["shares"],
+        bond = bool(h["value"] and not h["shares"])
+        tk = cm.get(h["cusip"], "") if bond else ticker_for(h["cusip"], h["name"], cm, nm)
+        rows.append({"t": tk or "-", "name": h["name"].title() + (" (bond)" if bond else ""), "value": h["value"], "w": h["value"] / tot * 100, "sh": h["shares"],
                      "st": st + (f" {pct:+.0f}%" if st in ("Added", "Trimmed") and pct is not None else ""), "_cmd": f"{tk} DES" if tk else ""})
     cur = {h["cusip"] for h in hold}
     sold = [{"t": ticker_for(c_, h["name"], cm, nm) or "-", "name": h["name"].title(), "value": h["value"]} for c_, h in (prev or {}).items() if c_ not in cur]
@@ -6556,10 +6646,13 @@ def etf_holdings(t):
         if not href:
             return {"rows": [], "src": src, "period": "", "net": None}
         out = nport_parse(sec_text(href[0].rsplit("/", 1)[0] + "/primary_doc.xml"))
-        out["src"] = src
-        out["rows"] = out["rows"][:800]
+        every = out["rows"]
+        out.update(src=src, n=len(every), mix={}, rows=every[:800], more=[[_etf_key(r), round(r["w"], 5)] for r in every[800:5000]])  # the small ones: only what the overlap needs
+        for r in every:
+            c_ = ASSET_CAT.get(r["cat"], "Other")
+            out["mix"][c_] = out["mix"].get(c_, 0) + r["w"]
         return out
-    return cached(("etfh", t), 7 * 86400, load, disk=True, swr=30 * 86400)
+    return cached(("etfh2", t), 7 * 86400, load, disk=True, swr=30 * 86400)
 
 
 def _etf_top10(t):
@@ -6600,17 +6693,18 @@ def etf(t="", a="", **kw):
     if t1:
         notes.append(f"Only the top 10 holdings are available for {t}.")
     if not other:
-        mix = {}
-        for r in r1:
-            c_ = ASSET_CAT.get(r["cat"], "Other")
-            mix[c_] = mix.get(c_, 0) + r["w"]
-        k = [kpi("Holdings", len(r1), "num0"), kpi("Top 10 weight", sum(r["w"] for r in r1[:10]), "pct1"), kpi("Biggest holding", r1[0]["w"], "pct2"),
+        mix, n1 = h1.get("mix") or {}, max(h1.get("n") or 0, len(r1))
+        if not mix:
+            for r in r1:
+                c_ = ASSET_CAT.get(r["cat"], "Other")
+                mix[c_] = mix.get(c_, 0) + r["w"]
+        k = [kpi("Holdings", n1 if not t1 else None, "num0"), kpi("Top 10 weight", sum(r["w"] for r in r1[:10]), "pct1"), kpi("Biggest holding", r1[0]["w"], "pct2"),
              kpi("Fund size", h1.get("net"), "big"), kpi("As of", h1.get("period") or "-", "text")]
         notes.append("Compare with another fund by typing both, like QQQ ETF VGT. A high overlap means owning both adds little diversification.")
         blocks = [form(t + " ETF {other}", [("other", "Compare with another fund", "")], "Compare"),
                   table([{"t": r["tk"] or "-", "name": r["name"], "w": r["w"], "val": r["val"] or None, "cat": ASSET_CAT.get(r["cat"], "Other"), "_cmd": f"{r['tk']} DES" if r["tk"] else ""}
                          for r in r1[:50]], [("t", "Ticker", "cmd"), ("name", "Name", "text"), ("w", "Weight", "pct2"), ("val", "Value", "big"), ("cat", "Type", "text")],
-                        f"Top {min(50, len(r1))} of {len(r1)} holdings"),
+                        f"Top {min(50, len(r1))} of {n1:,} holdings" if not t1 else "Top 10 holdings"),
                   chart([{"type": "pie", "labels": list(mix), "values": [round(v, 2) for v in mix.values()], "hole": 0.55, "textinfo": "label+percent"}], {}, 260, "What it holds")]
         return {"title": f"{t} ETF", "sub": "what's inside", "ctx": t, "kpis": k, "notes": notes, "blocks": blocks, "next": [f"{t} GP", f"{t} DIV"],
                 "source": "SEC EDGAR form N-PORT (holdings are made public about 60 days after each quarter)" if not t1 else "Yahoo Finance top 10 holdings"}
@@ -6634,8 +6728,30 @@ def etf(t="", a="", **kw):
         w1 = m1[k1]
         ov += min(w1, r["w"])
         common.append({"t": r["tk"] or "-", "name": r["name"], "w1": w1, "w2": r["w"], "min": min(w1, r["w"]), "_cmd": f"{r['tk']} DES" if r["tk"] else ""})
+    names_ = len(common)
+    small2 = {}
+    for key, w in h2.get("more") or [] if not t2 else []:
+        small2[key] = small2.get(key, 0) + w
+    small1 = {}
+    for key, w in h1.get("more") or [] if not t1 else []:
+        small1[key] = small1.get(key, 0) + w
+    big2 = {}
+    for r in r2:
+        big2[_etf_key(r)] = big2.get(_etf_key(r), 0) + r["w"]
+    for key, w in small2.items():  # beyond the 800 biggest lines of either fund
+        w1 = m1.get(key) or small1.get(key)
+        if w1 and key not in seen:
+            ov += min(w1, w)
+            names_ += 1
+    for key, w in small1.items():
+        if key in big2 and key not in seen and key not in small2:
+            ov += min(w, big2[key])
+            names_ += 1
+    n1, n2 = max(h1.get("n") or 0, len(r1)), max(h2.get("n") or 0, len(r2))
+    if max(n1, n2) > 5000:
+        notes.append("Only the 5,000 biggest holdings of each fund are compared, so the overlap is a rough minimum.")
     common.sort(key=lambda r: -r["min"])
-    k = [kpi("Overlap by weight", min(ov, 100.0), "pct1"), kpi("Shared holdings", len(common), "num0"), kpi(f"{t} holdings", len(r1), "num0"), kpi(f"{other} holdings", len(r2), "num0")]
+    k = [kpi("Overlap by weight", min(ov, 100.0), "pct1"), kpi("Shared holdings", names_, "num0"), kpi(f"{t} holdings", n1 if not t1 else None, "num0"), kpi(f"{other} holdings", n2 if not t2 else None, "num0")]
     if t1 or t2:
         notes.append("One of these funds only has its top 10 holdings available, so the overlap is a rough minimum.")
     notes.append("Overlap adds up the smaller weight of every stock both funds own. Over 50% means they are largely the same bet; under 20% means they really are different.")
@@ -9588,7 +9704,8 @@ def sec_setup(title, sub):
 # ------------------------------------------------------------------ SCREEN: screener over every SEC filer (XBRL frames)
 SCR_FLOW = {"rev": ["RevenueFromContractWithCustomerExcludingAssessedTax", "Revenues", "SalesRevenueNet", "RevenueFromContractWithCustomerIncludingAssessedTax"],
             "ni": ["NetIncomeLoss"], "op": ["OperatingIncomeLoss"], "ocf": ["NetCashProvidedByUsedInOperatingActivities"], "capex": ["PaymentsToAcquirePropertyPlantAndEquipment"]}
-SCR_INST = {"cash": ["CashAndCashEquivalentsAtCarryingValue"], "eq": ["StockholdersEquity"], "debt": ["LongTermDebt", "LongTermDebtNoncurrent"]}
+SCR_INST = {"cash": ["CashAndCashEquivalentsAtCarryingValue"], "eq": ["StockholdersEquity"], "liab": ["Liabilities"], "short": ["ShortTermBorrowings", "CommercialPaper"],
+            "debt": ["LongTermDebt", "LongTermDebtNoncurrent", "LongTermDebtAndCapitalLeaseObligations", "ConvertibleNotesPayable", "ConvertibleNotesPayableNoncurrent", "SeniorNotes", "NotesPayable"]}
 
 
 def screen_base():
@@ -9639,20 +9756,28 @@ def screen_base():
             ni, opi, ocf, capex = a_.get("ni"), a_.get("op"), a_.get("ocf"), a_.get("capex")
             fcf = ocf - (capex or 0) if ocf is not None else None
             i_ = inst.get(cik, {})
-            cash, eq, debt = (i_.get(k_, (None, None))[1] for k_ in ("cash", "eq", "debt"))
+            cash, eq, debt, short, liab = (i_.get(k_, (None, None))[1] for k_ in ("cash", "eq", "debt", "short", "liab"))
+            owes = None if debt is None and short is None else (debt or 0) + (short or 0)
             out.append([tk, names.get(cik, ""), rev, (rev / prev - 1) * 100 if prev and prev > 1e7 else None, ni / rev * 100 if ni is not None else None,
                         opi / rev * 100 if opi is not None else None, fcf / rev * 100 if fcf is not None else None,
-                        ni / eq * 100 if ni is not None and eq and eq > 0 else None, cash - (debt or 0) if cash is not None else None,
-                        a_.get("end", ""), 1 if (ni is not None and ni > 0 and b_.get("ni") is not None and b_["ni"] < 0) else 0])
+                        ni / eq * 100 if ni is not None and eq and eq > 0 else None, cash - owes if cash is not None and owes is not None else None,
+                        a_.get("end", ""), 1 if (ni is not None and ni > 0 and b_.get("ni") is not None and b_["ni"] < 0) else 0,
+                        cash if owes is None and cash is not None and liab is not None and cash >= liab else None])  # no debt reported, and the cash covers everything it owes
         return out
-    return cached(("screenbase3",), 20 * 3600, build, disk=True, swr=45 * 86400)
+    if not _saved(("screenbase4",)):  # the first time after an update: last week's list now, the new one behind the page
+        old = _saved_value(("screenbase3",))
+        if old:
+            _bg(("screenbase4",), lambda: cached(("screenbase4",), 20 * 3600, build, disk=True, swr=45 * 86400))
+            return old
+    return cached(("screenbase4",), 20 * 3600, build, disk=True, swr=45 * 86400)
 
 
 SCR_VIEWS = {"Fast growers": ("Sales up 25% to 300%, at least $250M in sales (bigger jumps are usually a tiny base or a merger)", lambda r: r["rev"] >= 2.5e8 and 25 <= (r["g"] or -1) <= 300, "g"),
              "Profitable growth": ("Sales up 15%+, keeps 15%+ of sales as profit, $250M+ sales", lambda r: r["rev"] >= 2.5e8 and (r["g"] or -1) >= 15 and (r["nm"] or -1) >= 15, "g"),
              "Cash machines": ("Turns 20%+ of sales into free cash, $500M+ sales", lambda r: r["rev"] >= 5e8 and (r["fm"] or -1) >= 20, "fm"),
              "High margin": ("Operating margin 30%+, $500M+ sales", lambda r: r["rev"] >= 5e8 and (r["om"] or -1) >= 30, "om"),
-             "Net cash": ("Profitable, more cash than debt, cash pile over half a year of sales", lambda r: r["rev"] >= 1e8 and (r["nm"] or -1) > 0 and (r["nc"] or -1) >= 0.5 * r["rev"], "nc"),
+             "Net cash": ("Profitable, more cash than debt, cash pile over half a year of sales. A dash means the company reports no debt under the usual names: it is only listed when its cash covers everything it owes",
+                          lambda r: r["rev"] >= 1e8 and (r["nm"] or -1) > 0 and (r["nc"] or r.get("clear") or -1) >= 0.5 * r["rev"], "nc"),
              "Turnarounds": ("Lost money last year, profitable this year, $100M+ sales, biggest first (one-off gains over 60% of sales left out)", lambda r: r["rev"] >= 1e8 and r["turn"] and (r["nm"] or 0) <= 60, "rev")}
 
 
@@ -9699,7 +9824,7 @@ def screen(t="", a="", view="", **kw):
     view = next((v for v in all_views if v.upper() == (view or "").upper()), "") or ("Custom" if ar and ar[0] == "CUSTOM" else "Fast growers")
     if view in saved:
         ar = ["CUSTOM"] + ["" if x is None else f"{x:g}" for x in saved[view]]
-    keys = ("t", "name", "rev", "g", "nm", "om", "fm", "roe", "nc", "fy", "turn")
+    keys = ("t", "name", "rev", "g", "nm", "om", "fm", "roe", "nc", "fy", "turn", "clear")
     rows = [dict(zip(keys, r)) for r in screen_base()]
     v = [num(x) if x != "" else None for x in ar[1:5]] if ar and ar[0] == "CUSTOM" else []
     v += [None] * (4 - len(v))
