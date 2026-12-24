@@ -4235,7 +4235,8 @@ def parse_news(raw, tag, n):
         if not when and c.get("providerPublishTime"):
             when = dt.datetime.utcfromtimestamp(c["providerPublishTime"]).isoformat()
         pub = (c.get("provider") or {}).get("displayName") if isinstance(c.get("provider"), dict) else c.get("publisher")
-        if title and str(url or "").lower().startswith(("https://", "http://")):
+        if title and url:
+            url = url if str(url).lower().startswith(("https://", "http://")) else ""  # the headline may stay, a strange address may not
             out.append({"title": title, "url": url, "when": str(when or "")[:19], "pub": pub or "", "tag": tag})
         if len(out) >= n:
             break
