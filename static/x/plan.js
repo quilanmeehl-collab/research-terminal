@@ -202,12 +202,12 @@ async function chart(S){
 
 function far(S){
   const b=S.b,m=b.move,r=b.atr,h=b.hist,week=b.span==='WEEK';
-  const until=week?"Friday's close":b.for?b.for.split(',')[0]+"'s close":"today's close";
+  const until=week?(m?new Date(m.day+'T12:00:00').toLocaleDateString('en-US',{weekday:'long'}):'Friday')+"'s close":b.for?b.for.split(',')[0]+"'s close":"today's close";
   let out='';
   if(!m&&!r){S.far.hidden=true;return;}S.far.hidden=false;
   if(m)out+=`<p class="gpl-lede">Options price about a two in three chance of it staying between <b>${px(m.lo,b.dp)}</b> and <b>${px(m.hi,b.dp)}</b> by ${esc(until)}.</p>`;
   out+='<div class="gpl-stats">';
-  if(m)out+=`<div class="gpl-stat"><small>Options are pricing</small><strong>\u00b1${nf(m.pct,1)}%<em>${money(m.size,2)}</em></strong><small>Up or down from ${esc(m.from)}${week?`, ${m.days} trading day${m.days>1?'s':''} left`:''}.${m.approx?' Taken from index options, so approximate.':''}</small></div>`;
+  if(m)out+=`<div class="gpl-stat"><small>Options are pricing</small><strong>\u00b1${nf(m.pct,1)}%<em>${money(m.size,2)}</em></strong><small>Up or down from ${esc(m.from)}${week?`, ${m.days} trading day${m.days>1?'s':''} left`:''}. From what the options that expire ${esc(m.exp)} cost${m.approx?' (index options, so approximate)':''}.</small></div>`;
   if(r)out+=`<div class="gpl-stat"><small>A usual day</small><strong>${money(r.v,2)}<em>${nf(r.pct,1)}%</em></strong>${r.used!=null?`<div class="gpl-meter" role="img" aria-label="Today has used ${nf(r.used,0)}% of a usual day"><i style="width:${Math.min(100,r.used)}%"></i></div><small>Today has used ${nf(r.used,0)}% of that (${money(r.today,2)} high to low).</small>`:`<small>Average high to low of the last 14 days, overnight jumps included.</small>`}</div>`;
   if(m&&h)out+=`<div class="gpl-stat"><small>How often it went further</small><strong>${h.bigger}<em>of ${h.n}</em></strong><small>${nf(h.share,0)}% of recent ${m.days===1?'days':`${m.days}-day stretches`} moved more than \u00b1${nf(m.pct,1)}%, close to close.</small></div>`;
   S.farBody.innerHTML=out+'</div>';

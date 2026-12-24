@@ -19,14 +19,14 @@ from numpy.lib.stride_tricks import sliding_window_view as windows
 if __name__ == "rt_setups":          # loaded by the site; the nightly program and the tests use the rules without it
     import rt_functions as F
 
-VERSION = 1            # raise it when a rule changes, so the file is made again
+VERSION = 2            # raise it when a rule changes, so the file is made again
 HORIZONS = (1, 5, 20, 60)
 PAUSE = 10             # trading days before the same stock can count again
 START = 270            # first day that counts: by then the 52-week and 200-day rules can work, so every number covers the same days
 MIN_PRICE = 3.0
 MIN_DAY = 20           # stocks needed on a day before it can serve as the comparison
 MIN_CASES, MIN_DAYS, MIN_BLOCKS = 100, 30, 6
-MIN_GAP = 0.3          # points of average change
+MIN_GAP = {1: 0.3, 5: 0.3, 20: 1.0, 60: 2.0}   # points of average change. Over weeks the missing losers favor drops and jumpy stocks, so more is asked there
 MAX_DAYS = 2520        # never more than ten years, to keep the memory small
 
 # code: (group, short name, "After ...", exact rule)
@@ -270,7 +270,7 @@ def judge(r, days, day_avg, horizon):
     se = max(plain, (g / (g - 1) * float((sums ** 2).sum())) ** 0.5 / m)
     out["se"] = pc(se)
     if len(r) >= MIN_CASES and m >= MIN_DAYS and g >= MIN_BLOCKS:
-        out["v"] = "same" if abs(mean) * 100 < MIN_GAP or abs(mean) <= 2 * se else "better" if mean > 0 else "worse"
+        out["v"] = "same" if abs(mean) * 100 < MIN_GAP.get(horizon, 0.3) or abs(mean) <= 2 * se else "better" if mean > 0 else "worse"
     return out
 
 
@@ -419,6 +419,21 @@ def peak_mb():
     return None
 
 
+def remember(path, day, names):
+    """Which stocks were in the list each night, kept as what came and went, so later numbers can count the ones that drop out too."""
+    try:
+        d = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        d = {"from": day, "names": sorted(names), "days": {}}
+    have, new = set(d["names"]), set(names)
+    if have != new and day > d["from"]:
+        d["days"][day] = [sorted(new - have), sorted(have - new)]
+        d["names"] = sorted(new)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(d, separators=(",", ":")), encoding="utf-8")
+    os.replace(tmp, path)
+
+
 def build(job):
     """One whole run: read the store, work out every number, write the file in one piece. Only one run at a time."""
     out = pathlib.Path(job["out"])
@@ -435,6 +450,7 @@ def build(job):
     t0 = time.time()
     names, cal, M = load(job["db"], job.get("skip", ()))
     data = compute(names, cal, M, job.get("shares"), job.get("holidays", ()))
+    remember(out.with_name("setups_names.json"), data["day"], data["st"])
     data.update(stamp=job.get("stamp", ""), built=dt.datetime.now().isoformat(timespec="seconds"))
     tmp = out.with_name(f"{out.name}.{os.getpid()}.tmp")
     tmp.write_text(json.dumps(data, separators=(",", ":"), allow_nan=False), encoding="utf-8")

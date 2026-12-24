@@ -2,6 +2,10 @@
 Personal install: run start_terminal.bat, then open http://127.0.0.1:8765
 Hosted for many users: set RT_MODE=hosted in settings.txt (see HOSTING.md). Each signed-in user gets their own data folder.
 """
+import os, time
+os.environ["TZ"] = "America/New_York"  # the market's clock: "today" and every saved time mean New York
+if hasattr(time, "tzset"):  # not on Windows
+    time.tzset()
 import importlib, threading, time, math, datetime as dt, pathlib, traceback
 import os, re, gzip, json, hmac, hashlib, base64, secrets, collections
 from urllib.parse import urlencode

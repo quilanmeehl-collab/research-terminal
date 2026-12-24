@@ -4,6 +4,7 @@ The part that is the same for everybody is built by the background jobs and kept
 Each person's own stocks are added per request and are never written into the shared part."""
 import datetime as dt
 import re
+import sys
 import threading
 import time
 import xml.etree.ElementTree as ET
@@ -325,6 +326,21 @@ def markets_part():
     return out
 
 
+def since_close(clk, now):
+    """How far S&P futures moved since stocks last closed, in %, or None. Both prices come from the same 5-minute bars."""
+    if clk["phase"] in ("pre", "open") or clk["day"] == clk["today"]:
+        return None
+    try:
+        bars = sys.modules["rt_plan"].get_bars("ES=F", "5m")
+        d = now.date() if clk["phase"] != "off" else _prev_day(now.date())
+        shut = _at(d, _close(d))
+        at = [b for b in bars if shut - dt.timedelta(hours=1) <= b[0] < shut]
+        return (bars[-1][4] / at[-1][4] - 1) * 100 if at and bars[-1][0] >= shut else None
+    except Exception as e:
+        F.loop_log("prep since the close", e)
+        return None
+
+
 # ------------------------------------------------------------------ the shared part
 def build(deep, now=None, before=None):
     """Everything that is the same for everybody. deep (the background jobs): also look up why the movers move."""
@@ -357,6 +373,9 @@ def build(deep, now=None, before=None):
     except Exception as e:
         F.loop_log("prep markets", e)
         mk = same["mk"] if same else []
+    es = next((m for m in mk if m["t"] == "ES=F"), None)
+    if es:
+        es["since"] = since_close(clk, now)
     at = same["at"] if state == "old" else int(now.timestamp())
     return {"key": clk["key"], "at": at, "deep": deep, "q": Q, "asked": asked, "state": state, "movers": mv, "why": known, "mk": mk, **cal}
 
@@ -573,6 +592,12 @@ def futures_sentence(mk, clk, now):
         return f"Futures are closed. S&P 500 futures finished their last day {size}."
     if clk["phase"] == "open":
         return f"S&P 500 futures are {size} on the day."
+    if clk["day"] != clk["today"]:  # the evening: today's move is over, what counts is what happened after the close
+        s = es.get("since")
+        if s is None:
+            return f"S&P 500 futures are {size} on the day." if clk["phase"] != "off" else f"S&P 500 futures are {size}."
+        since = "Since the close" if clk["phase"] != "off" else f"Since the close on {_prev_day(now.date()):%A}"
+        return f"{since}, S&P 500 futures {'have barely moved' if abs(s) < 0.05 else 'are ' + ('up' if s > 0 else 'down') + f' {abs(s):.1f}%'}."
     if abs(c) < 0.15:
         return f"Futures are about flat: S&P 500 futures are {size}."
     return f"Futures point {'higher' if c > 0 else 'lower'}: S&P 500 futures are {size}."

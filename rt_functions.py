@@ -1218,7 +1218,7 @@ def rsi(close, n=14):
     d = close.diff()
     up = d.clip(lower=0).ewm(alpha=1 / n, adjust=False).mean()
     dn = (-d.clip(upper=0)).ewm(alpha=1 / n, adjust=False).mean()
-    return 100 - 100 / (1 + up / dn.replace(0, np.nan))
+    return 100 - 100 / (1 + up / dn)  # only gains gives 100, no change at all gives nothing
 
 
 def ret(s, days):
@@ -1289,6 +1289,47 @@ def gp_ind_text(items):
     return ",".join(c if n is None else f"{c}:{n}" for c, n in items)
 
 
+GP_WARM = 260  # bars from before the picture, so a 200-bar average and the RSI are right from the first bar on
+GP_FETCH = {("1D", "5m"): "5d", ("5D", "30m"): "1mo"}
+
+
+def gp_days(df, t):
+    """The trading day of each bar. For futures it starts at 6 pm New York the evening before."""
+    if not t.endswith("=F"):
+        return [d.date() for d in df.index]
+    ix = df.index.tz_convert("America/New_York") if df.index.tz is not None else df.index
+    return [fut_day(d) for d in ix]
+
+
+def gp_bars(t, period, iv):
+    """Bars for 1D and 5D: (all of them with the stretch before the picture, the ones to draw). The picture is the last trading day, or the last five."""
+    def first(df):
+        days = gp_days(df, t)
+        return days.index(sorted(set(days))[-(1 if period == "1D" else 5):][0])
+
+    def load():
+        df = yft(t).history(period=GP_FETCH[(period, iv)], interval=iv, auto_adjust=False).rename(columns=str.lower)
+        df = df[["open", "high", "low", "close", "volume"]].dropna(subset=["close"])
+        return df.iloc[max(0, first(df) - GP_WARM):] if len(df) else df
+    df = cached(("gpbars", t, period, iv), 60, load)
+    if df.empty:
+        raise ValueError(f"No price data for {t}")
+    return df, df.iloc[first(df):]
+
+
+def gp_base(t, period, df, full=None):
+    """What the change over 1D, 5D and this year is measured from: the last close before the first bar. The other periods start at their first close."""
+    if period in ("1D", "5D", "YTD"):
+        try:
+            c = (_naive_index(full if full is not None else daily(t, 5)[0])["close"]).dropna()
+            c = c[c.index < pd.Timestamp(gp_days(df.iloc[:1], t)[0] if period in INTRA else _naive_index(df.iloc[:1]).index[0])]
+            if len(c):
+                return float(c.iloc[-1])
+        except Exception:
+            pass
+    return float(df["close"].iloc[0])
+
+
 GP_PERIODS = ["1D", "5D", "1M", "3M", "6M", "YTD", "1Y", "2Y", "5Y", "10Y", "MAX"]
 
 
@@ -1316,8 +1357,10 @@ def gp(t="", a="", period="", view="CANDLE", add="", vs="", ind="", **kw):
         period = "1Y"
     view = (view or "CANDLE").upper()
     src = "yfinance"
-    sma50 = sma200 = r = None
-    if period in DAILY_DAYS:
+    sma50 = sma200 = r = full = None
+    if period in INTRA:
+        bdf, df = gp_bars(t, period, INTRA[period][1])
+    elif period in DAILY_DAYS:
         full, src = daily(t, 5)
         sma50, sma200, r = full["close"].rolling(50).mean(), full["close"].rolling(200).mean(), rsi(full["close"])
         if period == "YTD":
@@ -1325,7 +1368,7 @@ def gp(t="", a="", period="", view="CANDLE", add="", vs="", ind="", **kw):
         else:
             df = full.tail(DAILY_DAYS[period])
     else:
-        p, i = INTRA.get(period) or LONG[period]
+        p, i = LONG[period]
         df = cached(("hist", t, p, i), 60, lambda: yft(t).history(period=p, interval=i, auto_adjust=False).rename(columns=str.lower))
         df = df.dropna(subset=["close"])
         if df.empty:
@@ -1333,7 +1376,14 @@ def gp(t="", a="", period="", view="CANDLE", add="", vs="", ind="", **kw):
     intra = period in INTRA
     x = [d.strftime("%Y-%m-%d %H:%M") if intra else d.strftime("%Y-%m-%d") for d in df.index]
     c = df["close"]
-    last, first = float(c.iloc[-1]), float(c.iloc[0])
+    last, base, live = float(c.iloc[-1]), gp_base(t, period, df, full), False
+    chg = (last / base - 1) * 100 if base else None
+    if period == "1D" and (t.endswith(("=F", "-USD", "=X")) or market_open()):  # while it trades: the very number next to the price above
+        try:
+            q = quote(t)
+            chg, live = (q["chg"], True) if q.get("chg") is not None else (chg, False)
+        except Exception:
+            pass
     upbar = (df["close"] >= df["open"]).tolist()
     traces = []
     if view == "CANDLE":
@@ -1343,7 +1393,8 @@ def gp(t="", a="", period="", view="CANDLE", add="", vs="", ind="", **kw):
         traces.append({"type": "scatter", "x": x, "y": c.tolist(), "line": {"color": AMBER, "width": 2}, "name": t})
     notes_gp, shapes_gp, panes = [], [], []
     has_full = period in DAILY_DAYS
-    bdf = full if has_full else df  # indicators use the longer daily history so a 3-month chart still gets a real 200-day average
+    if not intra:
+        bdf = full if has_full else df  # indicators use the longer daily history so a 3-month chart still gets a real 200-day average
     bc = bdf["close"]
     on = lambda s_: s_.reindex(df.index)
     ci = 0
@@ -1366,9 +1417,9 @@ def gp(t="", a="", period="", view="CANDLE", add="", vs="", ind="", **kw):
         elif code == "VWAP":
             tp = (df["high"] + df["low"] + df["close"]) / 3
             if intra:
-                day = pd.Series([d.date() for d in df.index], index=df.index)
+                day = pd.Series(gp_days(df, t), index=df.index)
                 pv, vv = (tp * df["volume"]).groupby(day).cumsum(), df["volume"].groupby(day).cumsum()
-                nm = "VWAP (resets daily)"
+                nm = "VWAP (from 6 pm New York)" if t.endswith("=F") else "VWAP (resets daily)"
             else:
                 pv, vv = (tp * df["volume"]).cumsum(), df["volume"].cumsum()
                 nm = f"VWAP since {x[0]}"
@@ -1408,18 +1459,23 @@ def gp(t="", a="", period="", view="CANDLE", add="", vs="", ind="", **kw):
             notes_gp.append(f"The E markers show {len(shown)} earnings reports in this window." if shown else "No earnings reports in this window. ETFs, indexes and futures do not report earnings.")
     if vs and vs != t:
         try:
-            if period in DAILY_DAYS:
-                o = _naive_index(daily(vs, 5)[0])["close"]
-                o = o.reindex(_naive_index(df).index).ffill()
+            if period in INTRA:
+                vdf = gp_bars(vs, period, INTRA[period][1])[1]
+                o, vb = vdf["close"].reindex(df.index).ffill(), gp_base(vs, period, vdf)
+            elif period in DAILY_DAYS:
+                vf = daily(vs, 5)[0]
+                o = _naive_index(vf)["close"].reindex(_naive_index(df).index).ffill()
+                vb = gp_base(vs, period, df, vf) if period == "YTD" else None
             else:
-                p2, i2 = INTRA.get(period) or LONG[period]
+                p2, i2 = LONG[period]
                 o = cached(("hist", vs, p2, i2), 60, lambda: yft(vs).history(period=p2, interval=i2, auto_adjust=False).rename(columns=str.lower))["close"]
-                o = o.reindex(df.index).ffill()
+                o, vb = o.reindex(df.index).ffill(), None
             o0 = o.dropna()
             if not o0.empty:
-                rb = (o / float(o0.iloc[0]) * first).round(2)
+                vb = vb or float(o0.iloc[0])
+                rb = (o / vb * base).round(2)
                 traces.append({"type": "scatter", "x": x, "y": rb.tolist(), "line": {"color": "#c586ff", "width": 1.5, "dash": "dash"}, "name": f"{vs} (scaled to {t})"})
-                notes_gp.append(f"{vs} is scaled to start at the same price as {t}, so the gap between the lines is the out- or under-performance. {vs} {period}: {(float(o0.iloc[-1]) / float(o0.iloc[0]) - 1) * 100:+.1f}% vs {t} {(last / first - 1) * 100:+.1f}%.")
+                notes_gp.append(f"{vs} is scaled to start at the same price as {t}, so the gap between the lines is the out- or under-performance. {vs} {period}: {(float(o0.iloc[-1]) / vb - 1) * 100:+.1f}% vs {t} {(last / base - 1) * 100:+.1f}%.")
         except Exception:
             notes_gp.append(f"Could not load {vs} to compare.")
     if any(c_ == "VOL" for c_, _ in items):
@@ -1448,7 +1504,7 @@ def gp(t="", a="", period="", view="CANDLE", add="", vs="", ind="", **kw):
         lay["xaxis"]["rangebreaks"] = [{"bounds": ["sat", "mon"]}] if not t.endswith("-USD") else []
     if shapes_gp:
         lay["shapes"] += shapes_gp
-    k = [kpi(f"{t} last", last), kpi(f"{period} change", (last / first - 1) * 100 if first else None, "spct2"),
+    k = [kpi(f"{t} last", last), kpi(f"{period} change", chg, "spct2"),
          kpi(f"{period} high", float(df["high"].max())), kpi(f"{period} low", float(df["low"].min()))]
     if sma50 is not None:
         s50, s200, rv = num(sma50.iloc[-1]), num(sma200.iloc[-1]), num(r.iloc[-1])
@@ -1458,7 +1514,7 @@ def gp(t="", a="", period="", view="CANDLE", add="", vs="", ind="", **kw):
             k.append(kpi("vs 200d avg", (last / s200 - 1) * 100, "spct1"))
         if rv is not None:
             k.append(kpi("RSI 14", rv, "num1"))
-    return {"title": f"{t} GP", "sub": "", "ctx": t, "kpis": k, "kpis_after": True,
+    return {"title": f"{t} GP", "sub": "", "ctx": t, "kpis": k, "kpis_after": True, "chg": chg, "chg_live": live,
             "tabs": [{"param": "period", "options": GP_PERIODS, "current": period},
                      {"param": "view", "options": ["CANDLE", "LINE", "LOG"], "current": view}],
             "ind": {"current": gp_ind_text(items), "items": [{"code": c_, "n": n_, "name": GP_IND_MAP[c_][1]} for c_, n_ in items],
@@ -2426,15 +2482,15 @@ def hds(t="", a="", **kw):
 @fn("omon", "Options chain, implied vol smile, put/call ratios", "AAPL OMON")
 def omon(t="", a="", exp="", **kw):
     t = T(t)
+    t = OPT_ALIAS.get(t, t)
     tk = yft(t)
     exps = cached(("exps", t), 3600, lambda: list(tk.options or []))
     if not exps:
         raise ValueError(f"No listed options for {t}")
-    ar = args(a)
+    ar, now = args(a), et_now()
     exp = exp or next((e for e in exps if ar and e == ar[0]), None)
     if exp not in exps:
-        today = dt.date.today()
-        exp = next((e for e in exps if (dt.date.fromisoformat(e) - today).days >= 20), exps[0])
+        exp = next((e for e in exps if opt_close(e) > now), exps[-1])
 
     def load():
         ch = tk.option_chain(exp)
@@ -2442,6 +2498,18 @@ def omon(t="", a="", exp="", **kw):
     calls, puts = cached(("chain", t, exp), 300, load)
     spot = metrics(t)["price"] or float(daily(t)[0]["close"].iloc[-1])
     keep = ["strike", "bid", "ask", "lastPrice", "volume", "openInterest", "impliedVolatility"]
+    side = lambda c_, p_: [[exp, 0, s_] + [num(x) or 0.0 for x in r_] for s_, d_ in (("C", c_), ("P", p_)) for r_ in d_[["strike", "openInterest", "volume", "impliedVolatility", "lastPrice", "bid", "ask"]].itertuples(index=False)]
+    rows_, at, state = side(calls, puts), max((int(pd.to_datetime(d_["lastTradeDate"], utc=True).max().timestamp()) for d_ in (calls, puts) if "lastTradeDate" in d_ and len(d_) and d_["lastTradeDate"].notna().any()), default=0), "ok"
+    if opt_quoted(rows_, spot):
+        at = opt_asof(at)
+    else:  # no quotes right now: the last chain from trading hours, when it has this expiry
+        old = opt_saved(t)
+        mine = [r_ for r_ in (old or {}).get("rows", []) if r_[0] == exp]
+        if mine:
+            rows_, at, spot, state = mine, old["at"], old["spot"], "saved"
+            calls, puts = (pd.DataFrame([[r_[3], r_[8], r_[9], r_[7], r_[5], r_[4], r_[6]] for r_ in mine if r_[2] == s_], columns=keep) for s_ in "CP")
+        else:
+            state = "rough"
     c = calls[keep].rename(columns={k_: "c_" + k_ for k_ in keep if k_ != "strike"})
     p = puts[keep].rename(columns={k_: "p_" + k_ for k_ in keep if k_ != "strike"})
     m = pd.merge(c, p, on="strike", how="outer").sort_values("strike")
@@ -2459,10 +2527,14 @@ def omon(t="", a="", exp="", **kw):
     cv, pv = calls["volume"].sum(), puts["volume"].sum()
     arow = near[near["strike"] == atm]
     aiv = np.nanmean([arow["c_impliedVolatility"].iloc[0], arow["p_impliedVolatility"].iloc[0]]) if len(arow) else None
-    days = (dt.date.fromisoformat(exp) - dt.date.today()).days
-    move = spot * (aiv / 100) * math.sqrt(max(days, 1) / 365) if aiv else None
-    k = [kpi("Spot", spot), kpi("Expiry", exp, "text"), kpi("Days", days, "num0"), kpi("ATM IV", aiv, "pct1"),
-         kpi("Implied move ±", move), kpi("Put/Call OI", poi / coi if coi else None), kpi("Put/Call volume", pv / cv if cv else None)]
+    days = (dt.date.fromisoformat(exp) - now.date()).days
+    move, over = opt_sd(rows_, spot, exp), opt_close(exp) <= now
+    k = [kpi("Spot", spot), kpi("Expires", day_text(exp), "text"), kpi("Days", days, "num0"), kpi("ATM IV", None if state == "rough" else aiv, "pct1"),
+         kpi("Expected move by then \u00b1", None if over else move), kpi("Put/Call OI", poi / coi if coi else None), kpi("Put/Call volume", pv / cv if cv else None)]
+    notes = [opt_when({"at": at, "state": state}) + (" These options have stopped trading." if over else "")]
+    if move and not over:
+        notes.append(f"The options that expire {day_text(exp)} price a move of about \u00b1{move / spot * 100:.1f}% by then: the price stays inside it about two times in three.")
+    tabs_ = opt_buttons(exps, exp, now)
     x = near["strike"].tolist()
     smile = chart([{"type": "scatter", "x": x, "y": near["c_impliedVolatility"].tolist(), "name": "Calls IV", "line": {"color": UP}},
                    {"type": "scatter", "x": x, "y": near["p_impliedVolatility"].tolist(), "name": "Puts IV", "line": {"color": DN}}],
@@ -2474,9 +2546,9 @@ def omon(t="", a="", exp="", **kw):
     cols = [("c_bid", "C bid", "num2"), ("c_ask", "C ask", "num2"), ("c_volume", "C vol", "num0"), ("c_openInterest", "C OI", "num0"),
             ("c_impliedVolatility", "C IV%", "num1"), ("strike", "STRIKE", "num2"), ("p_impliedVolatility", "P IV%", "num1"),
             ("p_openInterest", "P OI", "num0"), ("p_volume", "P vol", "num0"), ("p_bid", "P bid", "num2"), ("p_ask", "P ask", "num2")]
-    return {"title": f"{t} OMON", "sub": "options monitor", "ctx": t, "kpis": k, "tabs": [{"param": "exp", "options": exps[:12], "current": exp}],
+    return {"title": f"{t} OMON", "sub": "options monitor", "ctx": t, "when": notes[0], "kpis": k, "kpis_after": False, "notes": notes, "tabs": [{"param": "exp", "options": tabs_, "current": exp, "labels": {e: day_text(e) for e in tabs_}}],
             "blocks": [grid(smile, oi), table(rows, cols, "Chain, strikes within 20% of spot")],
-            "source": "Yahoo Finance via yfinance, delayed. Implied move = spot x ATM IV x sqrt(days/365)."}
+            "source": "Yahoo Finance via yfinance, delayed. Expected move: from the price of the call plus the put nearest to the stock price."}
 
 
 # ------------------------------------------------------------------ SCR: screens
@@ -3711,34 +3783,252 @@ def version(**kw):
 OPT_ALIAS = {"SPX": "^SPX", "NDX": "^NDX", "RUT": "^RUT", "VIX": "^VIX", "NQ": "^NDX", "ES": "^SPX", "NQ=F": "^NDX", "ES=F": "^SPX", "^GSPC": "^SPX"}
 
 
-def opt_chain(t, max_exp=6, max_days=45):
-    """Rows for the nearest expiries: [exp, days, 'C'|'P', strike, oi, volume, iv, last]. Cached 15 minutes."""
+OPT_DAYS = 45           # how far ahead gamma, walls and flow look
+OPT_KEEP = 4 * 86400    # a chain saved during trading is good for a long weekend, no longer
+_OPTPRUNE = {"at": 0.0}
+
+
+def opt_close(e):
+    """When the options of this expiry stop trading, New York time."""
+    return dt.datetime.combine(dt.date.fromisoformat(e), dt.time(13 if e in PAPER_EARLY else 16), tzinfo=et_now().tzinfo)
+
+
+def opt_years(e, now=None):
+    """Time left in years, by the minute, never less than a quarter of an hour."""
+    return max((opt_close(e) - (now or et_now())).total_seconds(), 900) / (365 * 86400)
+
+
+def opt_weeks(exps):
+    """The last expiry of each week: Friday, or Thursday when Friday is a holiday."""
+    out = {}
+    for e in sorted(exps):
+        out[dt.date.fromisoformat(e).isocalendar()[:2]] = e
+    return list(out.values())
+
+
+def opt_pick(every, now=None):
+    """Which expiries to read: the next five and the end of every week up to 45 days, at most 11 requests. What stopped trading is left out."""
+    now = now or et_now()
+    alive, end = [e for e in sorted(every) if opt_close(e) > now], (now.date() + dt.timedelta(days=OPT_DAYS)).isoformat()
+    return sorted({e for e in alive[:5] + opt_weeks(alive) if e <= end})[:11] or alive[:2]
+
+
+def opt_buttons(exps, cur, now=None):
+    """The expiries to choose from: the next eight, the end of every week for 60 days, then the monthly ones."""
+    now = now or et_now()
+    alive, end = [e for e in sorted(exps) if opt_close(e) > now], (now.date() + dt.timedelta(days=60)).isoformat()
+    monthly = [e for e in alive if options_day(int(e[:4]), int(e[5:7])).isoformat() == e]
+    return sorted(set(alive[:8] + [e for e in opt_weeks(alive) if e <= end] + monthly[:14]) | {cur})
+
+
+def opt_rows(t, e):
+    """One expiry from Yahoo: rows [expiry, days, 'C'|'P', strike, oi, volume, iv, last, bid, ask], and when an option last traded (unix time or None)."""
+    ch, days, out, at = yft(t).option_chain(e), max((dt.date.fromisoformat(e) - et_now().date()).days, 0), [], 0
+    for side, df in (("C", ch.calls), ("P", ch.puts)):
+        col = lambda k_: df[k_] if k_ in df else [None] * len(df)
+        for k_, oi, vol, iv, last, bid, ask in zip(df["strike"], col("openInterest"), col("volume"), col("impliedVolatility"), col("lastPrice"), col("bid"), col("ask")):
+            r = [num(oi) or 0.0, num(vol) or 0.0, num(iv) or 0.0, num(last) or 0.0, num(bid) or 0.0, num(ask) or 0.0]
+            if num(k_) and any(r[i] for i in (0, 1, 4, 5)):
+                out.append([e, days, side, num(k_)] + r)
+        if "lastTradeDate" in df and len(df):
+            m = pd.to_datetime(df["lastTradeDate"], utc=True).max()
+            at = max(at, 0 if pd.isna(m) else int(m.timestamp()))
+    return out, at or None
+
+
+def opt_quoted(rows, spot):
+    """Do most options near the price have a bid and an ask? Before the open and at night Yahoo often has none, and fills in volatilities that mean nothing."""
+    first = sorted({r[0] for r in rows})[:2]
+    near = [r for r in rows if r[0] in first and abs(r[3] / spot - 1) <= 0.05] or sorted((r for r in rows if r[0] in first), key=lambda r: abs(r[3] - spot))[:8]
+    return bool(near) and sum(1 for r in near if r[8] > 0 and r[9] > 0) * 2 >= len(near)
+
+
+def opt_asof(at, now=None):
+    """When quotes that exist are from: at the latest trade, but while stocks trade not more than 15 minutes ago, else at least the last close."""
+    now = now or et_now()
+    if market_open(now):
+        t0 = now - dt.timedelta(minutes=15)
+        since = dt.datetime.combine(now.date(), dt.time(9, 30), tzinfo=now.tzinfo)
+        return max(at or 0, int(t0.timestamp())) if t0 >= since or not at else at
+    d = now.date()
+    while not _trading_day(d) or opt_close(d.isoformat()) > now:
+        d -= dt.timedelta(days=1)
+    return max(at or 0, int(opt_close(d.isoformat()).timestamp()))
+
+
+def _opt_file(t):
+    return DATA / "chains" / (re.sub(r"[^A-Z0-9]", "_", t.upper()) + ".json.gz")
+
+
+def opt_save(t, ch):
+    """Keep the last chain from trading hours: small, one file per stock, old ones go."""
+    import gzip
+    f, now = _opt_file(t), time.time()
+    try:
+        if f.exists() and now - f.stat().st_mtime < 600:
+            return
+        f.parent.mkdir(parents=True, exist_ok=True)
+        tmp = f.with_name(f"{f.name}.{os.getpid()}.tmp")
+        tmp.write_bytes(gzip.compress(json.dumps({"saved": now, **ch}, separators=(",", ":")).encode(), 6))
+        os.replace(tmp, f)
+        if now - _OPTPRUNE["at"] > 3600:
+            _OPTPRUNE["at"] = now
+            for x in f.parent.iterdir():
+                if now - x.stat().st_mtime > OPT_KEEP:
+                    x.unlink(missing_ok=True)
+    except OSError as e:
+        loop_log("save option chain", e)
+
+
+def opt_saved(t):
+    import gzip
+    try:
+        d = json.loads(gzip.decompress(_opt_file(t).read_bytes()))
+        return d if time.time() - d["saved"] < OPT_KEEP and opt_live(d["rows"]) else None
+    except Exception:
+        return None
+
+
+def opt_load(t):
+    """The option chain every option page works from: {rows, at: when it is from, spot: the price it goes with, state}. Kept 15 minutes, shared by everybody.
+    state: ok, saved (no quotes right now, so the last chain from trading hours) or rough (no quotes and none saved)."""
     def load():
-        from concurrent.futures import ThreadPoolExecutor
-        tk = yft(t)
-        today = dt.date.today()
-        every = list(tk.options or [])
-        exps = [e for e in every if 0 <= (dt.date.fromisoformat(e) - today).days <= max_days][:max_exp] or every[:2]
+        exps = opt_pick(list(yft(t).options or []))
         if not exps:
             raise ValueError(f"No listed options found for {t}.")
 
         def one(e):
             try:
-                ch = yft(t).option_chain(e)
+                return opt_rows(t, e)
             except Exception:
-                return []
-            days = max((dt.date.fromisoformat(e) - today).days, 0)
-            out = []
-            for side, df in (("C", ch.calls), ("P", ch.puts)):
-                for k_, oi, vol, iv, last in zip(df["strike"], df["openInterest"], df["volume"], df["impliedVolatility"], df["lastPrice"]):
-                    out.append([e, days, side, num(k_), num(oi) or 0.0, num(vol) or 0.0, num(iv) or 0.0, num(last) or 0.0])
-            return out
-        with ThreadPoolExecutor(3) as ex:
-            rows = [r for lst in ex.map(one, exps) for r in lst]
+                return [], None
+        got = pmap(one, exps, 3)
+        rows, at, spot = [r for g in got for r in g[0]], max((g[1] or 0 for g in got), default=0), opt_spot(t)
         if not rows:
             raise ValueError(f"Yahoo did not return option data for {t} right now. Try again in a minute.")
-        return rows
-    return cached(("optchain", t, max_exp, max_days), 900, load)
+        if not opt_quoted(rows, spot):
+            old = opt_saved(t)
+            return {**{k_: old[k_] for k_ in ("rows", "at", "spot")}, "state": "saved"} if old else {"rows": rows, "at": at or None, "spot": spot, "state": "rough"}
+        for r in rows:
+            if not (r[8] > 0 and r[9] > 0):
+                r[6] = 0.0  # a volatility without a price behind it
+        ch = {"rows": rows, "at": opt_asof(at), "spot": spot}
+        if market_open():
+            opt_save(t, ch)
+        return {**ch, "state": "ok"}
+    return cached(("optchain3", t), 900, load)
+
+
+def opt_live(rows, now=None):
+    """The rows whose options still trade, with the days left as of today."""
+    now, out = now or et_now(), []
+    days = {e: (dt.date.fromisoformat(e) - now.date()).days for e in {r[0] for r in rows} if opt_close(e) > now}
+    for r in rows:
+        if r[0] in days:
+            out.append(r if r[1] == days[r[0]] else [r[0], days[r[0]]] + r[2:])
+    return out
+
+
+def opt_chain(t):
+    """Rows of the option chain that still trade: [expiry, days, 'C'|'P', strike, oi, volume, iv, last, bid, ask]."""
+    rows = opt_live(opt_load(t)["rows"])
+    if not rows:
+        raise ValueError(f"Yahoo did not return option data for {t} right now. Try again in a minute.")
+    return rows
+
+
+def opt_when(ch):
+    """From when the option prices on a page are, in one or two sentences."""
+    d = dt.datetime.fromtimestamp(ch["at"], et_now().tzinfo) if ch.get("at") else None
+    when = f"Option prices from {d:%a, %b} {d.day}, {d.hour % 12 or 12}:{d:%M} {'AM' if d.hour < 12 else 'PM'} New York." if d else "Yahoo does not say from when these option prices are."
+    if ch["state"] == "saved":
+        return when + " There are no quotes right now, so this is the last chain from trading hours."
+    if ch["state"] == "rough":
+        return when + " Yahoo has no bid and ask prices right now, so everything here is a rough guess until trading starts."
+    return when
+
+
+def opt_day_word(ch):
+    """The day the volume on a page is from: Today, or Tuesday."""
+    d = dt.datetime.fromtimestamp(ch["at"], et_now().tzinfo).date() if ch.get("at") else None
+    return "The last trading day" if d is None else "Today" if d == et_now().date() else f"{d:%A}"
+
+
+def day_text(e):
+    d = dt.date.fromisoformat(e)
+    return f"{d:%a, %b} {d.day}" + (f", {d.year}" if (d - et_now().date()).days > 300 else "")
+
+
+# ---- one expected move for the whole site: what the call plus the put nearest to the price cost
+def opt_sessions(day, now=None):
+    """Trading sessions left until the close of that day, today's by the part that is left."""
+    now = now or et_now()
+    n, d = 0.0, now.date()
+    while d <= day:
+        if _trading_day(d):
+            a_, b_ = dt.datetime.combine(d, dt.time(9, 30), tzinfo=now.tzinfo), opt_close(d.isoformat())
+            n += 1.0 if now <= a_ else max(0.0, (b_ - now) / (b_ - a_))
+        d += dt.timedelta(days=1)
+    return n
+
+
+def straddle_sd(cost, off):
+    """How far the price usually ends up (one standard deviation, two times in three) when a call plus a put cost this much and their strike is `off` away
+    from the price. With the strike right at the price it is 1.25 times the cost."""
+    if cost <= abs(off) * 1.0001:
+        return None  # nothing in it but what it is worth already
+    lo, hi = 0.0, cost * 1.3
+    for _ in range(50):
+        s_ = (lo + hi) / 2
+        x = off / s_
+        if s_ * (2 * math.exp(-x * x / 2) / math.sqrt(2 * math.pi) + x * math.erf(x / math.sqrt(2))) < cost:
+            lo = s_
+        else:
+            hi = s_
+    return (lo + hi) / 2
+
+
+def opt_sd(rows, spot, e):
+    """The move priced until expiry e, in the stock's own points, from the strikes just below and above the price. None without prices."""
+    px, sd = {}, {}
+    for r in rows:
+        if r[0] == e:
+            v = (r[8] + r[9]) / 2 if r[8] > 0 and r[9] > 0 else r[7]
+            if v > 0:
+                px.setdefault(r[3], {})[r[2]] = v
+    ks = [k_ for k_, v in px.items() if len(v) == 2 and abs(k_ / spot - 1) < 0.1]
+    lo, hi = max((k_ for k_ in ks if k_ <= spot), default=None), min((k_ for k_ in ks if k_ >= spot), default=None)
+    for k_ in {lo, hi} - {None}:
+        sd[k_] = straddle_sd(px[k_]["C"] + px[k_]["P"], spot - k_)
+    a_, b_ = sd.get(lo), sd.get(hi)
+    if not a_ or not b_:
+        return a_ or b_
+    return a_ if lo == hi else (a_ * (hi - spot) + b_ * (spot - lo)) / (hi - lo)   # the nearer strike counts more
+
+
+def opt_day(now=None):
+    """The day a one-day move is about: today until the close, then the next trading day."""
+    now = now or et_now()
+    d = now.date()
+    if _trading_day(d) and opt_close(d.isoformat()) > now:
+        return d
+    d += dt.timedelta(days=1)
+    while not _trading_day(d):
+        d += dt.timedelta(days=1)
+    return d
+
+
+def opt_move(ch, day=None, n=1.0, now=None):
+    """The move options are pricing for n trading sessions that end at the close of `day` (default: one whole day): {pct, day, exp}, or None.
+    Taken from the first expiry on or after that day that has at least a quarter of a session left, scaled by the square root of the sessions."""
+    now = now or et_now()
+    day = day or opt_day(now)
+    for e in sorted({r[0] for r in ch["rows"] if r[0] >= day.isoformat()}):
+        left = opt_sessions(dt.date.fromisoformat(e), now)
+        sd = opt_sd(ch["rows"], ch["spot"], e) if left >= 0.25 else None
+        if sd:
+            return {"pct": sd * math.sqrt(n / left) / ch["spot"] * 100, "day": day.isoformat(), "exp": e}
+    return None
 
 
 def opt_spot(t):
@@ -3761,10 +4051,10 @@ def bs_gamma(S, K, T_, iv, r=0.045):
     return np.where(ok_, g, 0.0)
 
 
-def gex_calc(rows, spot):
-    a_ = np.array([[r[1], 1.0 if r[2] == "C" else -1.0, r[3], r[4], r[6]] for r in rows if r[3]], dtype=float)
-    days, sign, K, oi, iv = a_.T
-    T_ = np.maximum(days, 0.5) / 365.0
+def gex_calc(rows, spot, now=None):
+    left = {e: opt_years(e, now) for e in {r[0] for r in rows}}
+    a_ = np.array([[left[r[0]], 1.0 if r[2] == "C" else -1.0, r[3], r[4], r[6]] for r in rows if r[3]], dtype=float)
+    T_, sign, K, oi, iv = a_.T
     gex = sign * bs_gamma(spot, K, T_, iv) * oi * 100 * spot * spot * 0.01   # $ of dealer hedging per 1% move, calls +, puts -
     by = {}
     for k_, g_, sg in zip(K, gex, sign):
@@ -3785,7 +4075,7 @@ def gex_calc(rows, spot):
 def gex(t="", a="", **kw):
     t = T(t)
     t = OPT_ALIAS.get(t, t)
-    rows = opt_chain(t)
+    ch, rows = opt_load(t), opt_chain(t)
     spot = opt_spot(t)
     total, by, flip, grid, prof = gex_calc(rows, spot)
     near = {k_: v for k_, v in by.items() if 0.88 * spot <= k_ <= 1.12 * spot} or by
@@ -3808,21 +4098,15 @@ def gex(t="", a="", **kw):
                "Net gamma at other price levels (where it crosses zero is the flip)")
     top = sorted(near.items(), key=lambda kv: abs(kv[1][0]) + abs(kv[1][1]), reverse=True)[:12]
     trows = [{"k": k_, "c": v[0], "p": v[1], "net": v[0] + v[1], "dist": (k_ / spot - 1) * 100} for k_, v in sorted(top)]
-    imp = None
-    try:
-        e_ = next(e for e in exps if (dt.date.fromisoformat(e) - dt.date.today()).days >= 1)
-        ch = [r for r in rows if r[0] == e_]
-        k0 = min({r[3] for r in ch}, key=lambda x: abs(x - spot))
-        c_, p_ = (next((r[7] for r in ch if r[2] == s_ and r[3] == k0), 0) for s_ in "CP")
-        if c_ and p_:
-            imp = {"exp": e_, "pct": (c_ + p_) / spot * 100}
-    except Exception:
-        pass
+    imp = opt_move(ch)
     regime = ("Positive gamma: dealers tend to sell rallies and buy dips, which usually dampens moves." if total > 0 else
               "Negative gamma: dealers tend to sell into drops and buy into rallies, which can amplify moves.")
-    notes = [regime + (f" The flip is near {flip:,.2f}." if flip else ""),
-             "Assumes dealers are long calls and short puts (the standard convention). Open interest updates once a day, so this is a map of positioning, not a live signal."]
-    return {"title": f"{t} GEX", "sub": "gamma exposure", "ctx": t, "imp": imp, "kpis": k, "kpis_after": True, "notes": notes, "next": [f"{t} FLOW", f"{t} OMON"],
+    when = f"{opt_when(ch)} Counts the options that expire by {day_text(exps[-1])}."
+    notes = [when, regime + (f" The flip is near {flip:,.2f}." if flip else ""),
+             "Assumes dealers bought the calls and sold the puts. Nobody outside can check that. Open interest updates once a day, so this is a map of positioning, not a live signal."]
+    if imp:
+        notes.append(f"Expected move on {day_text(imp['day'])}: about \u00b1{imp['pct']:.1f}%, two days in three. From what the options that expire {day_text(imp['exp'])} cost.")
+    return {"title": f"{t} GEX", "sub": "gamma exposure", "ctx": t, "imp": imp, "when": when, "kpis": k, "kpis_after": True, "notes": notes, "next": [f"{t} FLOW", f"{t} OMON"],
             "blocks": [c1, c2, table(trows, [("k", "Strike", "num2"), ("dist", "From spot", "spct1"), ("c", "Call gamma $", "big"), ("p", "Put gamma $", "big"), ("net", "Net $", "big")], title="Biggest strikes")],
             "source": f"Our calculation from Yahoo option chains (open interest and implied vol), expiries {exps[0]} to {exps[-1]}. Black-Scholes gamma, 4.5% rate. Not advice."}
 
@@ -3864,8 +4148,9 @@ def finra_short(t, days=20):
 def flow(t="", a="", **kw):
     t = T(t)
     t = OPT_ALIAS.get(t, t)
-    rows = opt_chain(t)
-    spot = opt_spot(t)
+    chd = opt_load(t)
+    rows, spot, day = opt_live(chd["rows"]) or chd["rows"], chd["spot"], opt_day_word(chd)
+    today = day == "Today"
     cv = sum(r[5] for r in rows if r[2] == "C")
     pv = sum(r[5] for r in rows if r[2] == "P")
     co = sum(r[4] for r in rows if r[2] == "C")
@@ -3873,7 +4158,7 @@ def flow(t="", a="", **kw):
     cprem = sum(r[5] * r[7] * 100 for r in rows if r[2] == "C")
     pprem = sum(r[5] * r[7] * 100 for r in rows if r[2] == "P")
     un = []
-    for e, days, side, k_, oi, vol, iv, last in rows:
+    for e, days, side, k_, oi, vol, iv, last, *_ in rows:
         if vol >= 500 and vol > 1.5 * max(oi, 1) and last > 0:
             un.append({"exp": e, "side": "Call" if side == "C" else "Put", "k": k_, "dist": (k_ / spot - 1) * 100, "vol": vol, "oi": oi, "ratio": vol / max(oi, 1), "prem": vol * last * 100, "iv": iv * 100})
     un = sorted(un, key=lambda r: r["prem"], reverse=True)[:25]
@@ -3881,9 +4166,9 @@ def flow(t="", a="", **kw):
          kpi("Call premium traded", cprem, "big"), kpi("Put premium traded", pprem, "big")]
     blocks = [table(un, [("exp", "Expiry", "date"), ("side", "Type", "text"), ("k", "Strike", "num2"), ("dist", "From spot", "spct1"), ("vol", "Volume", "num0"), ("oi", "Open interest", "num0"),
                          ("ratio", "Vol / OI", "num1"), ("prem", "Premium $", "big"), ("iv", "IV %", "num1")], title="Unusual options activity (volume well above open interest)")
-              if un else {"type": "text", "title": "Unusual options activity", "text": "Nothing unusual today: no contract has traded well above its open interest."}]
+              if un else {"type": "text", "title": "Unusual options activity", "text": f"Nothing unusual{' today' if today else ''}: no contract {'has traded' if today else 'traded'} well above its open interest."}]
     bys = {}
-    for e, days, side, k_, oi, vol, iv, last in rows:
+    for e, days, side, k_, oi, vol, *_ in rows:
         if 0.85 * spot <= k_ <= 1.15 * spot:
             d = bys.setdefault(k_, [0.0, 0.0])
             d[0 if side == "C" else 1] += vol
@@ -3892,9 +4177,10 @@ def flow(t="", a="", **kw):
         blocks.append(chart([{"type": "bar", "x": ks, "y": [bys[x][0] for x in ks], "name": "Call volume", "marker": {"color": UP}},
                              {"type": "bar", "x": ks, "y": [-bys[x][1] for x in ks], "name": "Put volume", "marker": {"color": DN}}],
                             {"barmode": "relative", "showlegend": True, "legend": {"orientation": "h", "y": 1.12}, "xaxis": {"title": "Strike"},
-                             "shapes": [{"type": "line", "x0": spot, "x1": spot, "yref": "paper", "y0": 0, "y1": 1, "line": {"color": WHITE, "width": 1, "dash": "dot"}}]}, 280, "Today's option volume by strike"))
-    notes = ["Volume above open interest means new positions were opened today. It does not say whether they were bought or sold, or whether they are a bet or a hedge."]
-    src = "Options: Yahoo chains via yfinance, nearest expiries."
+                             "shapes": [{"type": "line", "x0": spot, "x1": spot, "yref": "paper", "y0": 0, "y1": 1, "line": {"color": WHITE, "width": 1, "dash": "dot"}}]}, 280, f"{day}'s option volume by strike"))
+    notes = [opt_when(chd) + ("" if today else f" The volume is {day[0].lower() + day[1:] if day.startswith('The') else day}'s."),
+             f"Volume above open interest means new positions were opened {'today' if today else 'that day'}. It does not say whether they were bought or sold, or whether they are a bet or a hedge."]
+    src = f"Options: Yahoo chains via yfinance, expiries to {day_text(max(r[0] for r in rows))}."
     if not t.startswith("^"):
         try:
             sv = finra_short(t)
@@ -3908,7 +4194,7 @@ def flow(t="", a="", **kw):
             notes.append("Short volume is not short interest: market makers short constantly to fill buy orders, so 40 to 50% is normal. Watch for changes from a stock's own average.")
             src += " Short volume: FINRA daily short sale volume files (off-exchange trades)."
     notes.append("This is not a live tape. Real order flow (footprint, delta, depth) needs a paid exchange feed.")
-    return {"title": f"{t} FLOW", "sub": "options and short-sale flow", "ctx": t, "kpis": k, "notes": notes, "next": [f"{t} GEX", f"{t} OMON"], "blocks": blocks, "source": src + " Delayed data. Not advice."}
+    return {"title": f"{t} FLOW", "sub": "options and short-sale flow", "ctx": t, "when": notes[0], "kpis": k, "notes": notes, "next": [f"{t} GEX", f"{t} OMON"], "blocks": blocks, "source": src + " Delayed data. Not advice."}
 
 
 # ------------------------------------------------------------------ CAL: what is coming up (earnings for my stocks, Fed, data releases, auctions)
@@ -4269,8 +4555,8 @@ def cal_events(days=60):
     while dt.date(y, m, 1) <= end_:
         big = m % 3 == 0
         add(options_day(y, m).isoformat(), "4:00 PM", "Big options expiration day" if big else "Monthly options expire", "Options", 2 if big else 1, "", s="Big options day" if big else "Options expire",
-            x="Stock options, index options and index futures all expire at once. Often the busiest day of the quarter." if big
-            else "The month's stock options expire. Trading is often heavier into the close.")
+            x="Index futures and monthly index options end at the 9:30 open, stock options at 4:00 PM. Often the busiest day of the quarter." if big
+            else "The month's stock options end at 4:00 PM, monthly index options at the 9:30 open. Trading is often heavier into the close.")
         y, m = (y + 1, 1) if m == 12 else (y, m + 1)
     hm = lambda e: (e.get("ts") or {"Before open": 1, "After close": 9e12}.get(e.get("tm"), 5e12 if e["k"] == "Earnings" else 0))
     ev.sort(key=lambda e: (e["d"], hm(e), -e["i"], e["w"]))
@@ -4320,6 +4606,33 @@ def _naive_index(df):
     return df
 
 
+def earn_move(t, day, late):
+    """What options price for the report itself, in % up or down on average, and a sentence about it.
+    The first expiry after the report also holds every ordinary day until then. What such a day costs comes from the last expiry before the report,
+    and is taken off. Without an expiry before it the two cannot be told apart, so there is a sentence but no number."""
+    now = et_now()
+    exps = [e for e in cached(("exps", t), 3600, lambda: list(yft(t).options or [])) if opt_close(e) > now]
+    after = next((e for e in exps if (e > day if late else e >= day)), None)
+    before = next((e for e in reversed(exps) if (e <= day if late else e < day)), None)
+    if not after:
+        return None, "The next earnings date is too far out for listed options to price it yet." if exps else ""
+    ch = opt_load(t)
+    spot, have = ch["spot"], {r[0] for r in ch["rows"]}
+    rows = ch["rows"] + [r for e in (after, before) if e and e not in have for r in cached(("optexp", t, e), 900, lambda e=e: opt_rows(t, e))[0]]
+    n1, sd1 = opt_sessions(dt.date.fromisoformat(after), now), opt_sd(rows, spot, after)
+    if not sd1:
+        return None, ""
+    n0 = opt_sessions(dt.date.fromisoformat(before), now) if before else 0
+    sd0 = opt_sd(rows, spot, before) if n0 >= 0.25 else None
+    if not sd0:
+        return None, (f"Options that expire {day_text(after)} price a move of about \u00b1{sd1 * 0.8 / spot * 100:.1f}% until then, the report and the days around it together."
+                      if n1 <= 3 else f"No options expire shortly before the report, so its share of the price is not known yet. The first ones after it expire {day_text(after)}.")
+    v = math.sqrt(max(0.0, sd1 ** 2 - sd0 ** 2 / n0 * max(0.0, n1 - 1))) * 0.8 / spot * 100   # 0.8: from two times in three to the average size
+    if v < 0.05:
+        return None, "Options do not price anything extra for the report yet."
+    return v, f"Options price about \u00b1{v:.1f}% for the report itself (from the ones that expire {day_text(after)}, less the ordinary days before)."
+
+
 @fn("ern", "Earnings: past earnings-day moves, beats and misses, and the move options are pricing", "AAPL ERN")
 def ern(t="", a="", **kw):
     t = T(t)
@@ -4350,38 +4663,24 @@ def ern(t="", a="", **kw):
     implied, note_imp = None, ""
     if nxt:
         try:
-            away = (dt.date.fromisoformat(nxt) - dt.date.today()).days
-            ch = opt_chain(t) if away <= 30 else opt_chain(t, max_exp=12, max_days=min(away + 9, 75))
-            spot = opt_spot(t)
-            exps = sorted({r[0] for r in ch if r[0] >= nxt})
-            if exps:
-                e_ = exps[0]
-                ks = sorted({r[3] for r in ch if r[0] == e_}, key=lambda k_: abs(k_ - spot))
-                if ks:
-                    c_ = next((r[7] for r in ch if r[0] == e_ and r[2] == "C" and r[3] == ks[0]), 0)
-                    p_ = next((r[7] for r in ch if r[0] == e_ and r[2] == "P" and r[3] == ks[0]), 0)
-                    if c_ and p_:
-                        implied = (c_ + p_) / spot * 100
-                        note_imp = f"Options expiring {e_} price a move of about {implied:.1f}% either way through earnings."
-            else:
-                note_imp = "The next earnings date is too far out for listed options to price it yet."
-        except Exception:
-            pass
+            implied, note_imp = earn_move(t, nxt, bool(nx and nx["when"] == "after close"))
+        except Exception as e:
+            loop_log(f"earnings move {t}", e)
     beats = [r for r in rows if r["res"]]
-    k = [kpi("Next earnings", nxt, "date"), kpi("Move options are pricing", implied, "pct1"), kpi("Average past move", float(np.mean(np.abs(moves))) if moves else None, "pct1"),
+    k = [kpi("Next earnings", nxt, "date"), kpi("Options price for the report \u00b1", implied, "pct1"), kpi("Average past move", float(np.mean(np.abs(moves))) if moves else None, "pct1"),
          kpi("Biggest past move", max(moves, key=abs) if moves else None, "spct1"), kpi("Last reaction", moves[0] if moves else None, "spct1"),
          kpi("Beat rate", len([r for r in beats if r["res"] == "Beat"]) / len(beats) * 100 if beats else None, "pct1")]
     cr = rows[::-1]
     c = chart([{"type": "bar", "x": [r["date"] for r in cr], "y": [r["move"] for r in cr], "marker": {"color": [UP if r["move"] >= 0 else DN for r in cr]}, "name": "Move %"}],
               {"yaxis": {"ticksuffix": "%"}, "xaxis": {"type": "category"}}, 260, "Stock move on each earnings day")
     notes = [note_imp] if note_imp else []
-    if implied and moves:
+    if implied is not None and moves:
         avg = float(np.mean(np.abs(moves)))
-        notes.append(f"Past reports moved the stock {avg:.1f}% on average, so options are pricing {'more' if implied > avg else 'less'} than usual.")
-    return {"title": f"{t} ERN", "sub": "earnings", "ctx": t, "nx": nx, "imp": implied, "kpis": k, "kpis_after": True, "notes": notes, "next": [f"{t} EE", f"{t} OMON"],
+        notes.append(f"Past reports moved the stock {avg:.1f}% on average, so options are pricing {'about the same as' if abs(implied / avg - 1) < 0.1 else 'more than' if implied > avg else 'less than'} usual.")
+    return {"title": f"{t} ERN", "sub": "earnings", "ctx": t, "nx": nx, "imp": implied, "imp_text": note_imp, "kpis": k, "kpis_after": True, "notes": notes, "next": [f"{t} EE", f"{t} OMON"],
             "blocks": [c, table(rows, [("date", "Report date", "date"), ("when", "Timing", "text"), ("est", "Expected EPS", "num2"), ("act", "Actual EPS", "num2"), ("sur", "Surprise %", "spct1"),
                                        ("res", "", "text"), ("move", "Stock move", "spct1")])],
-            "source": "Earnings dates and EPS: Yahoo Finance via yfinance. Moves: close before the report to the first close after. Implied move: at-the-money call plus put price."}
+            "source": "Earnings dates and EPS: Yahoo Finance via yfinance. Moves: close before the report to the first close after. What options price for the report: the call plus put price of the first expiry after it, less the ordinary days, which come from the last expiry before it."}
 
 
 # ------------------------------------------------------------------ VOL: implied vs realized volatility, term structure, skew
@@ -4389,7 +4688,7 @@ def ern(t="", a="", **kw):
 def vol(t="", a="", **kw):
     t = T(t)
     t = OPT_ALIAS.get(t, t)
-    ahead(("chain", t), lambda: opt_chain(t))
+    ahead(("chain", t), lambda: opt_load(t))
     px = _naive_index(daily(t, 2)[0])["close"].dropna()
     lr = np.log(px / px.shift(1)).dropna()
     rv = lambda n_: float(lr.iloc[-n_:].std() * math.sqrt(252) * 100) if len(lr) >= n_ else None
@@ -4399,8 +4698,9 @@ def vol(t="", a="", **kw):
     k = [kpi("Realized vol, 20 days", rv(20), "pct1"), kpi("Realized vol, 60 days", rv(60), "pct1"), kpi("Realized vol vs its past year", pctl, "num0")]
     blocks, notes = [], []
     try:
-        ch = opt_chain(t)
-        spot = opt_spot(t)
+        chd = opt_load(t)
+        ch, spot, mv = opt_live(chd["rows"]), chd["spot"], opt_move(chd)
+        notes.append(opt_when(chd))
         term = []
         for e_ in sorted({r[0] for r in ch}):
             sub = [r for r in ch if r[0] == e_ and r[6] > 0.01]
@@ -4418,7 +4718,9 @@ def vol(t="", a="", **kw):
             skew = (pu[6] - ca[6]) * 100 if pu and ca else None
             r20 = rv(20)
             k = [kpi(f"Implied vol, ~{near['days']}d", near["iv"], "pct1"), kpi("Implied minus realized", near["iv"] - r20 if r20 else None, "snum1"), kpi("Skew (5% put minus 5% call)", skew, "snum1"),
-                 kpi("1-day move implied", near["iv"] / math.sqrt(252), "pct2")] + k
+                 kpi("Expected move, one day \u00b1", mv["pct"] if mv else None, "pct1")] + k
+            if mv:
+                notes.append(f"The expected move is for {day_text(mv['day'])}, from what the options that expire {day_text(mv['exp'])} cost: the price stays inside it about two days in three.")
             blocks.append(chart([{"type": "scatter", "mode": "lines+markers", "x": [x["exp"] for x in term], "y": [x["iv"] for x in term], "line": {"color": AMBER, "width": 2}, "name": "At-the-money IV"}],
                                 {"yaxis": {"ticksuffix": "%"}, "xaxis": {"type": "category"}}, 240, "Implied volatility by expiry"))
             if r20:
@@ -4496,7 +4798,11 @@ def corr(t="", a="", period="", tickers="", **kw):
 # ------------------------------------------------------------------ RISK: futures position size
 FUT_SPECS = {"NQ": ("E-mini Nasdaq 100", 20, 0.25), "MNQ": ("Micro Nasdaq 100", 2, 0.25), "ES": ("E-mini S&P 500", 50, 0.25), "MES": ("Micro S&P 500", 5, 0.25),
              "YM": ("E-mini Dow", 5, 1), "MYM": ("Micro Dow", 0.5, 1), "RTY": ("E-mini Russell 2000", 50, 0.1), "M2K": ("Micro Russell 2000", 5, 0.1),
-             "CL": ("Crude oil", 1000, 0.01), "MCL": ("Micro crude oil", 100, 0.01), "GC": ("Gold", 100, 0.1), "MGC": ("Micro gold", 10, 0.1)}
+             "CL": ("Crude oil", 1000, 0.01), "MCL": ("Micro crude oil", 100, 0.01), "NG": ("Natural gas", 10000, 0.001), "GC": ("Gold", 100, 0.1), "MGC": ("Micro gold", 10, 0.1),
+             "SI": ("Silver", 5000, 0.005), "SIL": ("Micro silver", 1000, 0.005), "HG": ("Copper", 25000, 0.0005), "ZN": ("10-year Treasury note", 1000, 1 / 64),
+             "ZB": ("30-year Treasury bond", 1000, 1 / 32), "6E": ("Euro", 125000, 0.00005)}
+FUT_MICRO = {"NQ": "MNQ", "ES": "MES", "YM": "MYM", "RTY": "M2K", "CL": "MCL", "GC": "MGC", "SI": "SIL"}
+FUT_INDEX = ("NQ", "MNQ", "ES", "MES", "YM", "MYM", "RTY", "M2K")
 
 
 ROT_ETFS = [("XLK", "Technology"), ("XLC", "Communication"), ("XLY", "Consumer discretionary"), ("XLF", "Financials"), ("XLI", "Industrials"),
@@ -5038,28 +5344,37 @@ def world(t="", a="", topic="", **kw):
 @fn("risk", "Position size: how many contracts or shares for the dollars you want to risk", "RISK MNQ 25 200 · RISK AAPL 5 300", ticker=False, group="Calculators")
 def risk(t="", a="", sym="", stop="", dollars="", **kw):
     ar = args(a)
-    sym = (sym or (ar[0] if ar else "") or t or "MNQ").upper()
+    asked = (sym or (ar[0] if ar else "") or t or "MNQ").upper().strip()
+    sym = asked.lstrip("/").removesuffix("=F")
+    m_ = re.fullmatch(r"([A-Z0-9]{2,3})[FGHJKMNQUVXZ]\d{1,2}", sym)  # MNQH27: a contract with its month
+    if m_ and m_.group(1) in FUT_SPECS:
+        sym = m_.group(1)
+    if sym not in FUT_SPECS and (asked != sym or T(asked).endswith("=F")):
+        raise ValueError(f"We do not know this contract: {asked[:12]}. Known: {', '.join(FUT_SPECS)}.")
     stop_ = num(stop) if num(stop) is not None else (num(ar[1]) if len(ar) > 1 else None)
     usd = num(dollars) if num(dollars) is not None else (num(ar[2]) if len(ar) > 2 else None)
     stop_, usd = stop_ or 25.0, usd or 200.0
     if stop_ <= 0 or usd <= 0:
         raise ValueError("Stop distance and dollars at risk must both be above zero.")
-    f_ = form("RISK {sym} {stop} {dollars}", [("sym", "Contract or ticker (NQ, MNQ, ES, MES, CL, GC, or a stock)", sym), ("stop", "Stop distance (points for futures, $ per share for stocks)", f"{stop_:g}"),
+    f_ = form("RISK {sym} {stop} {dollars}", [("sym", "Contract or ticker (NQ, MNQ, ES, CL, GC, or a stock)", sym), ("stop", "Stop distance (points for futures, $ per share for stocks)", f"{stop_:g}"),
                                               ("dollars", "Dollars you are willing to lose", f"{usd:g}")], "Calculate")
     if sym in FUT_SPECS:
         nice, pv, tick = FUT_SPECS[sym]
         per = stop_ * pv
-        n = int(usd // per)
+        n = int(usd / per + 1e-9)
         k = [kpi("Contracts", n, "num0"), kpi("Risk per contract", per, "money"), kpi("Total risk", n * per, "money"), kpi("Point value", pv, "money"), kpi("Tick value", pv * tick, "money")]
-        notes = [f"{nice}: each point is ${pv:g}. A {stop_:g}-point stop risks ${per:,.0f} per contract, so ${usd:,.0f} of risk allows {n} contract{'s' if n != 1 else ''}."]
+        notes = [f"{nice}: each point is ${pv:,g}. A {stop_:g}-point stop risks ${per:,.0f} per contract, so ${usd:,.0f} of risk allows {n} contract{'s' if n != 1 else ''}."]
+        if sym in ("CL", "ES", "NG", "HG", "SI"):
+            notes.append(f"This is the future. There is also a stock called {sym}: its Game plan page sizes shares.")
         if n == 0:
-            micro = {"NQ": "MNQ", "ES": "MES", "YM": "MYM", "RTY": "M2K", "CL": "MCL", "GC": "MGC"}.get(sym)
+            micro = FUT_MICRO.get(sym)
             notes.append(f"One contract already risks more than your limit. " + (f"Try the micro, {micro}." if micro else "Use a tighter stop or a smaller product."))
-        rows = [{"s": k_, "n": v[0], "pv": v[1], "tv": v[1] * v[2], "c": int(usd // (stop_ * v[1])), "go": f"use|RISK {k_} {stop_:g} {usd:g}"} for k_, v in FUT_SPECS.items()]
+        rows = [{"s": k_, "n": v[0], "pv": v[1], "tv": v[1] * v[2], "c": int(usd / (stop_ * v[1]) + 1e-9), "go": f"use|RISK {k_} {stop_:g} {usd:g}"}
+                for k_, v in FUT_SPECS.items() if (k_ in FUT_INDEX if sym in FUT_INDEX else k_ == sym or FUT_MICRO.get(k_) == sym or FUT_MICRO.get(sym) == k_)]
         return {"title": "RISK", "sub": "position size", "kpis": k, "notes": notes,
-                "blocks": [f_, table(rows, [("s", "Symbol", "text"), ("n", "Contract", "text"), ("pv", "$ per point", "num2"), ("tv", "$ per tick", "num2"), ("c", "Contracts at this stop", "num0"), ("go", "", "cmdbtn")], title="Same stop on other contracts")],
+                "blocks": [f_] + ([] if len(rows) < 2 else [table(rows, [("s", "Symbol", "text"), ("n", "Contract", "text"), ("pv", "$ per point", "num2"), ("tv", "$ per tick", "num2"), ("c", "Contracts at this stop", "num0"), ("go", "", "cmdbtn")], title="Same stop on the other index futures" if sym in FUT_INDEX else "Same stop, big and small contract")]),
                 "source": "Standard CME contract specs. Excludes commissions and slippage. Not advice."}
-    n = int(usd // stop_)
+    n = int(usd / stop_ + 1e-9)
     try:
         px = paper_price(sym)
     except Exception:
@@ -6613,6 +6928,14 @@ def market_open(now=None):
 
 def _trading_day(d):
     return d.weekday() < 5 and d.isoformat() not in PAPER_HOLIDAYS
+
+
+def fut_day(t):
+    """The trading day a moment belongs to for futures: it starts at 6 pm New York the evening before. A stock holiday counts to the next day, as at the exchange."""
+    d = (t + dt.timedelta(hours=6)).date()
+    while not _trading_day(d):
+        d += dt.timedelta(days=1)
+    return d
 
 
 def market_session(now=None):
@@ -9526,7 +9849,7 @@ def check_filing_alerts_user():
             falerts_save(cur)
 
 
-# ------------------------------------------------------------------ BOND / OPT: QuantLib
+# ------------------------------------------------------------------ BOND: QuantLib, OPT: plain formula
 @fn("bond", "Bond price, duration, convexity", "BOND coupon% years yield%   e.g. BOND 4 10 4.5", ticker=False, group="Calculators")
 def bond(t="", a="", **kw):
     v = [num(x) for x in args(a)]
@@ -9552,40 +9875,47 @@ def bond(t="", a="", **kw):
     return {"title": f"BOND {coupon:g} {years:g} {ytm:g}", "sub": "fixed-rate bond", "kpis": k, "blocks": [f_, c], "source": "QuantLib, semiannual coupons, Act/Act, face 100"}
 
 
-@fn("opt", "Option price and greeks (Black-Scholes)", "OPT C|P spot strike vol% years [rate%] [div%]   e.g. OPT C 100 100 20 1 5", ticker=False, group="Calculators")
+def bs_price(call, S_, K, T_, iv, r=0.045, q=0.0):
+    """Black-Scholes with dividends: price, delta, gamma, vega (per 1.00 of volatility), theta (per year), rho (per 1.00 of rate). With no time left, what it is worth if used."""
+    w, N_ = 1.0 if call else -1.0, lambda x: 0.5 * (1 + math.erf(x / math.sqrt(2)))
+    if T_ <= 0 or iv <= 0:
+        v = max(w * (S_ * math.exp(-q * max(T_, 0)) - K * math.exp(-r * max(T_, 0))), 0.0)
+        return v, w if v else 0.0, 0.0, 0.0, 0.0, 0.0
+    sq = iv * math.sqrt(T_)
+    d1 = (math.log(S_ / K) + (r - q + iv * iv / 2) * T_) / sq
+    d2, pdf, dq, dr = d1 - sq, math.exp(-d1 * d1 / 2) / math.sqrt(2 * math.pi), math.exp(-q * T_), math.exp(-r * T_)
+    return (w * (S_ * dq * N_(w * d1) - K * dr * N_(w * d2)), w * dq * N_(w * d1), dq * pdf / (S_ * sq), S_ * dq * pdf * math.sqrt(T_),
+            -S_ * dq * pdf * iv / (2 * math.sqrt(T_)) - w * r * K * dr * N_(w * d2) + w * q * S_ * dq * N_(w * d1), w * K * T_ * dr * N_(w * d2))
+
+
+@fn("opt", "Option price and greeks (Black-Scholes)", "OPT C|P spot strike vol% time [rate%] [div%]   time in days (7D) or years (0.5)   e.g. OPT C 100 100 20 7D", ticker=False, group="Calculators")
 def opt(t="", a="", **kw):
     ar = args(a)
-    if len(ar) < 5 or any(num(x) is None for x in ar[1:5]):
-        ar = ["C", "100", "100", "20", "1", "4.5"]
-    v = [num(x) for x in ar[1:]]
-    spot, strike, vol, years = v[:4]
-    rate = v[4] if len(v) > 4 and v[4] is not None else 4.5
-    div = v[5] if len(v) > 5 and v[5] is not None else 0.0
-    import QuantLib as ql
-    today = ql.Date.todaysDate()
-    ql.Settings.instance().evaluationDate = today
-    dc = ql.Actual365Fixed()
-    typ = ql.Option.Call if ar[0].startswith("C") else ql.Option.Put
-
-    def price(s_):
-        S_ = ql.QuoteHandle(ql.SimpleQuote(s_))
-        r = ql.YieldTermStructureHandle(ql.FlatForward(today, rate / 100, dc))
-        q = ql.YieldTermStructureHandle(ql.FlatForward(today, div / 100, dc))
-        vv = ql.BlackVolTermStructureHandle(ql.BlackConstantVol(today, ql.NullCalendar(), vol / 100, dc))
-        o = ql.VanillaOption(ql.PlainVanillaPayoff(typ, strike), ql.EuropeanExercise(today + int(round(years * 365))))
-        o.setPricingEngine(ql.AnalyticEuropeanEngine(ql.BlackScholesMertonProcess(S_, q, r, vv)))
-        return o
-    o = price(spot)
-    xs = [spot * (0.6 + i * 0.02) for i in range(41)]
-    payoff = [max(x - strike, 0) if typ == ql.Option.Call else max(strike - x, 0) for x in xs]
-    c = chart([{"type": "scatter", "x": xs, "y": [price(x).NPV() for x in xs], "name": "Value today", "line": {"color": AMBER, "width": 2}},
+    time_ = lambda x: num(str(x).upper().removesuffix("D"))
+    if len(ar) < 5 or any(num(x) is None for x in ar[1:4]) or time_(ar[4]) is None or num(ar[1]) <= 0 or num(ar[2]) <= 0:
+        ar = ["C", "100", "100", "20", "30D", "4.5"]
+    spot, strike, vol = (num(x) for x in ar[1:4])
+    in_days = str(ar[4]).upper().endswith("D")
+    days = min(36500.0, max(0.0, time_(ar[4]) * (1 if in_days else 365)))
+    more = [num(x) for x in ar[5:]]
+    rate = more[0] if more and more[0] is not None else 4.5
+    div = more[1] if len(more) > 1 and more[1] is not None else 0.0
+    call, years = ar[0].startswith("C"), days / 365
+    price = lambda s_: bs_price(call, s_, strike, years, max(vol, 0) / 100, rate / 100, div / 100)
+    v, delta, gamma, vega, theta, rho = price(spot)
+    # a short option moves in a small range, a long one in a wide one
+    wide = min(0.4, max(0.04, abs(strike / spot - 1) * 1.5, 4 * max(vol, 1) / 100 * math.sqrt(max(years, 1 / 365))))
+    xs = [spot * (1 - wide + i * wide / 30) for i in range(61)]
+    payoff = [max(x - strike if call else strike - x, 0) for x in xs]
+    c = chart([{"type": "scatter", "x": xs, "y": [price(x)[0] for x in xs], "name": "Value today", "line": {"color": AMBER, "width": 2}},
                {"type": "scatter", "x": xs, "y": payoff, "name": "Payoff at expiry", "line": {"color": WHITE, "dash": "dot", "width": 1}}],
-              {"showlegend": True, "legend": {"orientation": "h", "y": 1.15}, "xaxis": {"title": "Spot"}}, 280)
-    k = [kpi("Call" if typ == ql.Option.Call else "Put", o.NPV(), "num4"), kpi("Delta", o.delta(), "num4"), kpi("Gamma", o.gamma(), "num4"),
-         kpi("Vega per 1 vol pt", o.vega() / 100, "num4"), kpi("Theta per day", o.theta() / 365, "num4"), kpi("Rho per 1%", o.rho() / 100, "num4")]
-    f_ = form("OPT {kind} {spot} {strike} {vol} {years} {rate}", [("kind", "C = call, P = put", ar[0][0]), ("spot", "Stock price", f"{spot:g}"), ("strike", "Strike", f"{strike:g}"),
-                                                                  ("vol", "Volatility %", f"{vol:g}"), ("years", "Years to expiry", f"{years:g}"), ("rate", "Interest rate %", f"{rate:g}")], "Calculate")
-    return {"title": "OPT " + " ".join(ar), "sub": "European option", "kpis": k, "blocks": [f_, c], "source": f"QuantLib Black-Scholes-Merton, rate {rate:g}%, dividend yield {div:g}%"}
+              {"showlegend": True, "legend": {"orientation": "h", "y": 1.15}, "xaxis": {"title": "Stock price"}}, 280)
+    k = [kpi("Call" if call else "Put", v, "num4"), kpi("Delta", delta, "num4"), kpi("Gamma", gamma, "num4"),
+         kpi("Vega per 1 vol pt", vega / 100, "num4"), kpi("Theta per day", theta / 365, "num4"), kpi("Rho per 1%", rho / 100, "num4")]
+    f_ = form("OPT {kind} {spot} {strike} {vol} {days}D {rate}", [("kind", "C = call, P = put", ar[0][0]), ("spot", "Stock price", f"{spot:g}"), ("strike", "Strike", f"{strike:g}"),
+                                                                 ("vol", "Volatility %", f"{vol:g}"), ("days", "Days to expiry", f"{round(days, 2):g}"), ("rate", "Interest rate %", f"{rate:g}")], "Calculate")
+    notes = ["No time left: this is what the option is worth if it is used now."] if days <= 0 else ["Parts of a day work too: 0.1 is about two and a half hours."] if days < 3 else []
+    return {"title": "OPT " + " ".join(ar), "sub": "European option", "kpis": k, "notes": notes, "blocks": [f_, c], "source": f"Black-Scholes-Merton, rate {rate:g}%, dividend yield {div:g}%"}
 
 
 # ------------------------------------------------------------------ ALRT: price alerts through ntfy
@@ -9874,13 +10204,13 @@ def warm_pages():
 
 # The tabs of one stock: what each one keeps, and for how long that copy is good enough to skip the work
 STOCK_TABS = (("ern", ("erndates",), 86400), ("fa", ("fa3",), 86400), ("ee", ("ee",), 86400), ("hds", ("hds",), 2 * 86400), ("ins", ("ins",), 86400), ("rv", ("peers2",), 5 * 86400),
-              ("gex", ("optchain",), 3600), ("txt", ("txt",), 20 * 3600), ("diff", ("diff10k2",), 6 * 86400))
+              ("gex", ("optchain3",), 3600), ("txt", ("txt",), 20 * 3600), ("diff", ("diff10k2",), 6 * 86400))
 SEC_TABS = ("txt", "diff")  # whole annual reports: up to 15 seconds of reading each, so only for stocks whose news or filings somebody opens
 
 
 def _tab_key(tab, t):
     return {"ern": ("erndates", t), "fa": ("fa3", t, "IS", "ANNUAL", "SEC" if has_identity() else "YAHOO"), "ee": ("ee", t), "hds": ("hds", t), "ins": ("ins", t), "rv": ("peers2", t),
-            "gex": ("optchain", t, 6, 45), "txt": ("txt", t), "diff": ("diff10k2", t)}[tab]
+            "gex": ("optchain3", t), "txt": ("txt", t), "diff": ("diff10k2", t)}[tab]
 
 
 def _tab_ready(tab, t, good):
@@ -10497,6 +10827,9 @@ def check_alerts_once():
             S.USER.reset(tok)
 
 
+ALRT_LATE = {"=F": " Futures prices here are 10 to 15 minutes late."}
+
+
 def _check_alerts_user():
     px = {}
     for t_ in {al["ticker"] for al in load_alerts() if al.get("active")}:  # prices first, outside the lock
@@ -10514,7 +10847,7 @@ def _check_alerts_user():
             al["last"], al["checked"], changed = p, dt.datetime.now().isoformat(timespec="seconds"), True
             if (p >= al["level"]) if al["op"] == "above" else (p <= al["level"]):
                 try:
-                    notify(f"{al['ticker']} {al['op']} {al['level']:g}", f"{al['ticker']} is at {p:.2f}, {al['op']} your level {al['level']:g}.")
+                    notify(f"{al['ticker']} {al['op']} {al['level']:g}", f"{al['ticker']} is at {p:.2f}, {al['op']} your level {al['level']:g}." + ALRT_LATE.get(al["ticker"][-2:], ""))
                     al["active"], al["triggered"] = False, al["checked"]
                 except Exception as e:
                     al["error"] = str(e)[:120]
@@ -10559,7 +10892,7 @@ def alrt(t="", a="", **kw):
                 raise ValueError("You can watch up to 25 price levels. Remove one with ALRT DEL number.")
             al.append({"ticker": t, "op": op, "level": level, "active": True, "last": p, "created": dt.datetime.now().isoformat(timespec="seconds")})
             save_alerts(al)
-        msg.append(f"Watching {t} for a move {op} {level:g} (now {p:.2f}).")
+        msg.append(f"Watching {t} for a move {op} {level:g} (now {p:.2f})." + ALRT_LATE.get(t[-2:], ""))
     rows = [{"i": i + 1, "ticker": x["ticker"], "op": x["op"], "level": x["level"], "last": x.get("last"),
              "dist": (x["level"] / x["last"] - 1) * 100 if x.get("last") else None,
              "status": "watching" if x.get("active") else "triggered " + str(x.get("triggered", ""))[:16].replace("T", " "), "del": f"remove|ALRT DEL {i + 1}"} for i, x in enumerate(load_alerts())]
@@ -10632,7 +10965,8 @@ def alrt_all(t="", a="", **kw):
     rows = [{"t": k_, "since": v.get("added", ""), "del": f"remove|ALRT FDEL {k_}"} for k_, v in sorted(d.items())]
     out["title"], out["sub"] = "ALRT", "alerts"
     out["notes"] = extra + out.get("notes", [])
-    out["blocks"] = [{"type": "text", "title": "Price alerts", "text": "Get a push when a price crosses your level."}] + out.get("blocks", []) + [
+    out["blocks"] = [{"type": "text", "title": "Price alerts", "text": "Get a push when a price crosses your level. Stocks and funds: from 9:30 to 4:00 New York only. Futures prices are 10 to 15 minutes late. "
+                                                                         "We look once a minute, so a quick touch in between can be missed."}] + out.get("blocks", []) + [
         {"type": "text", "title": "Filing alerts", "text": "Get a push when a company files something new with the SEC: earnings, announcements, insider trades, offerings."},
         form("{ticker} ALRT FILINGS", [("ticker", "Ticker", tk if ar and ar[0] == "FILINGS" else "")], "Watch filings"),
         table(rows, [("t", "Ticker", "cmd"), ("since", "Watching since", "date"), ("del", "", "cmdbtn")]) if rows else {"type": "text", "text": "No filing alerts yet."}]
