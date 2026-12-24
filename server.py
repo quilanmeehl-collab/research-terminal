@@ -168,7 +168,10 @@ def signed_in(uid, name, v=0, device=""):
         pass
     prof.setdefault("first_seen", dt.datetime.now().isoformat(timespec="seconds"))
     prof.update({"name": name, "last_login": dt.datetime.now().isoformat(timespec="seconds")})
-    f.write_text(json.dumps(prof), encoding="utf-8")
+    try:
+        F.wjson(f, prof)
+    except OSError as e:  # a full disk is no reason to keep somebody out
+        F.loop_log("profile", e)
     r = RedirectResponse("/", status_code=303)
     if device:
         r.set_cookie(DEVICE, device, max_age=365 * 86400, path="/auth/", httponly=True, samesite="lax", secure=PUBLIC_URL.startswith("https"))
@@ -376,7 +379,7 @@ function rtIn(){try{localStorage.setItem('rt_in','1')}catch(e){}}</script>
 
 
 @app.get("/login")
-def login(request: Request, e: str = "", reset: str = "", deleted: str = ""):
+async def login(request: Request, e: str = "", reset: str = "", deleted: str = ""):
     if not HOSTED or (OPEN_LOGIN and not DEV_LOGIN) or (read_session(request) and not reset):
         return RedirectResponse("/", status_code=303)
     body = ""
@@ -419,6 +422,9 @@ class _AccLock:
             fcntl.flock(self.f, fcntl.LOCK_EX)
         except ImportError:  # Windows personal install: one process, the thread lock is enough
             self.f = None
+        except BaseException:  # no file handle left, for example. Give the lock back, or nobody ever signs in here again
+            self.t.release()
+            raise
         return self
 
     def __exit__(self, *a):
@@ -493,8 +499,12 @@ def _sess_versions():
     return _SV["map"]
 
 
-def _save_accounts(a):
+def _save_accounts(a, fewer=1):
+    """fewer: how many accounts may be missing compared with the file. One can be deleted at a time, admin.py says so when it is more."""
     ACCOUNTS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    if len(_accounts()) - len(a) > fewer:
+        F.loop_log("accounts file", RuntimeError(f"refused to save {len(a)} accounts over {len(_accounts())}"))
+        raise AccountsDown()
     _keep_copy()
     _write_accounts(ACCOUNTS_FILE, a)
     _SV["mtime"] = None
@@ -999,14 +1009,22 @@ async def prefs_set(request: Request):
         d = await request.json()
     except Exception:
         d = {}
-    cur = {}
+
+    def save():
+        tok = S.USER.set(_session_uid(request))
+        try:
+            with F.ulock("prefs"):
+                cur = F.own_read(f, {})
+                cur.update({k: str(v)[:PREF_LONG.get(k, 40)] for k, v in (d or {}).items() if k in PREF_KEYS and len(str(v)) <= PREF_LONG.get(k, 1000)})
+                F.wjson(f, cur)
+                return cur
+        finally:
+            S.USER.reset(tok)
     try:
-        cur = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
-    except Exception:
-        pass
-    cur.update({k: str(v)[:PREF_LONG.get(k, 40)] for k, v in (d or {}).items() if k in PREF_KEYS and len(str(v)) <= PREF_LONG.get(k, 1000)})
-    f.write_text(json.dumps(cur), encoding="utf-8")
-    return cur
+        return await run_in_threadpool(save)
+    except (OSError, RuntimeError) as e:
+        F.loop_log("settings", e)
+        return JSONResponse({"error": "Your settings could not be saved right now. Try again in a few minutes."}, status_code=503)
 
 
 @app.get("/api/export")
@@ -1233,7 +1251,8 @@ def _came_before(number):
 
 
 def dispatch(name, params, user=None):
-    tok = S.USER.set(user)
+    tok, me = S.USER.set(user), threading.get_ident()
+    F.RUNNING[me] = False
     try:
         number = params.pop("_once", None)
         try:
@@ -1244,7 +1263,12 @@ def dispatch(name, params, user=None):
             return {"error": "ValueError: The connection dropped, so this arrived twice. It was only taken once. Check before you try again.", "lost": 1}
         return _dispatch(name, params)
     finally:
+        F.RUNNING.pop(me, None)
         S.USER.reset(tok)
+
+
+# Errors that a source can cause, among those that are written in plain words for the reader
+NO_ANSWER = re.compile(r"^(No (price|listed|option|data|quarterly|annual)|Nothing found|Could not get a price|Yahoo |The source|The SEC data|The CFTC|Many pages|SEC data)")
 
 
 def _dispatch(name, params):
@@ -1290,7 +1314,7 @@ def _dispatch(name, params):
         if isinstance(out, dict) and box.get("t"):
             out["_asof"] = int(box["t"])
             if box.get("stale"):
-                out["_stale"] = True
+                out["_stale"], out["_down"] = True, F.down_words(name)
         if isinstance(out, dict) and box.get("old"):
             out["_old"] = 1  # a newer copy is on its way: the page asks once more
         return out
@@ -1300,6 +1324,9 @@ def _dispatch(name, params):
         except Exception:
             pass
         if HOSTED:
+            down = F.down_words(name) if not isinstance(e, (ValueError, RuntimeError)) or NO_ANSWER.match(str(e)) else ""
+            if down:
+                return {"error": f"RuntimeError: {down} This page needs it. It comes back by itself, try again in a few minutes.", "_down": down}
             if isinstance(e, (ValueError, RuntimeError)):
                 return {"error": f"{type(e).__name__}: {str(e)[:400]}"}
             return {"error": "RuntimeError: This page could not load its data just now. The source may be busy. Tap Refresh in a minute. If it keeps happening, tell us with /support."}
@@ -1345,6 +1372,18 @@ async def _direct_ask(request):
     return sess, {k: v for k, v in d.items() if v is not None}
 
 
+_PAGES = []
+
+
+async def _in_page_thread(f):
+    """Pages have 80 threads of their own (RT_THREADS). Opening the site, signing in and settings use others, so they answer at once even when
+    every page is waiting for a slow source."""
+    import anyio.to_thread
+    if not _PAGES:
+        _PAGES.append(anyio.CapacityLimiter(int(os.environ.get("RT_THREADS", "80") or 80)))
+    return await anyio.to_thread.run_sync(f, limiter=_PAGES[0])
+
+
 @app.api_route("/api/fn/{name}", methods=["GET", "POST"])
 async def fn(name: str, request: Request):
     if HOSTED and getattr(request.state, "direct", False):
@@ -1374,7 +1413,7 @@ async def fn(name: str, request: Request):
     async with _lane(u_) if u_ else contextlib.nullcontext(True) as room:
         if not room:
             return JSONResponse(SLOW_DOWN)
-        raw, h_ = await run_in_threadpool(lambda: _packed(dispatch(name, params, u_), z_))
+        raw, h_ = await _in_page_thread(lambda: _packed(dispatch(name, params, u_), z_))
     return Response(raw, media_type="application/json", headers={"Cache-Control": "no-store", **h_})
 
 
@@ -1426,6 +1465,7 @@ def _watcher_loop():
     while True:
         try:
             F.check_alerts_once()
+            F.beat()
         except Exception as e:
             try:
                 F.loop_log("watcher", e)
@@ -1480,7 +1520,16 @@ def _run_jobs_process():
         t0 = time.time()
         try:
             p = subprocess.Popen([_sys.executable, str(ROOT / "jobs.py")], cwd=str(ROOT))
-            p.wait()
+            while True:
+                try:
+                    p.wait(20)
+                    break
+                except subprocess.TimeoutExpired:
+                    why = F.jobs_stuck() if time.time() - t0 > F.JOBS_HANG else ""
+                    if why:
+                        F.jobs_kill(why)
+            if time.time() - t0 < 60 and F.jobs_stuck():  # ours could not start because an old one holds the lock, and that one hangs
+                F.jobs_kill(F.jobs_stuck())
         except Exception as e:
             try:
                 F.loop_log("jobs-start", e)
@@ -1612,12 +1661,12 @@ def _d2_send(request, name, kind):
 
 
 @app.get("/d2.js")
-def d2_js(request: Request):
+async def d2_js(request: Request):
     return _d2_send(request, "d2.js", "text/javascript; charset=utf-8")
 
 
 @app.get("/d2.css")
-def d2_css(request: Request):
+async def d2_css(request: Request):
     return _d2_send(request, "d2.css", "text/css; charset=utf-8")
 
 
@@ -1628,14 +1677,14 @@ def _x_files():
 
 
 @app.get("/x/{name}.js")
-def x_js(name: str, request: Request):
+async def x_js(name: str, request: Request):
     if name not in _x_files():
         return Response(status_code=404)
     return _d2_send(request, f"x/{name}.js", "text/javascript; charset=utf-8")
 
 
 @app.get("/inter.woff2")
-def inter_font(request: Request):
+async def inter_font(request: Request):
     return _d2_send(request, "inter.woff2", "font/woff2")
 
 
@@ -1658,7 +1707,7 @@ def _page():
 
 
 @app.get("/")
-def index(request: Request):
+async def index(request: Request):
     p_ = _page()
     raw, gz, tag = p_["raw"], p_["gz"], p_["tag"]
     h = {"ETag": f'"{tag}"', "Vary": "Accept-Encoding"}
@@ -1694,6 +1743,6 @@ if __name__ == "__main__":
     if workers > 1:
         # several processes so the site can use more than one CPU core; each keeps its own cache
         uvicorn.run("server:app", host=host, port=port, log_level="warning", proxy_headers=True, forwarded_allow_ips="127.0.0.1",
-                    workers=workers, backlog=2048, timeout_keep_alive=10)
+                    workers=workers, backlog=2048, timeout_keep_alive=10, timeout_graceful_shutdown=5)
     else:
-        uvicorn.run(app, host=host, port=port, log_level="warning", proxy_headers=True, forwarded_allow_ips="127.0.0.1", backlog=2048)
+        uvicorn.run(app, host=host, port=port, log_level="warning", proxy_headers=True, forwarded_allow_ips="127.0.0.1", backlog=2048, timeout_graceful_shutdown=5)

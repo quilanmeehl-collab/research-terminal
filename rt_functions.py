@@ -102,6 +102,16 @@ def _note_age(t0, ttl, stale=False):
         box["stale"] = True
 
 
+def _note_hit(e, ttl):
+    """The same for a saved copy (when it was fetched, value, and the third thing only when a source did not answer while it was made:
+    when the oldest numbers in it are from)."""
+    old = e[2] if len(e) > 2 else None
+    if old:
+        _note_age(old, 0, stale=True)
+    else:
+        _note_age(e[0], ttl)
+
+
 def _note_old():
     """The answer uses a copy that is being refreshed right now: the page asks again a moment later."""
     box = S.ASOF.get() if hasattr(S, "ASOF") else None
@@ -157,6 +167,44 @@ def _peek(key):
     return hit
 
 
+class Half(Exception):
+    """An answer with nothing in it, or with a part missing. An older whole copy is better than this one. Without one it is used, for keep seconds
+    (None: as long as any other answer)."""
+
+    def __init__(self, val, keep=None):
+        super().__init__("an empty or incomplete answer")
+        self.val, self.keep = val, keep
+
+
+def _blank(v):
+    """Nothing in it: None, an empty text, list or table, or a dict of only such things. A zero is something."""
+    if v is None or (isinstance(v, (str, list, tuple, set)) and not v):
+        return True
+    if isinstance(v, dict):
+        return all(_blank(x) for x in v.values())
+    return bool(getattr(v, "empty", False))
+
+
+def _run(f):
+    """Run a real fetch: (value, when the oldest numbers in it are from if a source did not answer, else None). Raises Half for an empty answer."""
+    if not hasattr(S, "ASOF"):
+        return _solid(f), None
+    outer, box, t0 = S.ASOF.get(), {}, time.time()
+    tok = S.ASOF.set(box)
+    try:
+        val = _solid(f)
+    finally:
+        S.ASOF.reset(tok)
+        if outer is not None and box.get("t"):
+            _note_age(box["t"], 0, stale=bool(box.get("stale")))
+    if _blank(val):
+        failed = src_failed_since(t0)
+        if failed and isinstance(val, dict) and val:  # every part of the page came back empty while a source was failing: that is not "there is none"
+            raise RuntimeError("The source for this page is not answering right now. Try again in a few minutes.")
+        raise Half(val, 60 if failed else None)
+    return val, box.get("t") if box.get("stale") else None
+
+
 def _solid(f):
     """Run a real fetch. Lookups inside it never take old copies, or old numbers would be saved as new ones."""
     v = getattr(S, "FAST", None)
@@ -180,23 +228,25 @@ def _hot_path(key):
 
 
 def _hot_get(key):
-    """(time fetched, value) saved by any worker, or None."""
+    """(time fetched, value, maybe the age of old numbers in it) saved by any worker, or None."""
     if not hosted():
         return None
     try:
         with open(_hot_path(key), "rb") as fh:
-            t0, v = pickle.load(fh)
-        return t0, v
+            return tuple(pickle.load(fh))
     except Exception:
         return None
 
 
-def _hot_put(key, t0, val):
+HOT_BIG = {"storemx"}  # shared although it is big: building it takes far more memory than reading it
+
+
+def _hot_put(key, t0, val, since=None):
     if not hosted() or (isinstance(key, tuple) and key and key[0] in HOT_SKIP):
         return
     try:
-        raw = pickle.dumps((t0, val), protocol=5)
-        if len(raw) > 4_000_000:
+        raw = pickle.dumps((t0, val, since) if since else (t0, val), protocol=5)
+        if len(raw) > (40_000_000 if key[0] in HOT_BIG else 4_000_000):
             return
         HOT.mkdir(parents=True, exist_ok=True)
         p_ = _hot_path(key)
@@ -249,7 +299,7 @@ def _elsewhere(key, since, until, path=None):
             return _hot_get(key)
         try:
             j = json.loads(path.read_text(encoding="utf-8"))
-            return j["t"], j["v"]
+            return j["t"], j["v"], j.get("o")
         except Exception:
             return None
     nap = 0.04
@@ -264,25 +314,29 @@ def _elsewhere(key, since, until, path=None):
         nap = min(0.25, nap * 1.3)
 
 
-def hot_clean(max_age=10 * 86400, keep=30000):
-    """Drop shared copies nobody has refreshed in ten days (runs in the background jobs)."""
-    if not HOT.exists():
+def hot_clean(max_age=10 * 86400, keep=30000, folder=None, most=2_000_000_000):
+    """Drop shared copies nobody has refreshed in ten days, and the oldest ones when there are too many or they take too much room (background jobs)."""
+    folder = folder or HOT
+    if not folder.exists():
         return 0
     now, n, left = time.time(), 0, []
-    for e in os.scandir(HOT):
+    for e in os.scandir(folder):
         try:
-            m = e.stat().st_mtime
-            if now - m > max_age:
+            st = e.stat()
+            if now - st.st_mtime > max_age:
                 os.unlink(e.path)
                 n += 1
             else:
-                left.append((m, e.path))
+                left.append((st.st_mtime, st.st_size, e.path))
         except OSError:
             pass
-    for _m, p_ in sorted(left)[:max(0, len(left) - keep)]:
+    files, size = len(left), sum(x[1] for x in left)
+    for _m, b_, p_ in sorted(left):
+        if files <= keep and size <= most:
+            break
         try:
             os.unlink(p_)
-            n += 1
+            n, files, size = n + 1, files - 1, size - b_
         except OSError:
             pass
     return n
@@ -312,15 +366,142 @@ def _failed(key):
     """The error this lookup gave moments ago, if it did. Without this, everyone waiting for a source that is down would try it
     again one after another, each for the full timeout, until no request could get through at all."""
     x = _FAILED.get(key)
-    if x and time.time() - x[0] < FAIL_REST:
+    if x and time.time() - x[0] < x[2]:
         return x[1]
     return None
 
 
-def _note_failed(key, e):
+def _note_failed(key, e, rest=FAIL_REST):
     if len(_FAILED) > 3000:
         _FAILED.clear()
-    _FAILED[key] = (time.time(), e)
+    _FAILED[key] = (time.time(), e, rest)
+
+
+RUNNING = {}  # thread that works on a page -> is it waiting for a source right now (the web server adds and removes the threads)
+WAITING_MOST = int(os.environ.get("RT_WAITING_MOST", "").strip() or 45)  # of the 80 threads of a worker
+
+
+def crowded():
+    """Are so many pages waiting for sources already that one more would leave no thread for the pages that are ready at once?
+    Never for a page that waits already, and background work does not count and is not held up."""
+    return RUNNING.get(threading.get_ident()) is False and sum(list(RUNNING.values())) >= WAITING_MOST
+
+
+def _wait_on():
+    """This page starts to wait. Gives True when it did not wait before, for _wait_off."""
+    me = threading.get_ident()
+    if RUNNING.get(me) is not False:
+        return False
+    RUNNING[me] = True
+    return True
+
+
+def _wait_off(mine):
+    if mine:
+        RUNNING[threading.get_ident()] = False
+
+
+def _held(f, *a):
+    mine = _wait_on()
+    try:
+        return f(*a)
+    finally:
+        _wait_off(mine)
+
+
+CROWD = "Many pages are waiting for slow sources right now. Try again in a minute."
+
+
+# ---- which sources answer. Every outside request passes one of the two hooks below (requests, and Yahoo's own library in _yf), so the site can say
+# "Yahoo Finance has not answered since 10:42" and the owner sees it on STATS. Shared by all processes in data/sources.json.
+SOURCES = (("yahoo", "Yahoo Finance"), ("sec.gov", "The SEC"), ("treasury", "The US Treasury"), ("stlouisfed", "FRED"), ("newyorkfed", "The New York Fed"), ("federalreserve", "The Federal Reserve"),
+           ("bls.gov", "The BLS"), ("cftc.gov", "The CFTC"), ("finra.org", "FINRA"), ("eia.gov", "The EIA"), ("frankfurter", "Frankfurter"), ("nasdaqtrader", "Nasdaq Trader"), ("polymarket", "Polymarket"),
+           ("gdelt", "GDELT"), ("bsky", "Bluesky"), ("ntfy.sh", "ntfy (phone alerts)"), ("discord", "Discord"))
+_SRC, _SRC_LOCK, _SRC_SEEN = {}, threading.Lock(), {"at": 0.0, "d": {}}
+
+
+def src_note(name, ok, why=""):
+    """One answer (or none) from a source. Written down at most every 15 seconds, or every minute while all is well."""
+    now = time.time()
+    with _SRC_LOCK:
+        x = _SRC.setdefault(name, {"ok": 0.0, "last": 0.0, "wrote": 0.0, "was": None})
+        x["ok" if ok else "last"] = now
+        if now - x["wrote"] < (2 if x["was"] != ok else 60 if ok else 15):
+            return
+        x["wrote"], x["was"] = now, ok
+    if not hosted():  # one person, one process: nothing to tell anybody, and on Windows the lock below may be taken already
+        return
+    try:
+        with glock("sources"):
+            d = _gread("sources.json", {})
+            v = d.setdefault(name, {})
+            if ok:
+                v["ok"] = now
+            else:
+                if v.get("bad", 0) <= v.get("ok", 0):
+                    v["bad"] = now  # the first failure after the last good answer
+                v["last"], v["why"] = now, str(why)[:60]
+            wjson(DATA / "sources.json", d)
+    except Exception:
+        pass
+
+
+def src_failed_since(t0, name=None):
+    """Did a source (or this one) fail this process since then?"""
+    return any(x["last"] >= t0 for n_, x in list(_SRC.items()) if name in (None, n_))
+
+
+def src_all():
+    if time.time() - _SRC_SEEN["at"] > 5:
+        _SRC_SEEN.update(at=time.time(), d=_gread("sources.json", {}))
+    return _SRC_SEEN["d"]
+
+
+def source_down(name="Yahoo Finance"):
+    """Since when it has not answered (unix time), or None. A failure or two is no outage: two minutes without one good answer are."""
+    v, now = src_all().get(name) or {}, time.time()
+    b = v.get("bad", 0)
+    return b if b > v.get("ok", 0) and now - b > 120 and now - v.get("last", 0) < 1800 else None
+
+
+PAGE_SOURCE = {**dict.fromkeys(("cf", "txt", "diff", "own", "funds", "screen", "ibuy", "feed", "srch", "sqz", "ipo"), "The SEC"), **dict.fromkeys(("ycrv", "auc", "tsy"), "The US Treasury"),
+               "cot": "The CFTC", "eco": "FRED", "odds": "Polymarket", "world": "GDELT", "follow": "Bluesky", "fx": "Frankfurter", "energy": "The EIA"}
+
+
+def down_words(page):
+    """The one plain line for members when the source of a page is down, or ""."""
+    name = PAGE_SOURCE.get(page, "Yahoo Finance")
+    t0 = source_down(name)
+    if not t0:
+        return ""
+    from zoneinfo import ZoneInfo
+    a, b = dt.datetime.fromtimestamp(t0, ZoneInfo("America/New_York")), et_now()
+    return f"{name} has not answered since {'' if a.date() == b.date() else a.strftime('%a ')}{a.strftime('%I:%M %p').lstrip('0').lower()} New York time."
+
+
+def _hook_requests():
+    real = requests.Session.send
+    if getattr(real, "rt_src", False):
+        return
+
+    def send(self, request, **kw):
+        host = str(request.url).split("/")[2:3]
+        name = next((n_ for k_, n_ in SOURCES if host and k_ in host[0]), None)
+        try:
+            r_ = real(self, request, **kw)
+        except Exception as e:
+            if name:
+                src_note(name, False, type(e).__name__)
+            raise
+        if name and not (r_.status_code == 403 and "/daily-index/" in str(request.url)):  # how the SEC says that there is no list for that day
+            bad_ = r_.status_code == 429 or r_.status_code >= 500 or (r_.status_code == 403 and name == "The SEC")
+            src_note(name, not bad_, r_.status_code)
+        return r_
+    send.rt_src = True
+    requests.Session.send = send
+
+
+_hook_requests()
 
 
 def cached(key, ttl, f, disk=False, swr=0):
@@ -329,17 +510,20 @@ def cached(key, ttl, f, disk=False, swr=0):
     now = time.time()
     hit = S.CACHE.get(key)
     if hit and now - hit[0] < ttl:
-        _note_age(hit[0], ttl)
+        _note_hit(hit, ttl)
         return hit[1]
     path = DATA / "cache" / (hashlib.sha1(repr(key).encode()).hexdigest() + ".json") if disk else None
     if path is not None and path.exists():
         try:
             j = json.loads(path.read_text(encoding="utf-8"))
+            e = (j["t"], j["v"], j.get("o"))
             if now - j["t"] < ttl:
-                S.CACHE[key] = (j["t"], j["v"])
+                S.CACHE[key] = e
+                if e[2]:
+                    _note_hit(e, ttl)
                 return j["v"]
             if not hit:
-                hit = (j["t"], j["v"])
+                hit = e
         except Exception:
             pass
     elif path is None:
@@ -347,42 +531,59 @@ def cached(key, ttl, f, disk=False, swr=0):
         if h and (not hit or h[0] > hit[0]):
             hit = _mem_put(key, h)
             if now - h[0] < ttl:
-                _note_age(h[0], ttl)
+                _note_hit(h, ttl)
                 return h[1]
     if swr and hit and now - hit[0] < ttl + swr:
         # stale-while-refresh: answer at once with the last copy, fetch the new one in the background
         _refresh_bg(key, f, path, ttl)
         if _fast_on():
             _note_old()
+        if len(hit) > 2 and hit[2]:
+            _note_hit(hit, ttl)
         return hit[1]
     if hit and _fast_ok(hit[0], ttl, key):  # the page said it will ask again, so it can have the last copy right now
         _refresh_bg(key, f, path, ttl)
-        _note_age(hit[0], ttl)
+        _note_hit(hit, ttl)
         _note_old()
         return hit[1]
     usable = lambda o: o is not None and now - o[0] < max(ttl * 30, 6 * 3600)
-    lk = _klock(key)
+    aged = lambda o: (o[2] if len(o) > 2 and o[2] else o[0])
+    if crowded():
+        if usable(hit):
+            _note_age(aged(hit), ttl, stale=True)
+            return hit[1]
+        raise RuntimeError(CROWD)
+    lk, mine = _klock(key), _wait_on()
     if not lk.acquire(timeout=WAIT_OLD if usable(hit) else WAIT_NEW):  # someone else has been downloading this for a while
+        _wait_off(mine)
         hit = S.CACHE.get(key) or hit
         if usable(hit):
-            _note_age(hit[0], ttl, stale=True)
+            _note_age(aged(hit), ttl, stale=True)
             return hit[1]
         raise RuntimeError("The source for this page is slow right now. Try again in a moment.")
     try:
         hit2 = S.CACHE.get(key)
         if hit2 and time.time() - hit2[0] < ttl:  # someone else fetched it while we waited
-            _note_age(hit2[0], ttl)
+            _note_hit(hit2, ttl)
             return hit2[1]
-        err = _failed(key)
+        err, since, keep = _failed(key), None, None
         if err is None:
             if not _claim(key):
                 h = _elsewhere(key, time.time() - ttl, time.time() + 12, path)
                 if h:
                     _mem_put(key, h)
-                    _note_age(h[0], ttl)
+                    _note_hit(h, ttl)
                     return h[1]
             try:
-                val = _solid(f)
+                val, since = _run(f)
+            except Half as e:
+                old = hit2 or hit
+                if usable(old) and not _blank(old[1]):  # what we have is better. Look again in ten minutes, or soon for what changes fast
+                    err = e
+                    _note_failed(key, e, 600 if ttl > 600 else FAIL_REST)
+                    _unclaim(key)
+                else:
+                    val, keep = e.val, e.keep
             except Exception as e:
                 err = e
                 _note_failed(key, e)
@@ -390,15 +591,19 @@ def cached(key, ttl, f, disk=False, swr=0):
         if err is not None:
             old = hit2 or hit
             if usable(old):
-                _note_age(old[0], ttl, stale=True)
+                _note_age(aged(old), ttl, stale=True)
                 return old[1]
+            if isinstance(err, Half):
+                return err.val
             raise err
-        now = _cache_put(key, val, path)
+        now = _cache_put(key, val, path, since, max(0, ttl - keep) if keep is not None else 0)
         _unclaim(key)
-        _note_age(now, ttl)
+        if not since and not _blank(val):  # with since _run has said so already, and nothing has no age
+            _note_age(now, ttl)
         return val
     finally:
         lk.release()
+        _wait_off(mine)
 
 
 def _mem_put(key, entry):
@@ -410,18 +615,36 @@ def _mem_put(key, entry):
     return entry
 
 
-def _cache_put(key, val, path=None):
+BLANK_STAYS_HERE = {"earn", "erndates", "splits", "peers2", "scoreinc2", "etfh", "etfh2"}  # one file per stock: an empty one is not worth a file, or made-up tickers fill the disk
+
+
+def _cache_put(key, val, path=None, since=None, less=0):
+    """since: see _note_hit. less: this many seconds of its life are taken off, for an answer that should be asked again soon."""
     now = time.time()
-    _mem_put(key, (now, val))
+    _mem_put(key, (now - less, val, since) if since else (now - less, val))
     if path is not None:
         try:
+            if key[0] in BLANK_STAYS_HERE and _blank(val):
+                return now
             path.parent.mkdir(parents=True, exist_ok=True)
-            wjson(path, {"t": now, "v": val})
+            wjson(path, {"t": now - less, "v": val, **({"o": since} if since else {})})
         except Exception:
             pass
     else:
-        _hot_put(key, now, val)
+        _hot_put(key, now - less, val, since)
     return now
+
+
+def _saved_copy(key, path):
+    """The newest copy of a lookup from memory, or from disk when it lives there."""
+    h = S.CACHE.get(key)
+    if h or path is None:
+        return h
+    try:
+        j = json.loads(path.read_text(encoding="utf-8"))
+        return j["t"], j["v"], j.get("o")
+    except Exception:
+        return None
 
 
 _REFRESHING = set()
@@ -495,8 +718,14 @@ def _refresh_bg(key, f, path, ttl=0):
             if (h and ttl and time.time() - h[0] < ttl) or _failed(key) or not _claim(key):
                 return
             try:
-                v = f()
-                _cache_put(key, v, path)
+                v, since = _run(f)
+                _cache_put(key, v, path, since)
+            except Half as e:
+                old = _saved_copy(key, path)
+                if old and not _blank(old[1]):
+                    _note_failed(key, e, 600 if ttl > 600 else FAIL_REST)
+                else:
+                    _cache_put(key, e.val, path, None, max(0, ttl - e.keep) if e.keep is not None else 0)
             except Exception as e:
                 _note_failed(key, e)
                 raise
@@ -507,6 +736,21 @@ def _refresh_bg(key, f, path, ttl=0):
 
 import re as _re
 TICKER_RE = _re.compile(r"[A-Z0-9.\-^=&/]{1,20}")
+
+
+def own_read(path, default):
+    """A file that is read, changed and written again. Only a missing file means that there is nothing yet: one that cannot be read is something else,
+    and whoever saved after that would wipe it."""
+    try:
+        v = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
+        if default is not None and type(v) is not type(default):
+            raise ValueError("not what belongs there")
+        return v
+    except FileNotFoundError:
+        return default
+    except Exception as e:
+        loop_log(f"own file {pathlib.Path(path).name}", RuntimeError(type(e).__name__))
+        raise RuntimeError("Your saved data cannot be read right now, so nothing was changed. Try again in a few minutes.") from None
 
 
 def wjson(path, obj, **kw):
@@ -630,7 +874,15 @@ def _yf():
         if not getattr(real, "rt_wait", False):
             def ask(self, *a_, **k_):
                 k_["timeout"] = min(num(k_.get("timeout")) or 30, YAHOO_WAIT)
-                return real(self, *a_, **k_)
+                try:
+                    r_ = real(self, *a_, **k_)
+                except Exception as e:
+                    src_note("Yahoo Finance", False, type(e).__name__)
+                    _note_limit(e)  # noted here, because downloads of many stocks keep a refusal to themselves
+                    raise
+                c_ = num(getattr(r_, "status_code", None)) or 200
+                src_note("Yahoo Finance", c_ != 429 and c_ < 500, int(c_))
+                return r_
             ask.rt_wait = True
             YfData._make_request = ask
     except Exception:
@@ -668,7 +920,15 @@ def info(t):
 
 
 INFO_DAY = {k_: None for k_ in ("postMarketPrice", "preMarketPrice", "regularMarketVolume", "volume", "dayHigh", "dayLow", "regularMarketOpen", "regularMarketDayHigh",
-                                "regularMarketDayLow", "regularMarketPreviousClose", "regularMarketChangePercent", "regularMarketChange")}  # about one day only
+                                "regularMarketDayLow", "regularMarketPreviousClose", "regularMarketChangePercent", "regularMarketChange", "currentPrice", "regularMarketPrice",
+                                "previousClose", "open", "bid", "ask", "regularMarketTime", "postMarketTime", "preMarketTime", "postMarketChange", "postMarketChangePercent",
+                                "preMarketChange", "preMarketChangePercent")}  # about one day only
+
+
+def no_answer(e):
+    """Go on when a stock simply has no such data. Stop when Yahoo refused or did not answer: that is not "there is none"."""
+    if _note_limit(e) or isinstance(e, (TimeoutError, ConnectionError)) or re.search(r"Timeout|Connect|DNS|SSL", type(e).__name__):
+        raise RuntimeError("Yahoo Finance is not answering right now. Try again in a few minutes.") from None
 
 
 def _info_path(t):
@@ -688,6 +948,15 @@ def _info_disk(t, days=10):
 
 
 def _info_load(t):
+    if crowded():
+        d = _info_disk(t)
+        if d:
+            return d
+        raise RuntimeError(CROWD)
+    return _held(_info_take, t)
+
+
+def _info_take(t):
     key = ("info2", t)
     with _klock(key):
         hit = S.CACHE.get(key)
@@ -729,11 +998,7 @@ def _info_fetch(t):
     ttl = 900
     if is_equity and not full(d):
         ttl = 45
-        try:
-            old = json.loads(path.read_text(encoding="utf-8"))
-            d = {**old, **{k: v for k, v in d.items() if v is not None}}
-        except Exception:
-            pass
+        d = {**(_info_disk(t, days=30) or {}), **{k: v for k, v in d.items() if v is not None}}  # never a price of another day, see INFO_DAY
     elif d:
         try:
             wjson(path, d)
@@ -789,7 +1054,7 @@ def daily(t, years=5):
         if df is None or df.empty:
             st = store_daily(t, years)  # Yahoo failed: use our own nightly price store
             if st is not None and not st.empty:
-                _note_age(time.time() - 86400 * 2, 120, stale=True)
+                _note_age(close_ts(st.index[-1]), 120, stale=True)
                 return st, "the terminal's own end-of-day price store (Yahoo was not answering)"
             raise ValueError(f"No price data for {t}")
         return df, src
@@ -801,6 +1066,27 @@ def daily(t, years=5):
             _note_old()
             return st, "the terminal's own end-of-day prices, newer ones are loading"
     return cached(key, 120, load)
+
+
+def close_ts(day):
+    """When US stocks closed on that day (unix time): the moment a daily bar is from. Now, for a day that is still going on."""
+    return min(time.time(), dt.datetime.combine(pd.Timestamp(day).date(), dt.time(16, 0), tzinfo=et_now().tzinfo).timestamp())
+
+
+def known_close(t):
+    """(price, when it is from) of the last price we have without asking anybody, or None."""
+    best = None
+    for key in (("quote", t), ("c1", t, "1y")):
+        h = _peek(key)
+        v = None if not h else num((h[1] or {}).get("last")) if key[0] == "quote" else num(h[1].iloc[-1]) if len(h[1]) else None
+        if v and time.time() - h[0] < 10 * 86400:
+            at = h[2] if len(h) > 2 and h[2] else h[0]
+            if not best or at > best[1]:
+                best = (v, at)
+    st = store_daily(t, 0.3)
+    if st is not None and len(st) and (not best or close_ts(st.index[-1]) > best[1]):
+        best = (float(st["close"].iloc[-1]), close_ts(st.index[-1]))
+    return best
 
 
 def _store_quick(t, years=5, days=6):
@@ -916,12 +1202,17 @@ def store_update(force=False, batch=40, pause=3.0):
         for group, period in (([x for x in chunk if x not in have], "5y"), ([x for x in chunk if x in have], "1mo")):
             if group:
                 get(group, period)
+        if not done and failed >= 3 * batch:  # not one of the first hundred came: Yahoo refuses, more requests only make that last longer
+            break
         time.sleep(pause)
+    good = done >= 0.6 * len(uni)
     again = list(dict.fromkeys(again))[:200]
-    for i in range(0, len(again), batch):
+    for i in range(0, len(again) if good else 0, batch):
         get(again[i:i + batch], "5y", whole=True)
         time.sleep(pause)
-    c.execute("INSERT OR REPLACE INTO meta VALUES ('last_run', ?)", (dt.datetime.now().isoformat(timespec="seconds"),))
+    if good:  # a night in which Yahoo gave next to nothing does not count as done
+        c.execute("INSERT OR REPLACE INTO meta VALUES ('last_run', ?)", (dt.datetime.now().isoformat(timespec="seconds"),))
+    c.execute("INSERT OR REPLACE INTO meta VALUES ('last_try', ?)", (dt.datetime.now().isoformat(timespec="seconds"),))
     c.execute("INSERT OR REPLACE INTO meta VALUES ('last_count', ?)", (f"{done} saved, {failed} failed, {len(again)} reloaded, {len(uni)} in universe",))
     c.commit()
     c.close()
@@ -954,7 +1245,7 @@ def store_jumps(c):
 
 def store_maybe_run():
     """Once each weekday evening after the close (and once right away if the store is empty)."""
-    if _STORE["busy"] or time.time() - _STORE["last_try"] < 1800:
+    if _STORE["busy"] or time.time() - _STORE["last_try"] < (3600 if _STORE.get("bad") else 1800) or yahoo_resting():
         return
     from zoneinfo import ZoneInfo
     now = dt.datetime.now(ZoneInfo("America/New_York"))
@@ -966,17 +1257,28 @@ def store_maybe_run():
         last = ""
     empty = not last
     due = now.weekday() < 5 and (now.hour, now.minute) >= (17, 30) and last[:10] != now.date().isoformat()
-    if not (empty or due):
+    if not (empty or due) or (due and _STORE.get("bad", ("", 0))[0] == now.date().isoformat() and _STORE["bad"][1] >= 3):  # three tries an evening
         return
     _STORE["busy"], _STORE["last_try"] = True, time.time()
 
     def go():
+        ok = False
         try:
-            store_update()
+            done, _failed_n, n_ = store_update()
+            ok = done >= 0.6 * n_
         except Exception as e:
             loop_log("price store", e)
         finally:
             _STORE["busy"] = False
+        day = now.date().isoformat()
+        if ok:
+            _STORE.pop("bad", None)
+            return
+        n_ = (_STORE["bad"][1] if _STORE.get("bad", ("", 0))[0] == day else 0) + 1
+        _STORE["bad"] = (day, n_)
+        loop_log("price store", RuntimeError(f"try {n_} of 3 this evening got too few prices"))
+        if n_ == 3:
+            owner_push("Price store not updated", "Three tries this evening got too few prices from Yahoo. Breadth, unusual volume and setups stay at the day before.")
     threading.Thread(target=go, daemon=True).start()
 
 
@@ -1023,8 +1325,15 @@ def closes(tickers, period="1y"):
     if old:
         _note_old()
         _closes_bg(old, period)
+    if miss and crowded():
+        raise RuntimeError(CROWD)
     if miss:
-        _closes_get(miss, period, ttl, have)
+        late = _held(_closes_get, miss, period, ttl, have)  # Yahoo did not have these: their last known prices, and when those are from
+        if late:
+            day0 = day0 or bars_from()
+            was += [t_ for t_, at in late.items() if at < day0]
+            if len(have) - len(late) < len(late):  # one stock that is no longer listed does not make a whole page old
+                _note_age(min(late.values()), ttl, stale=True)
     if not have:
         return pd.DataFrame()
     df = pd.concat([have[t_].rename(t_) for t_ in tickers if t_ in have], axis=1).dropna(how="all")
@@ -1131,7 +1440,8 @@ def _closes_top_up(names, period, have):
 
 
 def _closes_get(miss, period, ttl, have):
-    """Download these tickers into the cache and into have. If someone is already downloading one of them, wait for that instead."""
+    """Download these tickers into the cache and into have. If someone is already downloading one of them, wait for that instead.
+    Returns the ones that only have a last known price, and when that is from."""
     yf = _yf()
     mine, wait, now = [], [], time.time()
     with S.CFLY_LOCK:
@@ -1197,21 +1507,22 @@ def _closes_get(miss, period, ttl, have):
         if h and time.time() - h[0] < ttl:
             have[t_] = h[1]
             _note_age(h[0], ttl)
-    now = time.time()
+    if err is None and not have and (src_failed_since(now - ttl, "Yahoo Finance") or source_down()):  # Yahoo's library keeps a refusal to itself and gives an empty table
+        err = RuntimeError("Yahoo Finance is not answering right now. Try again in a few minutes.")
+    now, late = time.time(), {}
     for t_ in miss:  # source failed (with an error, or quietly with an empty answer): the last good series, then our own price store
         if t_ in have:
             continue
         h = S.CACHE.get(("c1", t_, period))
         if h and now - h[0] < 6 * 3600:
-            have[t_] = h[1]
-            _note_age(h[0], ttl, stale=True)
+            have[t_], late[t_] = h[1], h[0]
             continue
         st = store_daily(t_, _YEARS.get(period, 5))
         if st is not None and not st.empty:
-            have[t_] = st["close"]
-            _note_age(now - 86400 * 2, ttl, stale=True)
+            have[t_], late[t_] = st["close"], close_ts(st.index[-1])
     if err is not None and not have:
         raise err
+    return late
 
 
 def rsi(close, n=14):
@@ -1657,19 +1968,12 @@ def wls_file():
 
 def wls_load():
     """All watchlists: {"active": name, "lists": {name: [tickers]}}. Migrates the old single list."""
-    try:
-        d = json.loads(wls_file().read_text(encoding="utf-8"))
-        if isinstance(d, dict) and d.get("lists"):
-            if d.get("active") not in d["lists"]:
-                d["active"] = next(iter(d["lists"]))
-            return d
-    except Exception:
-        pass
-    try:
-        w = json.loads(wl_file().read_text(encoding="utf-8"))
-        w = w if isinstance(w, list) and w else list(WL_DEFAULT)
-    except Exception:
-        w = list(WL_DEFAULT)
+    d = own_read(wls_file(), {})
+    if d.get("lists"):
+        if d.get("active") not in d["lists"]:
+            d["active"] = next(iter(d["lists"]))
+        return d
+    w = own_read(wl_file(), []) or list(WL_DEFAULT)
     return {"active": "MAIN", "lists": {"MAIN": w}}
 
 
@@ -1792,8 +2096,12 @@ def wl(t="", a="", **kw):
             if ar[0] == "DEL" and x in w:
                 w.remove(x)
         wls_save(d)
-    px = closes(w, "1y") if w else None
-    rows = perf_rows(w, px) if w else []
+    try:
+        px = closes(w, "1y") if w else None
+        rows = perf_rows(w, px) if w else []
+    except RuntimeError:  # no price for any of them: the list itself is still theirs to see and change
+        px, rows = {}, [{"t": x, "name": NICE.get(x, ""), "last": None, "d1": None, "_cmd": f"{x} GP"} for x in w]
+        _note_age(source_down() or time.time(), 60, stale=True)
     for r in rows:
         r["name"] = r["name"] or short_name(r["t"])
         r["del"] = f"remove|WL DEL {r['t']}"
@@ -1805,7 +2113,7 @@ def wl(t="", a="", **kw):
     if shared:
         notes.append(f"You share this list with everybody (Shared watchlists, number {shared}). They also see what you add later. Your other lists are yours alone.")
     return {"title": "WL", "sub": f"watchlist: {d['active'].lower()}", "lists": names, "active": d["active"],
-            "quotes": [{"t": r["t"], "name": r["name"], "last": r["last"], "chg": r["d1"], "sp": spark(px[r["t"]])} for r in rows],
+            "quotes": [{"t": r["t"], "name": r["name"], "last": r["last"], "chg": r["d1"], "sp": spark(px[r["t"]]) if r["t"] in px else []} for r in rows],
             "tabs": [{"param": "list", "options": names, "current": d["active"]}] if len(names) > 1 else [],
             "notes": notes, "next": ([f"LISTS UNSHARE {shared}"] if shared else []) + (["WL RESET"] if d["active"] == "MAIN" else []) + ([f"WL DROP {d['active']}"] if len(names) > 1 else []),
             "blocks": [grid(form("WL ADD {ticker}", [("ticker", f"Add a ticker to {d['active'].lower()}", "")], "Add"),
@@ -1868,7 +2176,7 @@ def resolve(q):
             return t
         try:
             i = info(t)
-            if num(i.get("currentPrice")) or num(i.get("regularMarketPrice")) or num(i.get("previousClose")):
+            if num(i.get("currentPrice")) or num(i.get("regularMarketPrice")) or num(i.get("previousClose")) or known_close(t):
                 return t
         except Exception:
             pass
@@ -1922,10 +2230,32 @@ def quote(t="", **kw):
         if not h or not (time.time() - h[0] < 20 or _fast_ok(h[0], 20)):
             q = quote_last(t, h)
             if q:
-                _refresh_bg(key, load, None, 20)
+                _refresh_bg(key, lambda: quote_known(t, load), None, 20)
                 _note_old()
                 return q
-    return cached(key, 20, load)
+    return cached(key, 20, lambda: quote_known(t, load))
+
+
+def quote_known(t, load):
+    """The quote as it comes. Without a price in it: the last one we know with the time it is from, and today's move only when it is from today."""
+    t0 = time.time()
+    q = load()
+    if q.get("last"):
+        i = _peek(("info2", t)) if src_failed_since(t0, "Yahoo Finance") else None
+        if i and t0 - i[0] > 60 and q["last"] in (num(i[1].get("currentPrice")), num(i[1].get("regularMarketPrice"))):
+            _note_age(i[0], 20, stale=True)  # the live price did not come, this one is out of the summary, which is kept for a quarter of an hour
+        return q
+    h = _peek(("quote", t))
+    if h and h[1].get("last"):
+        at = h[2] if len(h) > 2 and h[2] else h[0]
+        if at >= bars_from() or time.time() - at < 600:
+            _note_age(at, 20, stale=True)
+            return h[1]
+    p = known_close(t)
+    if not p:
+        return q
+    _note_age(p[1], 20, stale=True)
+    return {**(quote_last(t, h) or q), "last": p[0], "chg": None, "abs": None, "was": 1}
 
 
 def quote_last(t, h=None):
@@ -1996,6 +2326,12 @@ def div_yield(t, i):
 def metrics(t):
     i = info(t)
     px = num(i.get("currentPrice")) or num(i.get("regularMarketPrice")) or num(i.get("previousClose"))
+    if not px:
+        p = known_close(t)
+        if p:
+            px = p[0]
+            if not _fast_on():  # there the page asks again in a moment
+                _note_age(p[1], 60, stale=True)
     return {"t": t, "name": i.get("shortName") or i.get("longName") or t, "price": px, "mcap": num(i.get("marketCap")), "ev": num(i.get("enterpriseValue")),
             "pe": num(i.get("trailingPE")), "fpe": num(i.get("forwardPE")), "peg": num(i.get("trailingPegRatio") or i.get("pegRatio")),
             "ps": num(i.get("priceToSalesTrailing12Months")), "pb": num(i.get("priceToBook")), "evebitda": num(i.get("enterpriseToEbitda")),
@@ -2532,7 +2868,8 @@ def ee(t="", a="", **kw):
         try:
             v = getattr(tk, name)
             return v if v is not None and len(v) else None
-        except Exception:
+        except Exception as e:
+            no_answer(e)
             return None
 
     def load():
@@ -2592,7 +2929,8 @@ def ins(t="", a="", **kw):
         try:
             v = getattr(tk, name)
             return v if v is not None and len(v) else None
-        except Exception:
+        except Exception as e:
+            no_answer(e)
             return None
     d = cached(("ins", t), 3600, lambda: {n_: g(n_) for n_ in ("insider_transactions", "insider_purchases", "insider_roster_holders")})
     blocks = []
@@ -2638,7 +2976,8 @@ def hds(t="", a="", **kw):
         try:
             v = getattr(tk, name)
             return v if v is not None and len(v) else None
-        except Exception:
+        except Exception as e:
+            no_answer(e)
             return None
     ahead(("info", t), lambda: info(t))
     d = cached(("hds", t), 3600, lambda: {n_: g(n_) for n_ in ("institutional_holders", "mutualfund_holders", "major_holders")})
@@ -2967,12 +3306,16 @@ def txt(t="", a="", section="", q="", **kw):
         f = company(t).latest("10-K")
         obj = f.obj()
         out = {}
+        broke = False
         for k_, (attr, _) in TXT_SECTIONS.items():
             try:
                 out[k_] = str(getattr(obj, attr) or "")
             except Exception:
-                out[k_] = ""
-        return out, str(getattr(f, "filing_date", ""))[:10]
+                out[k_], broke = "", True
+        got = out, str(getattr(f, "filing_date", ""))[:10]
+        if broke:
+            raise Half(got, 600)
+        return got
     secs, filed = cached(("txt", t), 86400, load)
     body = secs.get(section) or ""
     notes = []
@@ -2997,6 +3340,8 @@ def tsy():
         url = f"https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/{y}/all"
         r = requests.get(url, params={"type": "daily_treasury_yield_curve", "field_tdr_date_value": str(y), "page": "", "_format": "csv"}, timeout=30, headers=UA)
         r.raise_for_status()
+        if "Date" not in r.text[:300]:
+            raise ValueError("not the yield table")
         return r.text
 
     def load():
@@ -3333,6 +3678,8 @@ def cot_rows(codes, years=3):
             out.append({"code": x.get("cftc_contract_market_code"), "date": str(x.get("report_date_as_yyyy_mm_dd", ""))[:10], "name": x.get("market_and_exchange_names", ""),
                         "oi": g("open_interest_all"), "sl": g("noncomm_positions_long_all"), "ss": g("noncomm_positions_short_all"),
                         "cl": g("comm_positions_long_all"), "cs": g("comm_positions_short_all"), "rl": g("nonrept_positions_long_all"), "rs": g("nonrept_positions_short_all")})
+        if not out:
+            raise RuntimeError("The CFTC sent an empty list. Try again in a few minutes.")
         return out
     return cached(("cot", tuple(sorted(codes)), years), 6 * 3600, load, disk=True)
 
@@ -3961,8 +4308,11 @@ def tape_part(k_):
 def tape(h="", also="", **kw):
     w, pt = wl_load(), port_tickers()
     names = list(dict.fromkeys(w + pt))
-    rows = perf_rows(names, closes(names, "1y"))
-    quotes = [{"t": r["t"], "name": r["name"] or r["t"], "last": r["last"], "chg": r["d1"], "mine": r["t"] in pt} for r in rows]
+    try:
+        quotes = [{"t": r["t"], "name": r["name"] or r["t"], "last": r["last"], "chg": r["d1"], "mine": r["t"] in pt} for r in perf_rows(names, closes(names, "1y"))]
+    except RuntimeError:  # no price for any of them: the page says so and keeps the ones it has
+        quotes = None
+        _note_age(source_down() or time.time(), 60, stale=True)
     try:
         news = cached(("tapenews", tuple(pt)), 300, lambda: tape_news(pt))
     except Exception:
@@ -4434,25 +4784,42 @@ def gex(t="", a="", **kw):
 
 
 # ------------------------------------------------------------------ FLOW: free order-flow proxies (options activity + FINRA short volume)
+FINRA_DIR = DATA / "finra"
+
+
+def finra_day(d):
+    """One day's short volume of all stocks (half a megabyte) as a file on disk, or None when there is none for that day. Every worker used to keep
+    a month of these in memory for the twenty numbers one page shows."""
+    f = FINRA_DIR / f"{d:%Y%m%d}.txt"
+    if f.exists():
+        return f
+
+    def load():
+        r = requests.get(f"https://cdn.finra.org/equity/regsho/daily/CNMSshvol{d:%Y%m%d}.txt", headers=UA, timeout=25)
+        if r.status_code in (403, 404):  # weekend, holiday, or not out yet
+            return "none"
+        r.raise_for_status()
+        if "|" not in r.text[:200]:
+            raise ValueError("not a short volume file")
+        FINRA_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = f.with_name(f"{f.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        tmp.write_text(r.text, encoding="utf-8")
+        os.replace(tmp, f)
+        for old in sorted(FINRA_DIR.glob("*.txt"))[:-40]:
+            old.unlink(missing_ok=True)
+        return "file"
+    cached(("finraday", d.isoformat()), 86400 if d < dt.date.today() - dt.timedelta(days=1) else 1800, load)
+    return f if f.exists() else None
+
+
 def finra_short(t, days=20):
     sym = t.replace("-", "/").upper()
 
     def day(d):
-        def load():
-            r = requests.get(f"https://cdn.finra.org/equity/regsho/daily/CNMSshvol{d:%Y%m%d}.txt", headers=UA, timeout=25)
-            if r.status_code != 200:
-                return {}
-            out = {}
-            for line in r.text.splitlines()[1:]:
-                f = line.split("|")
-                if len(f) >= 5:
-                    try:
-                        out[f[1]] = [float(f[2]), float(f[4])]
-                    except ValueError:
-                        pass
-            return out
         try:
-            return d, cached(("finrashort", d.isoformat()), 86400 if d < dt.date.today() else 1800, load, disk=d < dt.date.today())
+            f = finra_day(d)
+            m = f and re.search(rf"^\d+\|{re.escape(sym)}\|([\d.]+)\|[\d.]*\|([\d.]+)", f.read_text(encoding="utf-8"), re.M)
+            return d, {sym: [float(m[1]), float(m[2])]} if m else {}
         except Exception:
             return d, {}
     from concurrent.futures import ThreadPoolExecutor
@@ -4530,7 +4897,9 @@ def fomc_dates():
     import re
 
     def load():
-        html = requests.get("https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm", headers=BROWSER_UA, timeout=25).text
+        r = requests.get("https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm", headers=BROWSER_UA, timeout=25)
+        r.raise_for_status()
+        html = r.text
         out = []
         for part in re.split(r"(?=(?:>|\s)20\d\d FOMC Meetings)", html):
             y = re.search(r"(20\d\d) FOMC Meetings", part)
@@ -4545,6 +4914,8 @@ def fomc_dates():
                     out.append(dt.date(int(y.group(1)), MONTHS[mname], last_day).isoformat())
                 except ValueError:
                     pass
+        if not out:
+            raise ValueError("no meeting dates on the Fed's page")
         return sorted(set(out))
     return cached(("fomc",), 86400, load, disk=True)
 
@@ -5269,11 +5640,19 @@ def parse_form4(txt):
 
 
 def ins_day_index(day):
-    """Form 4 filings listed in the SEC daily index for one day: [(accession, path)]."""
+    """Form 4 filings listed in the SEC daily index for one day: [(accession, path)]. The list of a day comes out late in the evening and never on a
+    holiday, so a missing one is asked for again for three days."""
     q = (day.month - 1) // 3 + 1
-    txt = sec_text(f"https://www.sec.gov/Archives/edgar/daily-index/{day.year}/QTR{q}/form.{day:%Y%m%d}.idx")
+    refused = False
+    try:
+        txt = sec_text(f"https://www.sec.gov/Archives/edgar/daily-index/{day.year}/QTR{q}/form.{day:%Y%m%d}.idx")
+    except requests.HTTPError as e:
+        refused = getattr(e.response, "status_code", 0) == 403  # no such list, or no more answers for now
+        if not refused:
+            raise
+        txt = None
     if not txt:
-        return []
+        raise Half([], 3600 if refused or day > dt.date.today() - dt.timedelta(days=4) else None)
     out = {}
     for line in txt.splitlines():
         if not (line.startswith("4 ") or line.startswith("4/A ")):
@@ -5306,7 +5685,8 @@ def ins_update(budget=90, days=10):
         if day.weekday() >= 5:
             continue
         try:
-            items = cached(("f4idx", day.isoformat()), 1800 if back == 0 else 86400 * 7, lambda d=day: ins_day_index(d))
+            # two names: what was read on the day itself may have been early, so it does not count for the days after
+            items = cached(("f4idx2", day.isoformat(), "today" if back == 0 else "after"), 1800 if back == 0 else 86400 * 7, lambda d=day: ins_day_index(d))
         except Exception as e:
             loop_log("insiders index", e)
             continue
@@ -5527,11 +5907,7 @@ def follow_file():
 
 
 def follow_load():
-    try:
-        v = json.loads(follow_file().read_text(encoding="utf-8"))
-        return v if isinstance(v, list) else list(FOLLOW_DEFAULT)
-    except Exception:
-        return list(FOLLOW_DEFAULT)
+    return own_read(follow_file(), list(FOLLOW_DEFAULT))
 
 
 @fn("follow", "Following: posts from market accounts on X, like The Kobeissi Letter and Unusual Whales. Add your own.",
@@ -5730,29 +6106,32 @@ def risk(t="", a="", sym="", stop="", dollars="", **kw):
 def store_matrix(days=320):
     """Closes and volumes for every stock in the price store, one column per ticker (shared for 30 minutes)."""
     def load():
+        none = ValueError("The end-of-day price store is still being built. Try again after tonight's update.")
         if not STORE_DB.exists():
-            return None
+            raise none
         since = (dt.date.today() - dt.timedelta(days=int(days * 1.5))).isoformat()
         c = _store_conn()
-        rows = c.execute("SELECT t, d, c, v FROM bars WHERE d>=?", (since,)).fetchall()
-        c.close()
-        if not rows:
-            return None
-        df = pd.DataFrame(rows, columns=["t", "d", "c", "v"])
-        cl = df.pivot(index="d", columns="t", values="c").sort_index()
-        vo = df.pivot(index="d", columns="t", values="v").sort_index()
-        cl.index = pd.to_datetime(cl.index)
-        vo.index = pd.to_datetime(vo.index)
+        try:
+            ds = [r[0] for r in c.execute("SELECT DISTINCT d FROM bars WHERE d>=? ORDER BY d", (since,))]
+            ts = [r[0] for r in c.execute("SELECT DISTINCT t FROM bars WHERE d>=? ORDER BY t", (since,))]
+            if not ds:
+                raise none
+            at_d, at_t = {x: i for i, x in enumerate(ds)}, {x: i for i, x in enumerate(ts)}
+            cl_, vo_ = np.full((len(ds), len(ts)), np.nan), np.full((len(ds), len(ts)), np.nan)
+            for t_, d_, c_, v_ in c.execute("SELECT t, d, c, v FROM bars WHERE d>=?", (since,)):
+                i, j = at_d.get(d_), at_t.get(t_)
+                if i is not None and j is not None:  # the nightly update may add a row in between
+                    cl_[i, j], vo_[i, j] = np.nan if c_ is None else c_, np.nan if v_ is None else v_
+        finally:
+            c.close()
+        cl, vo = (pd.DataFrame(x, index=pd.to_datetime(ds), columns=ts) for x in (cl_, vo_))
         # keep real US trading days only: crypto and FX also trade on weekends and holidays,
         # so a date counts only when most tickers have a bar that day
         cnt = cl.notna().sum(axis=1)
         good = (cl.index.dayofweek < 5) & (cnt >= 0.5 * cnt.rolling(20, min_periods=1).max())
         cl, vo = cl[good], vo[good]
         return cl.tail(days), vo.tail(days)
-    out = cached(("storemx", days), 1800, load)
-    if out is None:
-        raise ValueError("The end-of-day price store is still being built. Try again after tonight's update.")
-    return out
+    return cached(("storemx", days), 1800, load)
 
 
 def store_stocks(cols):
@@ -6974,6 +7353,8 @@ def diff(t="", a="", **kw):
     if not has_identity():
         return need_identity(f"{t} DIFF", "10-K changes", t)
 
+    broke = []
+
     def risk_text(f):
         body = ""
         try:
@@ -6985,7 +7366,7 @@ def diff(t="", a="", **kw):
                 except Exception:
                     pass
         except Exception:
-            pass
+            broke.append(1)
         if len(body) < 200:
             try:
                 full = f.text() or ""
@@ -6998,10 +7379,11 @@ def diff(t="", a="", **kw):
                 if len(best) > len(body):
                     body = best
             except Exception:
-                pass
+                broke.append(1)
         return body
 
     def load():
+        broke.clear()
         fl = company(t).get_filings(form="10-K")
         out = []
         for i in range(6):
@@ -7016,6 +7398,8 @@ def diff(t="", a="", **kw):
             body = risk_text(f)
             if len(body) >= 200:
                 out.append([str(getattr(f, "filing_date", ""))[:10], body])
+        if len(out) < 2 and broke:
+            raise Half(out, 600)
         return out
     pair = cached(("diff10k2", t), 7 * 86400, load, disk=True, swr=30 * 86400)
     if len(pair) < 2 or not pair[0][1] or not pair[1][1]:
@@ -7095,7 +7479,7 @@ def etf_holdings(t):
         atom = sec_text(f"https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={series}&type=NPORT-P&dateb=&owner=include&count=10&output=atom") or ""
         href = re.findall(r"<filing-href>(.*?)</filing-href>", atom)
         if not href:
-            return {"rows": [], "src": src, "period": "", "net": None}
+            raise Half({"rows": [], "src": src, "period": "", "net": None}, 3600)
         out = nport_parse(sec_text(href[0].rsplit("/", 1)[0] + "/primary_doc.xml"))
         every = out["rows"]
         out.update(src=src, n=len(every), mix={}, rows=every[:800], more=[[_etf_key(r), round(r["w"], 5)] for r in every[800:5000]])  # the small ones: only what the overlap needs
@@ -7377,7 +7761,8 @@ def research_jobs():
     """Hosted site: keep the slow SEC and Yahoo collections fresh in the background."""
     bg_job("f13", lambda: f13_update(90), 600)
     bg_job("ipo", lambda: ipo_update(60), 900)
-    bg_job("div", lambda: div_fill(40), 300)
+    if not yahoo_resting():
+        bg_job("div", lambda: div_fill(40), 300)
     bg_job("cusip", cusip_map, 6 * 3600)
 
 
@@ -7535,9 +7920,10 @@ def paper_new(start=PAPER_START):
 
 
 def paper_read(u=None):
-    f = paper_file(u)
+    if not u:  # one's own: it may be saved again after this
+        return own_read(paper_file(), None)
     try:
-        return json.loads(f.read_text(encoding="utf-8"))
+        return json.loads(paper_file(u).read_text(encoding="utf-8"))
     except Exception:
         return None
 
@@ -8677,10 +9063,7 @@ def learn_file():
 
 
 def learn_read():
-    try:
-        return json.loads(learn_file().read_text(encoding="utf-8"))
-    except Exception:
-        return {"done": []}
+    return own_read(learn_file(), {"done": []})
 
 
 @fn("learn", "Learning paths: short lessons that explain investing and how to use every page", "LEARN · LEARN B2", ticker=False, group="Help")
@@ -9104,8 +9487,9 @@ def heat_meta_fill(tickers, limit=12):
         try:
             i = info(t_)
             cap, px = num(i.get("marketCap")), num(i.get("currentPrice")) or num(i.get("regularMarketPrice")) or num(i.get("previousClose"))
-            got[t_] = {"sh": cap / px if cap and px else None, "s": HEAT_SECT.get(i.get("sector") or "", "Other"),
-                       "n": i.get("shortName") or i.get("longName") or t_, "at": now}
+            old, whole = meta.get(t_, {}), bool(cap and px)  # not whole: keep what we had and look again in two hours
+            got[t_] = {"sh": cap / px if whole else old.get("sh"), "s": HEAT_SECT.get(i.get("sector") or "", old.get("s") or "Other"),
+                       "n": i.get("shortName") or i.get("longName") or old.get("n") or t_, "at": now if whole else now - 7 * 86400 + 7200}
         except Exception as e:
             got[t_] = {**meta.get(t_, {}), "at": now - 6 * 86400}  # try again in a day
             loop_log(f"map meta {t_}", e)
@@ -9118,7 +9502,7 @@ def heat_meta_fill(tickers, limit=12):
 
 def heat_jobs():
     """Background: fill company values for the S&P 500 and Nasdaq 100, a dozen per run."""
-    if time.time() - S.CACHE.get(("heat_job",), (0, 0))[0] < 50:
+    if time.time() - S.CACHE.get(("heat_job",), (0, 0))[0] < 50 or yahoo_resting():
         return
     S.CACHE[("heat_job",)] = (time.time(), 0)
     L = heat_lists()
@@ -9187,7 +9571,7 @@ def _heat_build(which, limit=None):
             col = c[t_].dropna()
             if len(col) < 2:
                 continue
-            last, prev = float(col.iloc[-1]), float(col.iloc[-2])
+            last, prev = float(col.iloc[-1]), float(col.iloc[-2]) if t_ not in c.attrs.get("was", ()) else None  # an old price has no move of today
         sp = L["sp"].get(t_, {})
         rows.append({"t": t_, "n": sp.get("n") or m_.get("n") or t_, "s": sp.get("s") or m_.get("s") or "Other",
                      "cap": m_["sh"] * last, "chg": (last / prev - 1) * 100 if prev else None, "px": last})
@@ -9200,7 +9584,7 @@ def _heat_build(which, limit=None):
         d[0] += r["cap"]
         d[1] += r["cap"] * (r["chg"] or 0)
     sl = sorted(({"s": k_, "cap": v[0], "chg": v[1] / v[0] if v[0] else None} for k_, v in sect.items()), key=lambda x: -x["cap"])
-    return {"title": title, "rows": rows, "sect": sl, "ready": len(rows), "of": len(uni)}
+    return {"title": title, "rows": rows, "sect": sl, "ready": len(rows), "of": len(uni), "at": time.time()}
 
 
 def heat_chart(H, h=640):
@@ -9236,6 +9620,8 @@ def market_map(t="", a="", **kw):
         raise ValueError("Sign in to see a map of your own stocks.")
     H = heat_build("SP" if which == "HOME" else which, limit=150 if which == "HOME" else None)
     rows = H["rows"]
+    if source_down() and time.time() - H.get("at", 0) > 300 and H.get("at"):
+        _note_age(H["at"], 60, stale=True)
     out = {"title": "MAP", "sub": H["title"] + " market map", "set_a": "" if which in ("SP", "HOME") else which,
            "next": [x for x in ("MAP", "MAP NDX", "MAP MY") if x != ("MAP" if which in ("SP", "HOME") else "MAP " + which)] + ["MKT", "BREADTH"],
            "source": "Prices from Yahoo (close to real time in the session). Company values from Yahoo, refreshed weekly. S&P 500 list and sectors: datasets/s-and-p-500-companies (GICS). Nasdaq 100 list: Wikipedia."}
@@ -10183,11 +10569,7 @@ def track(name, err=None):
         st["n"] += 1
         f = DATA / "usage.json"
         if st["n"] % 25 == 0:
-            old = {}
-            try:
-                old = json.loads(f.read_text(encoding="utf-8"))
-            except Exception:
-                pass
+            old = own_read(f, {})
             for d_, v in st["days"].items():
                 o = old.setdefault(d_, {"calls": {}, "users": []})
                 for k_, c_ in v["calls"].items():
@@ -10200,8 +10582,7 @@ def track(name, err=None):
         if err is not None and not isinstance(err, (ValueError, RuntimeError)):
             lf = ROOT / "logs" / "errors.log"
             lf.parent.mkdir(exist_ok=True)
-            if lf.exists() and lf.stat().st_size > 400000:
-                lf.write_text("", encoding="utf-8")
+            log_room(lf)
             with lf.open("a", encoding="utf-8") as fh:
                 fh.write(f"{dt.datetime.now():%Y-%m-%d %H:%M:%S} {name}: {type(err).__name__}: {no_keys(err)[:300]}\n")
             topic = os.environ.get("RT_ALERT_TOPIC", "").strip()
@@ -10247,10 +10628,78 @@ def store_page(t="", a="", **kw):
         tick, bars, newest = c.execute("SELECT COUNT(DISTINCT t), COUNT(*), MAX(d) FROM bars").fetchone()
         c.close()
     size = STORE_DB.stat().st_size / 1e6 if STORE_DB.exists() else 0
-    return {"title": "Price store", "sub": "running" if _STORE["busy"] else "idle", "notes": note + [f"Last run: {info['last_run']} ({info.get('last_count', '')})."],
+    return {"title": "Price store", "sub": "running" if _STORE["busy"] else "idle", "notes": note + [f"Last run: {info['last_run']}. Last try: {info.get('last_try', info['last_run'])} ({info.get('last_count', '')})."],
             "kpis": [kpi("Tickers stored", tick, "num0"), kpi("Daily bars", bars, "num0"), kpi("Newest bar", newest or "-", "text"), kpi("Size MB", size, "num1"),
                      kpi("Universe now", len(store_universe()), "num0")],
             "next": ["STORE RUN"], "source": "Saved each weekday after 5:30 PM Eastern by the background worker on the hosted site."}
+
+
+def log_tail(name, n=40):
+    """The newest lines of a log, also right after it started over."""
+    lines = []
+    for f in (ROOT / "logs" / (name + ".1"), ROOT / "logs" / name):
+        try:
+            lines += f.read_text(encoding="utf-8", errors="replace").splitlines()[-n:]
+        except OSError:
+            pass
+    return lines[-n:][::-1]
+
+
+def _since_words(sec):
+    if sec is None:
+        return "never"
+    return f"{sec:.0f} s ago" if sec < 120 else f"{sec / 60:.0f} min ago" if sec < 5400 else f"{sec / 3600:.0f} h ago" if sec < 172800 else f"{sec / 86400:.0f} days ago"
+
+
+def _memory():
+    """[(what, megabytes)] of this site's processes, from Linux itself."""
+    out = []
+    for p_ in pathlib.Path("/proc").glob("[0-9]*"):
+        try:
+            if (p_ / "cwd").resolve() != ROOT:
+                continue
+            mb = int(re.search(r"VmRSS:\s+(\d+)", (p_ / "status").read_text())[1]) / 1024
+            out.append(("background" if b"jobs.py" in (p_ / "cmdline").read_bytes() else "web", mb))
+        except (OSError, TypeError, ValueError):
+            pass
+    return sorted(out, key=lambda x: -x[1])
+
+
+def health_blocks():
+    """For the owner: is everything alive. Read from the site's own files, nothing is asked."""
+    now, rows = time.time(), []
+
+    def add(what, state, ok):
+        rows.append({"w": what, "s": state, "ok": "OK" if ok else "Look here"})
+    b = beat_read()
+    busy = ", ".join(f"{k_} for {v // 60} min" for k_, v in sorted((b.get("busy") or {}).items(), key=lambda x: -x[1]) if v > 600)
+    add("Background work", f"last round {_since_words(b['age'])}" + (f", still busy: {busy}" if busy else ""), b["age"] is not None and b["age"] < 300)
+    src = sorted(src_all().items(), key=lambda kv: -(kv[1].get("bad", 0) if kv[1].get("bad", 0) > kv[1].get("ok", 0) else 0))
+    for name, v in src:
+        down = v.get("bad", 0) > v.get("ok", 0)
+        ok = f"last good answer {_since_words(now - v['ok'] if v.get('ok') else None)}"
+        add(name, f"failing since {_since_words(now - v['bad'])} ({v.get('why', '')}), {ok}" if down else ok, not down)
+    m = {}
+    if STORE_DB.exists():
+        try:
+            c = _store_conn()
+            m = dict(c.execute("SELECT k, v FROM meta WHERE k IN ('last_run', 'last_try', 'last_count')"))
+            c.close()
+        except Exception as e:
+            loop_log("stats price store", e)
+    late = not m.get("last_run") or m.get("last_try", "") > m["last_run"] or (dt.datetime.now() - dt.datetime.fromisoformat(m["last_run"])).days >= 4
+    add("Nightly price store", f"last good run {m.get('last_run', 'never').replace('T', ' ')[:16]}, last try: {m.get('last_count', 'none')}", not late)
+    try:
+        k_ = json.loads((DATA / "backup.json").read_text(encoding="utf-8"))
+        add("Backup", f"{_since_words(now - k_['at'])}, {k_['files']} files" + (f", missing or damaged: {', '.join(k_['bad'][:3])}" if k_.get("bad") else ""), not k_.get("bad") and now - k_["at"] < 2 * 86400)
+    except Exception:
+        add("Backup", "tools/backup.py has not run on this server", False)
+    free = disk_free()
+    add("Free disk space", f"{free:.0f} GB" if free is not None else "unknown", free is None or free > 5)
+    mem = _memory()
+    if mem:
+        add("Memory", f"{sum(x[1] for x in mem) / 1024:.1f} GB in all: " + ", ".join(f"{n_} {mb:,.0f} MB" for n_, mb in mem[:8]), True)
+    return [table(rows, [("w", "What", "text"), ("s", "State", "text"), ("ok", "", "text")], "Is everything working")]
 
 
 @fn("stats", "Usage stats for the site owner", "STATS", ticker=False, hidden=True)
@@ -10274,9 +10723,10 @@ def stats(t="", a="", **kw):
         errs = (ROOT / "logs" / "errors.log").read_text(encoding="utf-8").splitlines()[-25:][::-1]
     except Exception:
         errs = []
-    return {"title": "STATS", "sub": "usage", "notes": [f"Phone messages sent today: {ntfy_used()} of about {ntfy_most()} that ntfy.sh takes in a day."], "blocks": [grid(table(days, [("date", "Day", "date"), ("users", "People", "num0"), ("calls", "Page loads", "num0"), ("top", "Most used", "text")], title="By day"),
+    return {"title": "STATS", "sub": "usage", "notes": [f"Phone messages sent today: {ntfy_used()} of about {ntfy_most()} that ntfy.sh takes in a day."], "blocks": health_blocks() + [grid(table(days, [("date", "Day", "date"), ("users", "People", "num0"), ("calls", "Page loads", "num0"), ("top", "Most used", "text")], title="By day"),
                                                               table(pages, [("p", "Page", "text"), ("c", "Loads, last 60 days", "num0")], title="Most used pages")),
-                                                         {"type": "text", "title": "Recent errors", "text": "\n".join(errs) or "No errors logged.", "mono": True}],
+                                                         {"type": "text", "title": "Recent errors on pages", "text": "\n".join(errs) or "No errors logged.", "mono": True},
+                                                         {"type": "text", "title": "Background work, newest first", "text": "\n".join(log_tail("alerts.log")) or "Nothing logged.", "mono": True}],
             "source": "Counts update every 25 page loads. Signed-in people only, no page content is recorded."}
 
 
@@ -10381,12 +10831,15 @@ def screen_base():
         jobs = [("f", k_, tag, f"CY{yy}", yy) for k_, tags in SCR_FLOW.items() for tag in tags for yy in (y, y - 1, y - 2)]
         jobs += [("i", k_, tag, per, 0) for k_, tags in SCR_INST.items() for tag in tags for per in (f"CY{y}Q4I", f"CY{y}Q3I", f"CY{y}Q2I", f"CY{y}Q1I", f"CY{y - 1}Q4I")]
 
+        missed = []
+
         def grab(job):
             kind, k_, tag, per, yy = job
             try:
                 j = sec_get(f"https://data.sec.gov/api/xbrl/frames/us-gaap/{tag}/USD/{per}.json", ok404=True)
                 return job, (j or {}).get("data", [])
             except Exception:
+                missed.append(job)
                 return job, []
         with ThreadPoolExecutor(4) as ex:
             res = list(ex.map(grab, jobs))
@@ -10428,6 +10881,9 @@ def screen_base():
                         ni / eq * 100 if ni is not None and eq and eq > 0 else None, cash - owes if cash is not None and owes is not None else None,
                         a_.get("end", ""), 1 if (ni is not None and ni > 0 and b_.get("ni") is not None and b_["ni"] < 0) else 0,
                         cash if owes is None and cash is not None and liab is not None and cash >= liab else None])  # no debt reported, and the cash covers everything it owes
+        if missed:  # a year or a number is missing for every company
+            loop_log("screener", RuntimeError(f"{len(missed)} of {len(jobs)} SEC tables did not come"))
+            raise Half(out, 1800)
         return out
     if not _saved(("screenbase4",)):  # the first time after an update: last week's list now, the new one behind the page
         old = _saved_value(("screenbase3",))
@@ -10451,11 +10907,7 @@ def scr_saved_file():
 
 
 def scr_saved():
-    try:
-        d = json.loads(scr_saved_file().read_text(encoding="utf-8"))
-        return d if isinstance(d, dict) else {}
-    except Exception:
-        return {}
+    return own_read(scr_saved_file(), {})
 
 
 @fn("screen", "Stock screener: filter every US-listed company on growth, margins and cash", "SCREEN · SCREEN CUSTOM minSales$M minGrowth% minMargin% minFCF%", ticker=False, group="Markets")
@@ -10618,11 +11070,7 @@ def falerts_file():
 
 
 def falerts_load():
-    try:
-        d = json.loads(falerts_file().read_text(encoding="utf-8"))
-        return d if isinstance(d, dict) else {}
-    except Exception:
-        return {}
+    return own_read(falerts_file(), {})
 
 
 def falerts_save(d):
@@ -10745,10 +11193,7 @@ def ntfy_topic():
 
 
 def load_alerts():
-    try:
-        return json.loads(alerts_file().read_text(encoding="utf-8"))
-    except Exception:
-        return []
+    return own_read(alerts_file(), [])
 
 
 def save_alerts(a):
@@ -10826,13 +11271,21 @@ def no_keys(text):
     return text
 
 
+def log_room(f):
+    """A full log makes room for a new one and stays as NAME.log.1: the beginning of a long outage says the most."""
+    try:
+        if f.stat().st_size > 400000:
+            os.replace(f, f.with_name(f.name + ".1"))
+    except OSError:
+        pass
+
+
 def loop_log(where, e):
     """Alert-loop errors go to logs/alerts.log (one line each, file kept small)."""
     try:
         f = ROOT / "logs" / "alerts.log"
         f.parent.mkdir(exist_ok=True)
-        if f.exists() and f.stat().st_size > 400000:
-            f.write_text("", encoding="utf-8")
+        log_room(f)
         with f.open("a", encoding="utf-8") as fh:
             fh.write(f"{dt.datetime.now():%Y-%m-%d %H:%M:%S} {where}: {type(e).__name__}: {no_keys(e)[:300]}\n")
     except Exception:
@@ -10844,11 +11297,7 @@ def digest_file():
 
 
 def digest_load():
-    try:
-        d = json.loads(digest_file().read_text(encoding="utf-8"))
-        return d if isinstance(d, dict) else {}
-    except Exception:
-        return {}
+    return own_read(digest_file(), {})
 
 
 def digest_save(d):
@@ -11015,10 +11464,11 @@ def active_list_tickers(cap=150):
 
 
 # ---------- ready before anyone asks: shared pages on a schedule, the other tabs of a stock somebody opened, popular stocks at night
-def yahoo_resting():
-    """True for half an hour after Yahoo told us to slow down: then only real visitors ask it for anything."""
+def yahoo_resting(rest=1800):
+    """True for half an hour after Yahoo told us to slow down: then only real visitors, price alerts and practice orders ask it for anything.
+    What visitors see first starts again after ten minutes."""
     try:
-        return time.time() - (DATA / "yahoo_rest").stat().st_mtime < 1800
+        return time.time() - (DATA / "yahoo_rest").stat().st_mtime < rest
     except Exception:
         return False
 
@@ -11043,7 +11493,7 @@ _WPAGE = {"busy": False, "at": {}}
 
 def warm_pages():
     """Prepare the pages that are the same for everybody, one after the other, so the first visitor of the day does not have to wait for them."""
-    if _WPAGE["busy"]:
+    if _WPAGE["busy"] or yahoo_resting(600):
         return
     busy, now, shut = quiet_for() < 900, time.time(), market_session() in ("closed", "overnight")
 
@@ -11274,7 +11724,7 @@ def warm():
     slows right down, so an empty site does not keep asking Yahoo all night: the first visitor then gets the last copy and a new one behind it."""
     trading = market_session() in ("open", "pre", "post")
     every = 55 if quiet_for() < 900 else 600 if trading else 1800
-    if _WARM["busy"] or time.time() - _WARM["last"] < every:
+    if _WARM["busy"] or time.time() - _WARM["last"] < every or yahoo_resting(600):
         return
     _WARM["busy"], _WARM["last"] = True, time.time()
 
@@ -11297,6 +11747,7 @@ def warm():
         if time.time() - _WARM["clean"] > 3600:
             _WARM["clean"] = time.time()
             hot_clean()
+            hot_clean(240 * 86400, 40000, DATA / "cache")  # the lists of new share sales are used for 230 days
 
     def go():
         try:
@@ -11657,49 +12108,112 @@ def link_page(t="", a="", **kw):
 
 
 def check_alerts_once():
+    """One round of the background work, about once a minute. It only starts things: each runs in a lane of its own (bg_job), so a source that hangs or
+    a hundred morning digests never keep a price alert waiting."""
+    bg_job("price alerts", price_alerts, 50)
     if os.environ.get("RT_MODE", "").strip().lower() == "hosted":
-        start_next()
-        warm()
-        warm_pages()
-        store_maybe_run()
-        warm_night()
-        ins_maybe_run()
-        research_jobs()
-    try:
-        paper_jobs()
-    except Exception as e:
-        loop_log("paper jobs", e)
-    try:
-        discord_jobs()
-    except Exception as e:
-        loop_log("discord feed", e)
-    try:
-        heat_jobs()
-    except Exception as e:
-        loop_log("map values", e)
+        for f in (start_next, warm, warm_pages, store_maybe_run, warm_night, ins_maybe_run, research_jobs, tell_owner):
+            try:
+                f()
+            except Exception as e:
+                loop_log(f.__name__, e)
+    bg_job("paper jobs", _paper_lane, 50)
+    bg_job("discord feed", discord_jobs, 50)
+    bg_job("map values", heat_jobs, 50)
     for name_, job in list(JOBS):
-        try:
-            job()
-        except Exception as e:
-            loop_log(name_, e)
-    users = [None]
+        bg_job(name_, job, 50)
+    if has_identity():
+        bg_job("filing alerts", lambda: _for_members("filing_alerts.json", check_filing_alerts_user), 600)
+    bg_job("digests", lambda: _for_members("digest.json", check_digest_user), 50)
+
+
+def _members_with(name):
+    """Everybody who has that file, None for the one person of a personal install."""
     ud = DATA / "users"
-    if ud.exists():
-        users += [p_.name for p_ in ud.iterdir() if p_.is_dir() and ((p_ / "alerts.json").exists() or (p_ / "filing_alerts.json").exists() or (p_ / "digest.json").exists())]
-    if not hasattr(S, "USER"):  # server not restarted since the update
-        return _check_alerts_user()
-    do_filings = has_identity() and time.time() - S.CACHE.get(("falert_tick",), (0, 0))[0] > 600
-    if do_filings:
-        S.CACHE[("falert_tick",)] = (time.time(), 0)
-    for u in users:
+    return ([None] if (DATA / name).exists() else []) + ([p_.name for p_ in ud.iterdir() if (p_ / name).exists()] if ud.exists() else [])
+
+
+def _for_members(name, f):
+    for u in _members_with(name):
         tok = S.USER.set(u)
         try:
-            if u is None or (ud / u / "alerts.json").exists():
-                _check_alerts_user()
-            if do_filings:
-                check_filing_alerts_user()
-            if u is None or (ud / u / "digest.json").exists():
-                check_digest_user()
+            f()
+        except Exception as e:
+            loop_log(f"{name.split('.')[0]} user={u or 'local'}", e)
+        finally:
+            S.USER.reset(tok)
+
+
+def many_prices(tickers, most=40):
+    """The last price of many tickers: all in one request, the few that did not come one by one, for at most that many seconds. Leaves out what did not come."""
+    ts = [t_ for t_ in dict.fromkeys(tickers) if t_]
+    out = {t_: q[0] for t_, q in yahoo_quotes(ts).items() if t_ in set(ts)} if ts else {}
+    left = [t_ for t_ in ts if t_ not in out]
+    if left and not source_down():
+        import contextvars
+        until, _MANY["turn"] = time.time() + most, _MANY.get("turn", 0) + 1
+        k = _MANY["turn"] * 7 % len(left)  # start somewhere else each time, so nobody is always last in line
+        todo, got = left[k:] + left[:k], {}
+
+        def work():
+            while todo and time.time() < until:
+                try:
+                    t_ = todo.pop(0)
+                    got[t_] = cached(("lastpx", t_), 30, lambda: last_price(t_))
+                except Exception:
+                    pass
+        th = [threading.Thread(target=contextvars.copy_context().run, args=(work,), daemon=True) for _ in range(6)]
+        for x in th:
+            x.start()
+        for x in th:
+            x.join(max(0, until + 2 - time.time()))
+        out.update(dict(got))
+    now = time.time()
+    for t_, v in out.items():
+        _mem_put(("lastpx", t_), (now, v))  # practice orders look here first
+    return out
+
+
+_MANY = {}
+
+
+def _paper_lane():
+    """The practice accounts. All prices they need come first, in one request."""
+    if source_down():
+        return
+    need = set()
+    if market_open():
+        for u in _members_with("paper.json"):
+            p = _f13_json_path(paper_file(u) if u else DATA / "paper.json") or {}
+            if p.get("orders"):
+                need |= {o["t"] for o in p["orders"]} | set(p.get("pos", {}))
+    if need:
+        many_prices(need)
+    paper_jobs()
+
+
+def price_alerts():
+    watch = {}
+    for u in _members_with("alerts.json"):
+        tok = S.USER.set(u)
+        try:
+            L = {al["ticker"] for al in load_alerts() if al.get("active")}
+            if L:
+                watch[u] = L
+        except Exception as e:
+            loop_log(f"alerts user={u or 'local'}", e)
+        finally:
+            S.USER.reset(tok)
+    px = many_prices(sorted(set().union(*watch.values()))) if watch else {}
+    lost = 0
+    for u, L in watch.items():
+        if not any(t_ in px for t_ in L):
+            continue
+        if lost >= 3:  # the push service does not take anything: the others are looked at in the next round, not after twenty seconds each
+            break
+        tok = S.USER.set(u)
+        try:
+            lost += _check_alerts_user(px)
         except Exception as e:
             loop_log(f"alerts user={u or 'local'}", e)
         finally:
@@ -11709,29 +12223,131 @@ def check_alerts_once():
 ALRT_LATE = {"=F": " Futures prices here are 10 to 15 minutes late."}
 
 
-def _check_alerts_user():
-    px = {}
-    for t_ in {al["ticker"] for al in load_alerts() if al.get("active")}:  # prices first, outside the lock
-        try:
-            px[t_] = cached(("lastpx", t_), 30, lambda t_=t_: last_price(t_))
-        except Exception:
-            pass
+_SENT = set()  # alerts that went out but could not be written down as done (a full disk): never twice
+
+
+def _check_alerts_user(px=None):
+    """Compare one member's alerts with these prices and send what was reached. Returns how many pushes the push service did not take."""
+    lost = 0
+    if px is None:
+        px = many_prices({al["ticker"] for al in load_alerts() if al.get("active")})
     with ulock():
-        alerts = load_alerts()
-        changed = False
+        alerts, hits, now = load_alerts(), [], dt.datetime.now().isoformat(timespec="seconds")
         for al in alerts:
             if not al.get("active") or al["ticker"] not in px:
                 continue
             p = px[al["ticker"]]
-            al["last"], al["checked"], changed = p, dt.datetime.now().isoformat(timespec="seconds"), True
+            al["last"], al["checked"] = p, now
             if (p >= al["level"]) if al["op"] == "above" else (p <= al["level"]):
-                try:
-                    notify(f"{al['ticker']} {al['op']} {al['level']:g}", f"{al['ticker']} is at {p:.2f}, {al['op']} your level {al['level']:g}." + ALRT_LATE.get(al["ticker"][-2:], ""))
-                    al["active"], al["triggered"] = False, al["checked"]
-                except Exception as e:
-                    al["error"] = str(e)[:120]
-        if changed:
+                al["active"], al["triggered"] = False, now
+                hits.append(al)
+        try:
+            save_alerts(alerts)  # written down as done before anything is sent
+        except OSError as e:
+            loop_log("saving alerts", e)
+        again = False
+        for al in hits:
+            k = (uid(), al["ticker"], al["op"], al["level"], al.get("created"))
+            if k in _SENT:
+                continue
+            if len(_SENT) > 5000:
+                _SENT.clear()
+            _SENT.add(k)
+            try:
+                notify(f"{al['ticker']} {al['op']} {al['level']:g}", f"{al['ticker']} is at {al['last']:.2f}, {al['op']} your level {al['level']:g}." + ALRT_LATE.get(al["ticker"][-2:], ""))
+                al.pop("error", None)
+            except Exception as e:  # not sent: it stays on and is tried again
+                _SENT.discard(k)
+                al["active"], al["error"], again = True, str(e)[:120], True
+                al.pop("triggered", None)
+                lost += not isinstance(e, ValueError)  # a ValueError is about this one person, like a daily limit
+                loop_log("price alert push", e)
+        if again:
             save_alerts(alerts)
+    return lost
+
+
+# ---------- is the background process alive, and what does the owner hear about
+BEAT = DATA / "jobs.beat"
+JOBS_HANG = int(os.environ.get("RT_JOBS_HANG", "").strip() or 600)  # seconds without a sign of life
+LANE_MOST, LANE_ALERTS = 3 * 3600, 1200  # a lane that is busy for longer than this (seconds) hangs, the one for price alerts much sooner
+
+
+def beat():
+    """Written after every round: this process works, and how long its lanes are busy."""
+    now = time.time()
+    try:
+        wjson(BEAT, {"at": now, "pid": os.getpid(), "busy": {n_: int(now - st["last"]) for n_, st in list(_BG.items()) if st["busy"]}})
+    except OSError:
+        try:
+            os.utime(BEAT)  # a full disk is no reason to take it for dead
+        except OSError:
+            pass
+
+
+def beat_read():
+    """The last sign of life of the background process: seconds ago, its number, its busy lanes."""
+    d = _gread("jobs.beat", {})
+    try:
+        d["age"] = time.time() - BEAT.stat().st_mtime
+    except OSError:
+        d["age"] = None
+    return d
+
+
+def jobs_stuck():
+    """Why the background process has to be replaced, or ""."""
+    d = beat_read()
+    if d["age"] is None:
+        return ""
+    if d["age"] > JOBS_HANG:
+        return f"no sign of life for {d['age'] / 60:.0f} minutes"
+    slow = next(((n_, sec) for n_, sec in (d.get("busy") or {}).items() if sec > (LANE_ALERTS if n_ == "price alerts" else LANE_MOST)), None)
+    return f"{slow[0]} busy for {slow[1] // 60} minutes" if slow else ""
+
+
+def jobs_kill(why):
+    """Stop a background process that hangs, also one whose own web worker is gone, and tell the owner. True when there was one."""
+    import signal
+    pid = int(num(beat_read().get("pid")) or 0)
+    try:
+        if pid <= 1 or b"jobs.py" not in pathlib.Path(f"/proc/{pid}/cmdline").read_bytes():
+            return False
+        os.kill(pid, signal.SIGKILL)
+    except OSError:
+        return False
+    try:
+        os.utime(BEAT)  # the next one gets its own ten minutes
+    except OSError:
+        pass
+    loop_log("jobs", RuntimeError(f"background process {pid} stopped and started again: {why}"))
+    owner_push("Background process started again", f"It hung ({why}). Alerts work again.")
+    return True
+
+
+def tell_owner():
+    """Push to the owner when a source is down for a quarter of an hour, or when the disk gets full. Once for each."""
+    told, now = _TOLD, time.time()
+    for name in ("Yahoo Finance", "The SEC"):
+        t0 = source_down(name)
+        if t0 and now - t0 > 900 and told.get(name) != t0:
+            told[name] = t0
+            owner_push(f"{name} is not answering", f"{down_words('sheet' if name[0] == 'Y' else 'cf')} Members see older numbers with their date. Look at STATS.")
+    free = disk_free()
+    if free is not None and free < 2 and now - told.get("disk", 0) > 86400:
+        told["disk"] = now
+        owner_push("The disk is nearly full", f"{free:.1f} GB left on the server. Nothing can be saved when it is full.")
+
+
+_TOLD = {}
+
+
+def disk_free():
+    import shutil
+    try:
+        return shutil.disk_usage(DATA).free / 1e9
+    except OSError:
+        return None
 
 
 @fn("alrt", "Price alerts to your phone through ntfy", "AAPL ALRT 300 · ALRT · ALRT TEST · ALRT DEL 1 · ALRT CLEAR", ticker=False, group="Portfolio")

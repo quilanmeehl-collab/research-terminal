@@ -13,7 +13,7 @@ one outside request.
    the server's address in its `vercel.json`. Vercel then forwards everything to the server.
 
 Accounts: passwords are stored only as salted scrypt hashes in `data/accounts.json`. There is no email, so each
-person gets a recovery code when they sign up, and that code is the only way to reset a password. Back up `data/`.
+person gets a recovery code when they sign up, and that code is the only way to reset a password. See "Backup" below.
 
 ## Install
 
@@ -32,7 +32,13 @@ EDGAR_IDENTITY=Your Name your@email
 RT_MODE=hosted
 PUBLIC_URL=https://YOUR-ADDRESS
 RT_LOGIN=local
+RT_WORKERS=3
+RT_ALERT_TOPIC=
 ```
+
+`RT_WORKERS` is how many web processes run (one per processor core, at most 3 or 4: each needs memory of its own). `RT_ALERT_TOPIC` is your own alarm: make up a
+long name that nobody can guess, subscribe to it in the free ntfy app, and the site pushes to it when pages fail, Yahoo or the SEC is down for 15 minutes, the disk
+gets full, the background work hung or the nightly prices did not come.
 
 Run it as a service (`/etc/systemd/system/research-terminal.service`, replace USER):
 
@@ -46,6 +52,12 @@ User=USER
 WorkingDirectory=/home/USER/research-terminal
 ExecStart=/home/USER/research-terminal/.venv/bin/python server.py
 Restart=on-failure
+RestartSec=3
+TimeoutStopSec=20
+LimitNOFILE=65536
+OOMPolicy=continue
+MemoryHigh=6G
+MemoryMax=7G
 
 [Install]
 WantedBy=multi-user.target
@@ -54,6 +66,10 @@ WantedBy=multi-user.target
 ```
 sudo systemctl daemon-reload && sudo systemctl enable --now research-terminal
 ```
+
+Why these lines: every visitor needs an open file, and the usual limit of 1,024 is too low on a busy day (`LimitNOFILE`). When memory runs out, only the process that
+took too much is started again, not the whole site (`OOMPolicy`). The two memory lines keep the site from pushing out everything else on the server: set them to about
+two thirds and three quarters of what the machine has. After changing the file: `sudo systemctl daemon-reload && sudo systemctl restart research-terminal`.
 
 The app listens on 127.0.0.1:8765 only. Put the https front door on top of it:
 
@@ -91,12 +107,45 @@ may reach your local network. Visitors outside your Tailscale network are not as
 ## Updating
 
 ```
-cd ~/research-terminal && git pull && .venv/bin/pip install -r requirements.txt -q && sudo systemctl restart research-terminal
+cd ~/research-terminal && git fetch -q && git show FETCH_HEAD:requirements.txt > /tmp/rt-req.txt && .venv/bin/pip install -r /tmp/rt-req.txt -q \
+  && git pull -q && sudo systemctl restart research-terminal
 ```
 
-User data lives in `data/users/` and is never touched by an update. Back that folder up.
+The libraries come first: from the moment of `git pull` until the restart, visitors already get the new page with the old server behind it, so that moment should be short.
+Everything members own is in `data/` and is never touched by an update.
 
 After an update, `.venv/bin/python tools/pagecheck.py` opens the newest pages once with real data and says what came back. It only reads.
+
+## Backup
+
+`data/users/` alone is not enough: which folder belongs to whom, and every password, stands in `data/accounts.json`. This makes a safe copy of everything, also while the
+site is running (a plain copy can catch a journal half saved):
+
+```
+.venv/bin/python tools/backup.py ~/backups/research-terminal-data
+.venv/bin/python tools/backup.py --check ~/backups/research-terminal-data/2026-12-24
+```
+
+It keeps the newest 14 days and ends with an error when something is missing or damaged. Run it once a night from cron or from your own backup script, for example
+`30 3 * * * cd ~/research-terminal && .venv/bin/python tools/backup.py ~/backups/research-terminal-data || echo "backup failed"`, and take one copy off the machine.
+The copy holds keys and everything members wrote, so encrypt it before it leaves the server. `STATS` shows when it last ran.
+
+Restore: 1. Stop the site: `sudo systemctl stop research-terminal`. 2. Check the copy with `--check`. 3. Move the old folder away: `mv data data.broken`.
+4. `cp -a ~/backups/research-terminal-data/DAY/data . && cp ~/backups/research-terminal-data/DAY/settings.txt .` 5. Start the site and sign in as yourself.
+To bring back one member only, copy `data/users/THEIR-NUMBER` (the number stands in `accounts.json`). Try a restore once on another machine before you need it.
+
+## When something is wrong
+
+Open `STATS` first (you have to be in `RT_ADMIN`). The top table says what works, which source is failing since when, and how old the last backup is.
+
+- Yahoo does not answer: nothing to do. Members see the last prices with their date and one line that says so. The background work holds back for half an hour. Do not restart
+  again and again, every start asks Yahoo for more. If it lasts for days, the server's address is blocked: wait, or ask your host for another one.
+- The site does not open: `sudo systemctl status research-terminal`, then `journalctl -u research-terminal -n 80`. A restart is safe at any time.
+- No alerts arrive: look at "Background work" and "ntfy" on `STATS`. A background process that hangs is replaced by itself after ten minutes.
+- The disk is full: `du -sh data/* logs ~/backups | sort -h`. `data/cache`, `data/hot` and `data/finra` may be deleted, they come back.
+- An update broke something: `git log --oneline -5`, then `git checkout THE-ONE-BEFORE && sudo systemctl restart research-terminal`. Later `git checkout main` to go back to the newest.
+- "Accounts cannot be read right now": the file is damaged or a disk error. Copies of the last seven days are in `data/accounts_copies/`. Stop the site, copy the newest one over
+  `data/accounts.json`, start it.
 
 ## AI reader (optional)
 
@@ -117,7 +166,7 @@ asked once to confirm they are 18 or older. Without a key none of it exists.
   promoting the site to a big group. `DIRECT_URL` (above) takes most requests off Vercel. Tailscale Funnel has a bandwidth limit of its own that cannot be raised.
 - Everything a member saves is in `data/users/<their number>/` and shown to nobody else. `data/paper_share.json` lists who put their paper account on the leaderboard; not in it means private.
   Keep the folder to yourself: `chmod 700 data`.
-- `data/hot/` and `data/cache/` hold shared copies of public market data so pages open quickly. They rebuild themselves: leave them out of backups.
+- `data/hot/`, `data/cache/` and `data/finra/` hold shared copies of public market data so pages open quickly. They rebuild themselves and are cleaned by themselves.
 - Optional Supabase sign-in (email + password with email reset): `RT_LOGIN=supabase`, `SUPABASE_URL`, `SUPABASE_KEY` (the publishable key). In Supabase set Site URL to your address and add `https://YOUR-ADDRESS/login` to Redirect URLs.
 - `RT_LOGIN=` (empty) means no sign-in: an account lives in the browser that made it. Clearing cookies loses access unless the person saved their private link.
 - Optional Discord sign-in: set `RT_LOGIN=discord`, `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` (discord.com/developers > OAuth2, redirect URL `https://YOUR-ADDRESS/auth/callback`). `DISCORD_GUILD_ID` limits it to one server.
