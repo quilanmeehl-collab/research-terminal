@@ -36,7 +36,12 @@ DISCORD_CLIENT_SECRET=
 DISCORD_GUILD_ID=
 # Optional: your own user id (shown in data/users after you sign in once, like d1234567890) to allow admin actions.
 RT_ADMIN=
-# Optional: requests per minute allowed per person (default 90).
+# Optional: how many web processes run, one per processor core, at most 3 or 4 (default 1).
+RT_WORKERS=
+# Optional: your own alarm on your phone. A long name nobody can guess, the same one you subscribe to in the free ntfy app. The site pushes to it when pages fail,
+# a source is down, the disk gets full or the background work hung.
+RT_ALERT_TOPIC=
+# Optional: requests per minute allowed per person (default 150).
 RT_RATE_PER_MIN=
 
 # Discord bot (optional). Daily post: DISCORD_FEED_WEBHOOK (or DISCORD_BOT_TOKEN + DISCORD_FEED_CHANNEL); several separated by commas.
