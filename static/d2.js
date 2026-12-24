@@ -49,7 +49,7 @@ const RAIL=['Home','Desk','Markets','Research','Trade','Journal','Macro','Commun
 const pageKey=p=>{if(!p)return '';const k=p.fn+' '+(p.a||'').trim().toUpperCase().split(/\s+/)[0];return GOF[k]?k:p.fn;};
 const PNAME=c=>(G[GOF[c]]||[]).filter(x=>x[0]===c).map(x=>x[1])[0]||NAME[c]||c;
 // a stock's tabs, and the pages behind each one
-const T_=[['Summary',[['DES','Overview'],['SCORE','Scorecard']]],['Chart',[['GP','Price'],['SEAS','By month']]],['Plan',[['PLAN','Game plan'],['REACH','How far it goes']]],['Financials',[['FA','Statements'],['DCF','Valuation'],['RV','Peers'],['DIV','Dividends']]],['Earnings',[['ERN','Reports'],['EE','Estimates']]],
+const T_=[['Summary',[['DES','Overview'],['SCORE','Scorecard']]],['Chart',[['GP','Price'],['SEAS','By month']]],['Plan',[['PLAN','Game plan'],['REACH','How far it goes'],['HABITS','Day habits']]],['Financials',[['FA','Statements'],['DCF','Valuation'],['RV','Peers'],['DIV','Dividends']]],['Earnings',[['ERN','Reports'],['EE','Estimates']]],
  ['Options',[['GEX','Gamma'],['OMON','Chain'],['FLOW','Flow'],['VOL','Volatility']]],['Owners',[['HDS','Holders'],['INS','Insiders'],['OWN','Big funds']]],['News',[['N','News'],['CF','Filings'],['DIFF','10-K changes'],['TXT','Annual report']]]];
 const T1=n=>T_.find(x=>x[0]===n),T_ETF=[['Summary',[['DES','Overview']]],T1('Chart'),T1('Plan'),['Holdings',[['ETF','Inside the fund'],['DIV','Dividends']]],T1('Options'),['News',[['N','News']]]];
 const T_IDX=[T_ETF[0],T1('Chart'),T1('Plan'),T1('Options'),T_ETF[5]],T_FUT=[T_ETF[0],T1('Chart'),T1('Plan'),T_ETF[5]];

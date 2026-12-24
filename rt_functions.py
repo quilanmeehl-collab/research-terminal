@@ -3256,7 +3256,7 @@ def port_write(pf):
     os.replace(tmp, f_)
 
 
-FN_ALIAS = {'news': 'n', 'headlines': 'n', 'ecal': 'cal', 'calendar': 'cal', 'earnings': 'cal', 'portfolio': 'port', 'watchlist': 'wl', 'chart': 'gp', 'price': 'gp', 'financials': 'fa', 'valuation': 'dcf', 'insiders': 'ins', 'options': 'omon', 'holders': 'own', 'owners': 'own', 'dividend': 'div', 'dividends': 'div', 'screener': 'screen', 'ipos': 'ipo', 'debt': 'tsy', 'oil': 'energy', 'currencies': 'fx', 'yields': 'ycrv', 'curve': 'ycrv', 'fractal': 'reach', 'fractals': 'reach', 'howfar': 'reach', 'targets': 'reach'}  # plain words people type, mapped to the page code
+FN_ALIAS = {'news': 'n', 'headlines': 'n', 'ecal': 'cal', 'calendar': 'cal', 'earnings': 'cal', 'portfolio': 'port', 'watchlist': 'wl', 'chart': 'gp', 'price': 'gp', 'financials': 'fa', 'valuation': 'dcf', 'insiders': 'ins', 'options': 'omon', 'holders': 'own', 'owners': 'own', 'dividend': 'div', 'dividends': 'div', 'screener': 'screen', 'ipos': 'ipo', 'debt': 'tsy', 'oil': 'energy', 'currencies': 'fx', 'yields': 'ycrv', 'curve': 'ycrv', 'fractal': 'reach', 'fractals': 'reach', 'howfar': 'reach', 'targets': 'reach', 'gap': 'habits', 'gaps': 'habits', 'gapfill': 'habits', 'firsthour': 'habits', 'openingrange': 'habits', 'orb': 'habits', 'dayhabits': 'habits', 'daystats': 'habits'}  # plain words people type, mapped to the page code
 
 
 PORT_VIEWS = ["Holdings", "Report card"]
@@ -10650,7 +10650,7 @@ def alrt_all(t="", a="", **kw):
 # ------------------------------------------------------------------ pages that live in their own file
 # Each file registers its pages with @F.fn like the ones above and may add to FAST_OK, WARM_PAGES and JOBS.
 # They are loaded last, so everything in this file is there for them.
-MORE_FILES = ("rt_push", "rt_plan", "rt_reach", "rt_prep", "rt_setups", "rt_ai", "rt_journal")
+MORE_FILES = ("rt_push", "rt_plan", "rt_reach", "rt_habits", "rt_prep", "rt_setups", "rt_ai", "rt_journal")
 
 
 def _load_more():

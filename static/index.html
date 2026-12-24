@@ -465,9 +465,9 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 <script>
 const $=id=>document.getElementById(id),views=$('views'),cmd=$('cmd'),sug=$('sug');
 let FN={},ctx='',ctxType='',hist=[],hi=-1,V=[],split=false,pid=0,sel=-1,sugItems=[],findTimer=null;
-const EQ=[['DES','Overview'],['SCORE','Scorecard'],['GP','Chart'],['PLAN','Game plan'],['REACH','How far'],['FA','Financials'],['DCF','Valuation'],['RV','Peers'],['EE','Estimates'],['ERN','Earnings'],['N','News'],['OMON','Options'],['GEX','Gamma'],['FLOW','Flow']];
+const EQ=[['DES','Overview'],['SCORE','Scorecard'],['GP','Chart'],['PLAN','Game plan'],['REACH','How far'],['HABITS','Day habits'],['FA','Financials'],['DCF','Valuation'],['RV','Peers'],['EE','Estimates'],['ERN','Earnings'],['N','News'],['OMON','Options'],['GEX','Gamma'],['FLOW','Flow']];
 const EQ_MORE=[['DIV','Dividends'],['OWN','Fund owners'],['DIFF','10-K changes'],['ETF','ETF holdings'],['VOL','Volatility'],['SEAS','Seasonality'],['INS','Insiders'],['HDS','Holders'],['CF','Filings'],['READ','Filing reader'],['TXT','Annual report'],['NOTE','Notes']];
-const NONEQ=[['GP','Chart'],['PLAN','Game plan'],['REACH','How far'],['N','News'],['OMON','Options'],['GEX','Gamma'],['FLOW','Flow'],['VOL','Volatility'],['SEAS','Seasonality'],['NOTE','Notes']];let moreOpen=false;
+const NONEQ=[['GP','Chart'],['PLAN','Game plan'],['REACH','How far'],['HABITS','Day habits'],['N','News'],['OMON','Options'],['GEX','Gamma'],['FLOW','Flow'],['VOL','Volatility'],['SEAS','Seasonality'],['NOTE','Notes']];let moreOpen=false;
 const NAV=[['Markets'],['MKT','Market overview'],['MAP','Market map'],['WIRE','News wire'],['CAL','Calendar'],['BREADTH','Market breadth'],
  ['ROT','Sector rotation',1],['UVOL','Unusual volume',1],['IPO','IPO calendar',1],['DIVCAL','Dividend calendar',1],['FOLLOW','Following on X',1],
  ['Research'],['SCR','Find ideas'],['SCREEN','Stock screener'],['IBUY','Insider buying'],['COMP','Compare stocks'],
@@ -759,7 +759,7 @@ const LIBS={lw:['https://cdn.jsdelivr.net/npm/lightweight-charts@5.4.0/dist/ligh
 const LIBP={};
 // Pages with a look of their own live in their own file (static/x/NAME.js), fetched the first time one is opened or about to be.
 // A file adds itself with RTX.name=(el,b,p)=>{draw b into el; return {update(b){new numbers, same page}}}; the server sends {type:'x',x:'name',...}.
-const XF=__XFILES__,XP={},XPAGE={PLAN:'plan',REACH:'reach',PREP:'prep',SETUP:'setup',READ:'ai',JOURNAL:'journal'};
+const XF=__XFILES__,XP={},XPAGE={PLAN:'plan',REACH:'reach',HABITS:'habits',PREP:'prep',SETUP:'setup',READ:'ai',JOURNAL:'journal'};
 window.RTX={css(k,t){if(!$('xcss_'+k)){const s=document.createElement('style');s.id='xcss_'+k;s.textContent=t;document.head.appendChild(s);}}};
 function xLib(f){return XP[f]||(XP[f]=new Promise((yes,no)=>{const s=document.createElement('script');s.src='/x/'+f+'.js?h='+(XF[f]||'');s.async=true;s.onload=()=>yes(true);
   s.onerror=()=>{delete XP[f];s.remove();no(new Error('part did not load'));};document.head.appendChild(s);}));}
@@ -1216,6 +1216,7 @@ function help(){if(IW<=820)return phoneHelp();const p={fn:'HELP',t:'',a:'',param
   ${row('Chart','How has the price moved? The top buttons change the time range. The third row adds Bollinger bands, VWAP, MACD or earnings dates. To compare, type a second ticker after VS, like '+T_+' GP 1Y VS QQQ.',T_+' GP')}
   ${row('Game plan','Which prices matter today and this week? Recent highs and lows, averages and option levels, how far it usually moves, and what news is due.',T_+' PLAN')}
   ${row('How far it goes','What is the chance of the next prices before the move turns? And of my target before my stop? Counted in the past moves of this stock.',T_+' REACH')}
+  ${row('Day habits','Does the gap close the same day? What is still likely at this time of the day? The first hour and yesterday\'s high and low, counted in past days.',T_+' HABITS')}
   ${row('Financials','Revenue, profit, debt and cash over several years or quarters.',T_+' FA')}
   ${row('Valuation','What is a share worth? Put in your own WACC and growth for a fair value, or flip to see how much growth the price already assumes.',T_+' DCF')}
   ${row('Peers','How does it stack up against similar companies on price and profitability?',T_+' RV')}
@@ -1404,7 +1405,7 @@ function fresh(p){const el=p.el&&p.el.querySelector('.fresh');if(!el)return;if(!
   el.title=(tip?tip+' ':'')+'Shows how fresh this page is. US stock prices from Yahoo are close to real time during the session. Pages with charts and quotes refresh on their own every minute while the market is open (Settings to turn off).';}
 // Auto-refresh: chart, quote and market pages reload every 60 s while their market is open and the tab is visible.
 // New prices are put into the chart in place, so a chart you have zoomed, moved or stretched keeps its view.
-const AUTO_FN=new Set(['GP','DES','MKT','MAP','WL','TAPE','QUOTE','GEX','FLOW','UVOL','SCR','BREADTH','PLAN','REACH','PREP']);
+const AUTO_FN=new Set(['GP','DES','MKT','MAP','WL','TAPE','QUOTE','GEX','FLOW','UVOL','SCR','BREADTH','PLAN','REACH','HABITS','PREP']);
 // An open page nobody has touched for five minutes asks every five minutes instead of every minute. The first touch brings it up to date.
 let ACT=Date.now();const idle=()=>Date.now()-ACT>300000;
 ['pointerdown','keydown','wheel','touchstart','mousemove'].forEach(ev=>addEventListener(ev,()=>{const was=idle();ACT=Date.now();if(was)catchUp();},{passive:true,capture:true}));
