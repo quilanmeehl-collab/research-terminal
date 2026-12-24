@@ -37,7 +37,7 @@ RT_ALERT_TOPIC=
 ```
 
 `RT_WORKERS` is how many web processes run (one per processor core, at most 3 or 4: each needs memory of its own). `RT_ALERT_TOPIC` is your own alarm: make up a
-long name that nobody can guess, subscribe to it in the free ntfy app, and the site pushes to it when pages fail, Yahoo or the SEC is down for 15 minutes, the disk
+long name that nobody can guess, subscribe to it in the free ntfy app, and the site pushes to it when pages fail, a number on the site is off in the nightly check, Yahoo or the SEC is down for 15 minutes, the disk
 gets full, the background work hung or the nightly prices did not come.
 
 Run it as a service (`/etc/systemd/system/research-terminal.service`, replace USER):
@@ -166,7 +166,10 @@ asked once to confirm they are 18 or older. Without a key none of it exists.
   promoting the site to a big group. `DIRECT_URL` (above) takes most requests off Vercel. Tailscale Funnel has a bandwidth limit of its own that cannot be raised.
 - Everything a member saves is in `data/users/<their number>/` and shown to nobody else. `data/paper_share.json` lists who put their paper account on the leaderboard; not in it means private.
   Keep the folder to yourself: `chmod 700 data`.
-- `data/hot/`, `data/cache/` and `data/finra/` hold shared copies of public market data so pages open quickly. They rebuild themselves and are cleaned by themselves.
+- `data/hot/`, `data/cache/`, `data/finra/` and `data/chains/` hold shared copies of public market data so pages open quickly. They rebuild themselves and are cleaned by themselves.
+- `data/keep.sqlite` grows by about 40 MB a year: five-minute prices of the main futures and what options cost near the close. No free source has the past of these, so keep a copy, but do not
+  put it into a daily upload.
+- `data/push_key.pem` is the key the site signs phone alerts with. If it is lost, everybody has to turn alerts on again on every device.
 - Optional Supabase sign-in (email + password with email reset): `RT_LOGIN=supabase`, `SUPABASE_URL`, `SUPABASE_KEY` (the publishable key). In Supabase set Site URL to your address and add `https://YOUR-ADDRESS/login` to Redirect URLs.
 - `RT_LOGIN=` (empty) means no sign-in: an account lives in the browser that made it. Clearing cookies loses access unless the person saved their private link.
 - Optional Discord sign-in: set `RT_LOGIN=discord`, `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` (discord.com/developers > OAuth2, redirect URL `https://YOUR-ADDRESS/auth/callback`). `DISCORD_GUILD_ID` limits it to one server.

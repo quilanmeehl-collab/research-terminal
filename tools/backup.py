@@ -4,7 +4,8 @@
   .venv/bin/python tools/backup.py --check COPY       open a copy (FOLDER/2026-12-24) and say whether everything is there and readable
 
 Safe while the site is running. Databases are copied with SQLite's own backup, which never catches one half saved (a plain cp does, now and then).
-Copies of market data (data/hot, data/cache, data/finra) are left out, they rebuild themselves. The two big databases of public data are only kept in the newest copy.
+Copies of market data (data/hot, data/cache, data/finra, data/chains) are left out, they rebuild themselves. The three big databases of public data are only kept
+in the newest copy.
 Prints what it saved, never what is in it. Ends with 0 when all is well and 1 when something is missing or damaged, so a script can act on it.
 The copy holds passwords (as hashes), keys and everything members wrote: keep it as private as the server.
 """
@@ -20,8 +21,8 @@ import sys
 import time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-LEAVE = {"hot", "cache", "finra", "next"}  # folders in data/ that rebuild themselves
-BIG = {"data/prices.sqlite", "data/insiders.sqlite"}  # public data, only in the newest copy
+LEAVE = {"hot", "cache", "finra", "next", "chains"}  # folders in data/ that rebuild themselves
+BIG = {"data/prices.sqlite", "data/insiders.sqlite", "data/keep.sqlite"}  # public data, only in the newest copy. keep.sqlite cannot be fetched again
 MUST = ("data/accounts.json", "data/session.key", "settings.txt")  # accounts only when people sign in with a name and password (RT_LOGIN=local)
 KEEP = 14
 
