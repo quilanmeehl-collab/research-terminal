@@ -180,7 +180,9 @@ def build(t, call, strike, exp, now):
         out["flags"].append(f"Hardly anybody trades this one ({oi:,.0f} open contracts). It can be hard to sell again.")
     if today_:
         out["flags"].append(f"It ends today at {'1:00' if exp in F.PAPER_EARLY else '4:00'} pm. If {t.replace('^', '')} is not {way} {k:g} by then, it is worth nothing.")
-    if not t.startswith("^"):
+    if t.startswith("^"):
+        out["flags"].append("Index options pay out in cash, there are no shares to receive. The classic monthly ones (third Friday) stop trading the day before and are settled at that morning's opening prices.")
+    else:
         try:
             e = F.earnings_date(t)
             if e and now.date().isoformat() <= e <= exp:
@@ -192,11 +194,14 @@ def build(t, call, strike, exp, now):
 
 @F.fn("option", "One option in plain words: what it costs, what the stock has to do, the chance, and what it is worth at every price on the way", "NVDA OPTION 190C 2027-01-15 · SPY OPTION P600")
 def option(t="", a="", side="", strike="", exp="", **kw):
-    t = F.T(t)
-    t = F.OPT_ALIAS.get(t, t)
+    t0 = F.T(t)
+    t = F.OPT_ALIAS.get(t0, t0)
     call, k, e = read_words(a, side, strike, exp)
     now = F.et_now()
     b = build(t, call, k, e, now)
+    if t0.endswith("=F") and t0 != t:
+        b["first"] = F.fut_say(t0, t, F.fut_gap(t0, b["spot"])[0])
+        t = t0
     return {"title": b["what"], "sub": "", "ctx": t, "blocks": [{"type": "x", "x": "option", **b}], "next": [f"{t} OMON {b['exp']}", f"{t} PLAN", "JOURNAL"],
             "source": f"{b['when']} Prices from Yahoo, delayed. The rest is worked out with the Black-Scholes formula at {RATE * 100:g}% interest, without dividends. For learning, not advice."}
 

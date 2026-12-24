@@ -468,6 +468,9 @@ let FN={},ctx='',ctxType='',hist=[],hi=-1,V=[],split=false,pid=0,sel=-1,sugItems
 const EQ=[['DES','Overview'],['SCORE','Scorecard'],['GP','Chart'],['PLAN','Game plan'],['REACH','How far'],['HABITS','Day habits'],['FA','Financials'],['DCF','Valuation'],['RV','Peers'],['EE','Estimates'],['ERN','Earnings'],['N','News'],['OMON','Options'],['OPTION','One option'],['GEX','Gamma'],['FLOW','Flow']];
 const EQ_MORE=[['DIV','Dividends'],['OWN','Fund owners'],['DIFF','10-K changes'],['ETF','ETF holdings'],['VOL','Volatility'],['SEAS','Seasonality'],['INS','Insiders'],['HDS','Holders'],['CF','Filings'],['READ','Filing reader'],['TXT','Annual report'],['NOTE','Notes']];
 const NONEQ=[['GP','Chart'],['PLAN','Game plan'],['REACH','How far'],['HABITS','Day habits'],['N','News'],['OMON','Options'],['OPTION','One option'],['GEX','Gamma'],['FLOW','Flow'],['VOL','Volatility'],['SEAS','Seasonality'],['NOTE','Notes']];let moreOpen=false;
+// the pages that make sense for a fund, a future, a coin or a currency
+const FUTOPT=/^(M?NQ|M?ES|RTY|M2K)=F$/,menuOf=(ty,t)=>{ty=/-USD$/.test(t)?'CRYPTOCURRENCY':/=X$/.test(t)?'CURRENCY':/=F$/.test(t)?'FUTURE':ty;const opt=!['CURRENCY','CRYPTOCURRENCY','MUTUALFUND'].includes(ty)&&(ty!=='FUTURE'||FUTOPT.test(t||'')),L=NONEQ.filter(x=>(opt||!['OMON','OPTION','GEX','FLOW'].includes(x[0]))&&(x[0]!=='HABITS'||!['CURRENCY','CRYPTOCURRENCY','MUTUALFUND'].includes(ty)));
+  return ty==='ETF'||ty==='MUTUALFUND'?[L[0],['ETF','What is inside'],['DIV','Dividends'],...L.slice(1)]:L;};
 const NAV=[['Markets'],['MKT','Market overview'],['MAP','Market map'],['WIRE','News wire'],['CAL','Calendar'],['BREADTH','Market breadth'],
  ['ROT','Sector rotation',1],['UVOL','Unusual volume',1],['IPO','IPO calendar',1],['DIVCAL','Dividend calendar',1],['FOLLOW','Following on X',1],
  ['Research'],['SCR','Find ideas'],['SCREEN','Stock screener'],['IBUY','Insider buying'],['COMP','Compare stocks'],
@@ -867,7 +870,7 @@ function headerDraw(q){if(!q||q.error||q.t!==ctx)return;const kind_=ctxType;
     if(q._sess)SESS=q._sess;headerExt(q);
   }catch(e){}
   if(kind_!==ctxType)tabsBar();}
-function tabsBar(){const cur=V.length?V[V.length-1].fn:'';const list=(ctxType&&ctxType!=='EQUITY')?NONEQ:EQ;
+function tabsBar(){const cur=V.length?V[V.length-1].fn:'';const list=(ctxType&&ctxType!=='EQUITY')?menuOf(ctxType,ctx):EQ;
   const eq=list===EQ;const inMore=eq&&eqMore().some(x=>x[0]===cur);const tb=([c,n])=>`<span class="stab${c===cur?' on':''}" data-f="${c}">${n}</span>`;
   const m2=!!(window.m2on&&window.m2on()),exp=!m2&&(moreOpen||inMore);   // new phone layout: More opens a sheet, the row never grows
   $('stabs').innerHTML=list.map(tb).join('')+(eq?(m2&&inMore?tb(EQ_MORE.find(x=>x[0]===cur)):'')+`<span class="stab${inMore&&!m2?' on':''}" data-more="1">More ${exp?'\u25B4':'\u25BE'}</span>`+(exp?'<span style="flex-basis:100%;height:0"></span>'+eqMore().map(tb).join(''):''):'')+`<span class="stab r" data-split="1" title="Show two views side by side">${split?'◧ Single view':'◧ Split view'}</span>`;
@@ -2033,6 +2036,7 @@ body.m2 .pbody>.note:not(.warn){order:70;font-size:12.5px;color:#9aa3b8;backgrou
 .shstats div{background:#161a28;border-radius:12px;padding:9px 11px;min-width:0}.shstats small{display:block;font-size:11px;color:#9aa3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .shstats b{display:block;font-size:14px;font-weight:600;margin-top:2px;line-height:1.25;overflow-wrap:anywhere}
 .shstats div.gl{text-decoration:none;cursor:pointer}.shstats div.gl small{text-decoration:underline dotted;text-underline-offset:3px;white-space:normal}
+.shin{padding:16px 18px 0}.shin h3{margin:0 0 6px;font-size:16px}.shin div{display:grid;grid-template-columns:56px minmax(0,1fr) 50px;gap:10px;align-items:center;min-height:30px;font-size:14px}.shin b{font-weight:600}.shin em{font-style:normal;text-align:right;color:#9aa3b8}.shin i{height:7px;border-radius:7px;background:rgba(255,255,255,.1);overflow:hidden}.shin u{display:block;height:100%;border-radius:7px;background:#8ea2d8}.shin p{margin:6px 0 0;font-size:13px;line-height:1.45;color:#9aa3b8}
 .shbiz{padding:16px 18px 0}.shbiz h3{margin:0 0 6px;font-size:16px}.shbiz p{margin:0;font-size:14px;line-height:1.5;color:#c3cadb;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
 .shbiz.open p{display:block}.shbiz button{all:unset;cursor:pointer;display:inline-block;min-height:44px;line-height:44px;min-width:60px;font-size:14px;font-weight:600;color:#f2f4f8;text-decoration:underline;text-underline-offset:3px}
 .shcards{padding:2px 10px 0}
@@ -2492,7 +2496,7 @@ async function sheetLoad(t,again){let d;try{d=await call('sheet',again?{t}:{t,fa
   SHEETS.delete(t);SHEETS.set(t,{d,at:Date.now()});if(d.t&&d.t!==t)SHEETS.set(d.t,{d,at:Date.now()});if(SHEETS.size>40)SHEETS.delete(SHEETS.keys().next().value);
   const moved=d.t&&d.t!==t;if(moved)M2.t=t=d.t;   // you typed a name, this is its ticker
   sheetDraw(t,d,false);if(moved)chartLoad();if(d._old&&!again)setTimeout(()=>{if(M2.t===t&&sheetEl.classList.contains('open'))sheetLoad(t,true);},AGAIN);}
-const STATGL={'52-week range':'The lowest and highest price over the last year.',Volume:'How many shares changed hands today.','Debt / earnings':'Debt minus cash, divided by one year of operating cash profit (EBITDA). Roughly how many years it would take to pay the debt off. Lower is safer.','Next earnings':'The next day the company reports how it did. The price often jumps or drops then.',Sector:'The part of the economy the company is in.'};
+const STATGL={'Fund size':'All the money people have put into this fund.','Yearly fee':'What the fund keeps for its work. It is taken out of the price bit by bit, you never get a bill.','Yearly gain, 3y':'How much it gained a year on average over the last three years, with dividends.','Yearly gain, 5y':'How much it gained a year on average over the last five years, with dividends.',Kind:'What sort of stocks or bonds it buys.','52-week range':'The lowest and highest price over the last year.',Volume:'How many shares changed hands today.','Debt / earnings':'Debt minus cash, divided by one year of operating cash profit (EBITDA). Roughly how many years it would take to pay the debt off. Lower is safer.','Next earnings':'The next day the company reports how it did. The price often jumps or drops then.',Sector:'The part of the economy the company is in.'};
 function statBox(s){const l=s.l==='Net debt / EBITDA'?'Debt / earnings':s.l,gl=STATGL[l]||glossFor(l);return `<div${gl?` class="gl" data-gl="${esc(gl)}" role="button"`:''}><small>${esc(l)}</small><b>${esc(s.v)}</b></div>`;}
 function bizBox(t,d){let x=String(d.biz||'');if(!x)return '';if(x.length>=900)x=x.slice(0,x.lastIndexOf('. ')+1)||x;
   const o=M2.bizOpen===t;return `<div class="shbiz${o?' open':''}"><h3>What it does</h3><p>${esc(x)}</p><button type="button" data-biz aria-expanded="${o}">${o?'Less':'More'}</button></div>`;}
@@ -2507,6 +2511,7 @@ function sheetDraw(t,d,old){const body=sheetEl.querySelector('#sh_body');
   let h=`<div class="shpx${old?' wasold':''}"><div class="big">${q.last==null?'':nf(q.last,2)}</div>${q.chg==null?'':`<div class="chg ${cls(q.chg)}">${q.abs==null?'':(q.chg>=0?'+':'\u2212')+nf(Math.abs(q.abs),2)+' '}(${sg(q.chg)}) ${dayWord(t)}</div>`}${ext}</div>
    ${chartBox(t)}`;
   if((d.stats||[]).length)h+=`<div class="shstats${d.stats.length===4?' n4':''}">${d.stats.map(statBox).join('')}</div>`;
+  if(d.fund&&d.fund.top.length){const F=d.fund;h+=`<div class="shin" data-shrun="${esc(t)} ETF" role="button"><h3>What is inside</h3>${F.top.slice(0,5).map(r=>`<div><b>${esc(r.t)}</b><i><u style="width:${Math.min(100,r.w/F.top[0].w*100).toFixed(1)}%"></u></i><em>${nf(r.w,1)}%</em></div>`).join('')}<p>${F.sum?`The ten biggest are ${nf(F.sum,0)}% of the fund. `:''}One share is a small piece of everything in it.</p></div>`;}
   h+=bizBox(t,d);
   h+='<div class="shcards">';
   const card=(title,go,cmd,inner)=>`<div class="m2card" data-shrun="${esc(cmd)}" role="button"><div class="ch"><h3>${title}</h3><span class="go">${go}${sv('chev')}</span></div>${inner}</div>`;
@@ -2516,7 +2521,7 @@ function sheetDraw(t,d,old){const body=sheetEl.querySelector('#sh_body');
     `<div style="display:flex;justify-content:space-between;font-size:13px"><span class="m2up">${I.bull} bullish</span><span class="m2dn">${I.bear} bearish</span></div>`+(I.judged>=3?`<div class="d" style="font-size:13px;margin-top:8px">${Math.round(I.right/I.judged*100)}% of these calls are right so far</div>`:''));}
   if(d.rev&&d.rev.rows.length>1){const mx=Math.max(...d.rev.rows.map(r=>r.v));h+=card('Financials','All numbers',t+' FA',`<div class="d" style="margin-bottom:10px">Sales ${esc(d.rev.last)}${d.cur?' '+esc(d.cur):''}${d.rev.g==null?'':', '+(d.rev.g>=0?'up ':'down ')+nf(Math.abs(d.rev.g),0)+'% from the year before'}</div><div class="shbars">${d.rev.rows.map((r,i,A)=>`<span><em>${bigf(r.v)}</em><i class="${i===A.length-1?'now':''}" style="height:${Math.max(6,r.v/mx*46).toFixed(0)}px"></i>${esc(r.y)}</span>`).join('')}</div>`);}
   h+='</div>';
-  const L=(d.type==='EQUITY'?EQ.concat(EQ_MORE):NONEQ).filter(x=>x[0]!=='DES'&&x[0]!=='SCORE'&&(typeof FN==='undefined'||FN[x[0]]));
+  const L=(d.type==='EQUITY'?EQ.concat(EQ_MORE):menuOf(d.type,t)).filter(x=>x[0]!=='DES'&&x[0]!=='SCORE'&&(typeof FN==='undefined'||FN[x[0]]));
   h+=`<div class="m2sec" style="margin:22px 18px 8px"><h2>More on ${esc(t.replace(/^\^/,''))}</h2></div><div class="shgrid">${L.map(x=>`<div data-shrun="${esc(t)} ${x[0]}" role="button">${esc(x[1])}</div>`).join('')}</div>`;
   const px_=body.querySelector('.shpx .big'),was=M2.drawn===t&&px_?px_.textContent:'',after=()=>{const b=body.querySelector('.shpx .big');if(b)roll(b,was,b.textContent,parseFloat(b.textContent.replace(/,/g,''))>=parseFloat(was.replace(/,/g,'')));segTo(body.querySelector('.shrng'),'rng');if(lq())ltMood();};
   if(M2.drawn===t&&sheetPatch(body,h)){if(!body.querySelector('#sh_chart svg.ln'))chartDraw();after();return;}
@@ -2690,7 +2695,7 @@ function hubOpen(mode){const p=gpPanel();if(!p)return;if(!hubEl){hubEl=document.
   const bars=(ivT?'<h4>One candle</h4>'+one('iv',ivT):'')+(exT?'<h4>Hours</h4>'+one('ext',exT):'');
   const tile=(h,v,ic,label,on)=>`<div data-h="${h}" data-v="${v||''}" class="${on?'on':''}" role="button">${ci(ic)}${label}</div>`;
   const stock=typeof ctxType!=='undefined'&&['EQUITY','ETF'].includes(ctxType);
-  const info=(typeof ctxType!=='undefined'&&ctxType&&ctxType!=='EQUITY'?NONEQ:EQ.concat(EQ_MORE)).filter(x=>!['GP','DES'].includes(x[0])&&(typeof FN==='undefined'||FN[x[0]]));
+  const info=(typeof ctxType!=='undefined'&&ctxType&&ctxType!=='EQUITY'?menuOf(ctxType,ctx):EQ.concat(EQ_MORE)).filter(x=>!['GP','DES'].includes(x[0])&&(typeof FN==='undefined'||FN[x[0]]));
   hubEl.innerHTML=`<div class="hb"><div class="shgrab"><i></i></div><div class="hh"><h3>${mode==='tf'?'Time range':'Chart tools'}</h3><button class="m2ib" data-hx="1" aria-label="Close" style="background:#1c2132">${ci('x')}</button></div>`+
     (mode==='tf'?tfs+bars:`${stock?`<div class="wide" data-h="paper" role="button">Paper trade ${esc(p.t)}</div>`:''}
      <h4>TOOLS</h4><div class="gr">${tile('ind','','ind','Indicators')}${tile('cmp','','cmp','Compare')}${tile('alert','','bell','Alerts')}${tile('reset','','reset','Reset view')}</div>

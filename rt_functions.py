@@ -2660,8 +2660,8 @@ def hds(t="", a="", **kw):
 # ------------------------------------------------------------------ OMON: options
 @fn("omon", "Options chain, implied vol smile, put/call ratios", "AAPL OMON")
 def omon(t="", a="", exp="", **kw):
-    t = T(t)
-    t = OPT_ALIAS.get(t, t)
+    t0 = T(t)
+    t = OPT_ALIAS.get(t0, t0)
     tk = yft(t)
     exps = cached(("exps", t), 3600, lambda: list(tk.options or []))
     if not exps:
@@ -2729,9 +2729,9 @@ def omon(t="", a="", exp="", **kw):
             ("c_impliedVolatility", "C IV%", "num1"), ("strike", "STRIKE", "num2"), ("p_impliedVolatility", "P IV%", "num1"),
             ("p_openInterest", "P OI", "num0"), ("p_volume", "P vol", "num0"), ("p_bid", "P bid", "num2"), ("p_go", "P ask", "cmdbtn")]
     notes.append("Tap a price under ask to see what that one option costs, what it needs and what you can lose.")
-    return {"title": f"{t} OMON", "sub": "options monitor", "ctx": t, "when": notes[0], "kpis": k, "kpis_after": False, "notes": notes, "tabs": [{"param": "exp", "options": tabs_, "current": exp, "labels": {e: day_text(e) for e in tabs_}}],
+    return fut_page(t0, t, {"title": f"{t} OMON", "sub": "options monitor", "ctx": t, "when": notes[0], "kpis": k, "kpis_after": False, "notes": notes, "tabs": [{"param": "exp", "options": tabs_, "current": exp, "labels": {e: day_text(e) for e in tabs_}}],
             "blocks": [grid(smile, oi), table(rows, cols, "Chain, strikes within 20% of spot")],
-            "source": "Yahoo Finance via yfinance, delayed. Expected move: from the price of the call plus the put nearest to the stock price."}
+            "source": "Yahoo Finance via yfinance, delayed. Expected move: from the price of the call plus the put nearest to the stock price."})
 
 
 # ------------------------------------------------------------------ SCR: screens
@@ -4043,7 +4043,48 @@ def version(**kw):
     return {"local": local, "latest": remote, "update": newer, "repo": repo}
 
 # ------------------------------------------------------------------ options positioning: shared chain loader for GEX and FLOW
-OPT_ALIAS = {"SPX": "^SPX", "NDX": "^NDX", "RUT": "^RUT", "VIX": "^VIX", "NQ": "^NDX", "ES": "^SPX", "NQ=F": "^NDX", "ES=F": "^SPX", "^GSPC": "^SPX"}
+OPT_ALIAS = {"SPX": "^SPX", "NDX": "^NDX", "RUT": "^RUT", "VIX": "^VIX", "NQ": "^NDX", "ES": "^SPX", "NQ=F": "^NDX", "ES=F": "^SPX", "^GSPC": "^SPX",
+             "MNQ=F": "^NDX", "MES=F": "^SPX", "RTY=F": "^RUT", "M2K=F": "^RUT"}
+IDX_WORDS = {"^NDX": "the Nasdaq 100 (NDX)", "^SPX": "the S&P 500 (SPX)", "^RUT": "the Russell 2000 (RUT)"}
+
+
+def fut_gap(t, spot):
+    """How far a future stands above the index whose options it borrows, and what the future costs now. Two times None when that cannot be said."""
+    import rt_plan
+    try:
+        bars = rt_plan.get_bars(t, "5m")
+        gap = rt_plan.index_gap(bars, spot, et_now())
+        return (gap, bars[-1][4]) if gap is not None and abs(gap) < spot * .05 else (None, None)
+    except Exception as e:
+        loop_log("future over index", e)
+        return None, None
+
+
+def fut_say(t0, t, gap=None):
+    s = f"Free data has no options on {t0[:-2]} itself, so these are the options on its index, {IDX_WORDS.get(t, t)}."
+    if gap is None:
+        return s
+    n = f"{abs(gap):,.0f} points"
+    return s + (f" {t0[:-2]} stands about {n} {'above' if gap > 0 else 'below'} the index: {'add' if gap > 0 else 'take off'} that to find a strike on the {t0[:-2]} chart." if abs(gap) >= 1 else "")
+
+
+def fut_page(t0, t, d, say=None):
+    """An option page somebody opened for a future: it says whose options these are, and the future stays the one on screen."""
+    if not t0.endswith("=F") or t0 == t:
+        return d
+    say = say or fut_say(t0, t, fut_gap(t0, opt_spot(t))[0])
+    old, new = t + " ", t0 + " "
+    d["ctx"], d["title"], d["next"] = t0, d["title"].replace(old, new, 1), [x.replace(old, new, 1) for x in d.get("next") or []]
+    for b in d["blocks"]:
+        for r in b.get("rows") or [] if b.get("type") == "table" else []:
+            for k_, v in r.items():
+                if isinstance(v, str) and "|" + old in v:
+                    r[k_] = v.replace("|" + old, "|" + new)
+    if d.get("notes") and d.get("when") == d["notes"][0]:
+        d["when"] = d["notes"][0] = f"{say} {d['when']}"
+    else:
+        d["notes"] = [say, *(d.get("notes") or [])]
+    return d
 
 
 OPT_DAYS = 45           # how far ahead gamma, walls and flow look
@@ -4336,11 +4377,19 @@ def gex_calc(rows, spot, now=None):
 
 @fn("gex", "Gamma exposure: dealer positioning by strike, call wall, put wall, flip level", "SPY GEX · QQQ GEX · SPX GEX · AAPL GEX")
 def gex(t="", a="", **kw):
-    t = T(t)
-    t = OPT_ALIAS.get(t, t)
+    t0 = T(t)
+    t = OPT_ALIAS.get(t0, t0)
     ch, rows = opt_load(t), opt_chain(t)
-    spot = opt_spot(t)
+    spot, gap, say = opt_spot(t), 0.0, None
+    if t0.endswith("=F"):  # a future: the levels of its index, moved to where the future trades
+        up_, now_ = fut_gap(t0, spot)
+        if up_ is not None:
+            spot, gap = now_ - up_, up_
+            say = fut_say(t0, t) + f" The levels are moved {'up' if gap > 0 else 'down'} by {abs(gap):,.0f} points to fit {t0[:-2]}."
     total, by, flip, grid, prof = gex_calc(rows, spot)
+    if gap:
+        by = {round(k_ + gap): v for k_, v in by.items()}  # whole points
+        spot, flip, grid = spot + gap, flip + gap if flip else flip, [float(x) + gap for x in grid]
     near = {k_: v for k_, v in by.items() if 0.88 * spot <= k_ <= 1.12 * spot} or by
     ks = sorted(near)
     above = {k_: v for k_, v in near.items() if k_ >= spot} or near   # call wall = biggest call gamma at or above price (resistance)
@@ -4369,9 +4418,9 @@ def gex(t="", a="", **kw):
              "Assumes dealers bought the calls and sold the puts. Nobody outside can check that. Open interest updates once a day, so this is a map of positioning, not a live signal."]
     if imp:
         notes.append(f"Expected move on {day_text(imp['day'])}: about \u00b1{imp['pct']:.1f}%, two days in three. From what the options that expire {day_text(imp['exp'])} cost.")
-    return {"title": f"{t} GEX", "sub": "gamma exposure", "ctx": t, "imp": imp, "when": when, "kpis": k, "kpis_after": True, "notes": notes, "next": [f"{t} FLOW", f"{t} OMON"],
+    return fut_page(t0, t, {"title": f"{t} GEX", "sub": "gamma exposure", "ctx": t, "imp": imp, "when": when, "kpis": k, "kpis_after": True, "notes": notes, "next": [f"{t} FLOW", f"{t} OMON"],
             "blocks": [c1, c2, table(trows, [("k", "Strike", "num2"), ("dist", "From spot", "spct1"), ("c", "Call gamma $", "big"), ("p", "Put gamma $", "big"), ("net", "Net $", "big")], title="Biggest strikes")],
-            "source": f"Our calculation from Yahoo option chains (open interest and implied vol), expiries {exps[0]} to {exps[-1]}. Black-Scholes gamma, 4.5% rate. Not advice."}
+            "source": f"Our calculation from Yahoo option chains (open interest and implied vol), expiries {exps[0]} to {exps[-1]}. Black-Scholes gamma, 4.5% rate. Not advice."}, say)
 
 
 # ------------------------------------------------------------------ FLOW: free order-flow proxies (options activity + FINRA short volume)
@@ -4409,8 +4458,8 @@ def finra_short(t, days=20):
 
 @fn("flow", "Options activity and short-selling volume: where the unusual trading is", "AAPL FLOW · SPY FLOW")
 def flow(t="", a="", **kw):
-    t = T(t)
-    t = OPT_ALIAS.get(t, t)
+    t0 = T(t)
+    t = OPT_ALIAS.get(t0, t0)
     chd = opt_load(t)
     rows, spot, day = opt_live(chd["rows"]) or chd["rows"], chd["spot"], opt_day_word(chd)
     today = day == "Today"
@@ -4457,7 +4506,7 @@ def flow(t="", a="", **kw):
             notes.append("Short volume is not short interest: market makers short constantly to fill buy orders, so 40 to 50% is normal. Watch for changes from a stock's own average.")
             src += " Short volume: FINRA daily short sale volume files (off-exchange trades)."
     notes.append("This is not a live tape. Real order flow (footprint, delta, depth) needs a paid exchange feed.")
-    return {"title": f"{t} FLOW", "sub": "options and short-sale flow", "ctx": t, "when": notes[0], "kpis": k, "notes": notes, "next": [f"{t} GEX", f"{t} OMON"], "blocks": blocks, "source": src + " Delayed data. Not advice."}
+    return fut_page(t0, t, {"title": f"{t} FLOW", "sub": "options and short-sale flow", "ctx": t, "when": notes[0], "kpis": k, "notes": notes, "next": [f"{t} GEX", f"{t} OMON"], "blocks": blocks, "source": src + " Delayed data. Not advice."})
 
 
 # ------------------------------------------------------------------ CAL: what is coming up (earnings for my stocks, Fed, data releases, auctions)
@@ -4949,8 +4998,8 @@ def ern(t="", a="", **kw):
 # ------------------------------------------------------------------ VOL: implied vs realized volatility, term structure, skew
 @fn("vol", "Volatility: what options imply vs how much the stock really moves", "AAPL VOL")
 def vol(t="", a="", **kw):
-    t = T(t)
-    t = OPT_ALIAS.get(t, t)
+    t0 = T(t)
+    t = OPT_ALIAS.get(t0, t0)
     ahead(("chain", t), lambda: opt_load(t))
     px = _naive_index(daily(t, 2)[0])["close"].dropna()
     lr = np.log(px / px.shift(1)).dropna()
@@ -4995,8 +5044,8 @@ def vol(t="", a="", **kw):
         notes.append("Option data did not load, so only realized volatility is shown.")
     blocks.append(chart([{"type": "scatter", "x": [d_.strftime("%Y-%m-%d") for d_ in rv20s.index[-252:]], "y": [float(v) for v in rv20s.iloc[-252:]], "line": {"color": WHITE, "width": 1.5}, "name": "Realized 20d"}],
                         {"yaxis": {"ticksuffix": "%"}}, 240, "Realized volatility (20-day), past year"))
-    return {"title": f"{t} VOL", "sub": "volatility", "ctx": t, "kpis": k, "notes": notes, "next": [f"{t} GEX", f"{t} ERN"], "blocks": blocks,
-            "source": "Realized: daily closes. Implied: Yahoo option chains, at-the-money, nearest expiries. A free source has no implied-vol history, so the percentile is on realized vol."}
+    return fut_page(t0, t, {"title": f"{t} VOL", "sub": "volatility", "ctx": t, "kpis": k, "notes": notes, "next": [f"{t} GEX", f"{t} ERN"], "blocks": blocks,
+            "source": "Realized: daily closes. Implied: Yahoo option chains, at-the-money, nearest expiries. A free source has no implied-vol history, so the percentile is on realized vol."})
 
 
 # ------------------------------------------------------------------ SEAS: seasonality
@@ -7063,6 +7112,38 @@ def _etf_top10(t):
                 for i, r in th.iterrows()]
     except Exception:
         return []
+
+
+def fund_facts(t):
+    """What somebody new needs to know about a fund: how big it is, what it costs, what it paid out, how it did, and what is in it."""
+    i = info(t) or {}
+    fee, part = num(i.get("netExpenseRatio")), num(i.get("annualReportExpenseRatio"))  # Yahoo gives the first in percent, the second as a fraction
+    fee = fee if fee is not None else part * 100 if part is not None else None
+    fee = fee if fee is not None and 0 <= fee <= 6 else None
+    year = lambda k_: (lambda v: v * 100 if v is not None and -.9 < v < 3 else None)(num(i.get(k_)))
+    born = num(i.get("fundInceptionDate"))
+
+    def top():
+        L = _etf_top10(t)
+        if not L:
+            raise RuntimeError("no holdings")
+        return [{"t": r["tk"], "name": r["name"], "w": round(r["w"], 2)} for r in L[:10]]
+    try:
+        L = cached(("fundtop", t), 86400, top, disk=True, swr=14 * 86400)
+    except Exception:
+        L = []
+    return {"size": num(i.get("totalAssets")), "fee": fee, "paid": year("yield") if year("yield") is not None else year("trailingAnnualDividendYield"), "y3": year("threeYearAverageReturn"), "y5": year("fiveYearAverageReturn"),
+            "since": dt.datetime.fromtimestamp(born, dt.timezone.utc).year if born is not None and abs(born) < 4e9 else None, "kind": i.get("category") or "", "family": i.get("fundFamily") or "",
+            "top": L, "sum": round(sum(r["w"] for r in L), 1) if len(L) >= 10 else None}
+
+
+def fund_stats(f, room=True):
+    """The same as short lines for the summary of a fund. room: is there space for what the fee means in dollars (a phone's small boxes have none)."""
+    fee = f["fee"]
+    cost = "" if not fee or not room else f", ${fee * 10:,.2f} per $1,000" if fee * 10 < 10 else f", ${fee * 10:,.0f} per $1,000"
+    return [("Fund size", "$" + _big(f["size"]) if f["size"] else None), ("Yearly fee", None if fee is None else "none" if fee == 0 else f"{fee:.2f}%{cost}"),
+            ("Dividend yield", f"{f['paid']:.1f}%" if f["paid"] else None), ("Yearly gain, 3y", f"{f['y3']:+.1f}%" if f["y3"] is not None else None),
+            ("Yearly gain, 5y", f"{f['y5']:+.1f}%" if f["y5"] is not None else None), ("Kind", f["kind"] or None), ("Started", str(f["since"]) if f["since"] else None)]
 
 
 def _etf_key(r):
@@ -9161,6 +9242,9 @@ def sheet(t="", full="", **kw):
               ("52-week range", f"{m['lo']:,.0f} to {m['hi']:,.0f}" if m.get("lo") and m.get("hi") and m["hi"] >= 20 else (f"{m['lo']:.2f} to {m['hi']:.2f}" if m.get("lo") and m.get("hi") else None)),
               ("Volume", _big(vol)), ("Net debt / EBITDA", "net cash" if nd is not None and nd < 0 else (f"{nd:.1f}x" if nd is not None else None)), ("Next earnings", ed),
               ("Dividend yield", f"{m['dy']:.2f}%" if m.get("dy") else None), ("Sector", m.get("sector"))]
+        if (out["type"] or "") in ("ETF", "MUTUALFUND"):  # a fund has no profit and no debt of its own
+            out["fund"] = fund_facts(t)
+            st = fund_stats(out["fund"], full) + [x for x in st if x[0] in ("52-week range", "Volume")]
         f2 = lambda v: None if v is None else (f"{v:,.0f}" if abs(v) >= 1000 else f"{v:,.2f}")
         op, dh, dl, pc, a50, a200 = (num(i.get(k_)) for k_ in ("regularMarketOpen", "dayHigh", "dayLow", "regularMarketPreviousClose", "fiftyDayAverage", "twoHundredDayAverage"))
         st += [("Open", f2(op)), ("Day range", f"{f2(dl)} to {f2(dh)}" if dl and dh else None), ("Previous close", f2(pc)), ("50-day average", f2(a50)), ("200-day average", f2(a200))]
