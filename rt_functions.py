@@ -2676,9 +2676,13 @@ def omon(t="", a="", exp="", **kw):
     oi = chart([{"type": "bar", "x": x, "y": near["c_openInterest"].tolist(), "name": "Call OI", "marker": {"color": UP}},
                 {"type": "bar", "x": x, "y": (-near["p_openInterest"]).tolist(), "name": "Put OI", "marker": {"color": DN}}],
                {"barmode": "relative", "showlegend": True, "legend": {"orientation": "h", "y": 1.12}}, 300, "Open interest by strike")
-    cols = [("c_bid", "C bid", "num2"), ("c_ask", "C ask", "num2"), ("c_volume", "C vol", "num0"), ("c_openInterest", "C OI", "num0"),
+    go = lambda r_, s_: f"{r_[s_ + '_ask']:,.2f}|{t} OPTION {s_.upper()}{r_['strike']:g} {exp}" if num(r_.get(s_ + "_ask")) and num(r_.get("strike")) else None
+    for r_ in rows:  # the price to buy at opens the page about this one option
+        r_["c_go"], r_["p_go"] = go(r_, "c"), go(r_, "p")
+    cols = [("c_bid", "C bid", "num2"), ("c_go", "C ask", "cmdbtn"), ("c_volume", "C vol", "num0"), ("c_openInterest", "C OI", "num0"),
             ("c_impliedVolatility", "C IV%", "num1"), ("strike", "STRIKE", "num2"), ("p_impliedVolatility", "P IV%", "num1"),
-            ("p_openInterest", "P OI", "num0"), ("p_volume", "P vol", "num0"), ("p_bid", "P bid", "num2"), ("p_ask", "P ask", "num2")]
+            ("p_openInterest", "P OI", "num0"), ("p_volume", "P vol", "num0"), ("p_bid", "P bid", "num2"), ("p_go", "P ask", "cmdbtn")]
+    notes.append("Tap a price under ask to see what that one option costs, what it needs and what you can lose.")
     return {"title": f"{t} OMON", "sub": "options monitor", "ctx": t, "when": notes[0], "kpis": k, "kpis_after": False, "notes": notes, "tabs": [{"param": "exp", "options": tabs_, "current": exp, "labels": {e: day_text(e) for e in tabs_}}],
             "blocks": [grid(smile, oi), table(rows, cols, "Chain, strikes within 20% of spot")],
             "source": "Yahoo Finance via yfinance, delayed. Expected move: from the price of the call plus the put nearest to the stock price."}
@@ -3467,7 +3471,7 @@ def port_write(pf):
     os.replace(tmp, f_)
 
 
-FN_ALIAS = {'news': 'n', 'headlines': 'n', 'ecal': 'cal', 'calendar': 'cal', 'earnings': 'cal', 'portfolio': 'port', 'watchlist': 'wl', 'chart': 'gp', 'price': 'gp', 'financials': 'fa', 'valuation': 'dcf', 'insiders': 'ins', 'options': 'omon', 'holders': 'own', 'owners': 'own', 'dividend': 'div', 'dividends': 'div', 'screener': 'screen', 'ipos': 'ipo', 'debt': 'tsy', 'oil': 'energy', 'currencies': 'fx', 'yields': 'ycrv', 'curve': 'ycrv', 'fractal': 'reach', 'fractals': 'reach', 'howfar': 'reach', 'targets': 'reach', 'gap': 'habits', 'gaps': 'habits', 'gapfill': 'habits', 'firsthour': 'habits', 'openingrange': 'habits', 'orb': 'habits', 'dayhabits': 'habits', 'daystats': 'habits'}  # plain words people type, mapped to the page code
+FN_ALIAS = {'news': 'n', 'headlines': 'n', 'ecal': 'cal', 'calendar': 'cal', 'earnings': 'cal', 'portfolio': 'port', 'watchlist': 'wl', 'chart': 'gp', 'price': 'gp', 'financials': 'fa', 'valuation': 'dcf', 'insiders': 'ins', 'options': 'omon', 'holders': 'own', 'owners': 'own', 'dividend': 'div', 'dividends': 'div', 'screener': 'screen', 'ipos': 'ipo', 'debt': 'tsy', 'oil': 'energy', 'currencies': 'fx', 'yields': 'ycrv', 'curve': 'ycrv', 'fractal': 'reach', 'fractals': 'reach', 'howfar': 'reach', 'targets': 'reach', 'gap': 'habits', 'gaps': 'habits', 'gapfill': 'habits', 'firsthour': 'habits', 'openingrange': 'habits', 'orb': 'habits', 'dayhabits': 'habits', 'daystats': 'habits', 'contract': 'option', 'call': 'option', 'put': 'option'}  # plain words people type, mapped to the page code
 
 
 PORT_VIEWS = ["Holdings", "Report card"]
@@ -11581,7 +11585,7 @@ def alrt_all(t="", a="", **kw):
 # ------------------------------------------------------------------ pages that live in their own file
 # Each file registers its pages with @F.fn like the ones above and may add to FAST_OK, WARM_PAGES and JOBS.
 # They are loaded last, so everything in this file is there for them.
-MORE_FILES = ("rt_push", "rt_plan", "rt_reach", "rt_habits", "rt_prep", "rt_setups", "rt_ai", "rt_journal", "rt_check", "rt_keep")
+MORE_FILES = ("rt_push", "rt_plan", "rt_reach", "rt_habits", "rt_option", "rt_prep", "rt_setups", "rt_ai", "rt_journal", "rt_check", "rt_keep")
 
 
 def _load_more():

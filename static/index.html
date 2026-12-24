@@ -465,9 +465,9 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 <script>
 const $=id=>document.getElementById(id),views=$('views'),cmd=$('cmd'),sug=$('sug');
 let FN={},ctx='',ctxType='',hist=[],hi=-1,V=[],split=false,pid=0,sel=-1,sugItems=[],findTimer=null;
-const EQ=[['DES','Overview'],['SCORE','Scorecard'],['GP','Chart'],['PLAN','Game plan'],['REACH','How far'],['HABITS','Day habits'],['FA','Financials'],['DCF','Valuation'],['RV','Peers'],['EE','Estimates'],['ERN','Earnings'],['N','News'],['OMON','Options'],['GEX','Gamma'],['FLOW','Flow']];
+const EQ=[['DES','Overview'],['SCORE','Scorecard'],['GP','Chart'],['PLAN','Game plan'],['REACH','How far'],['HABITS','Day habits'],['FA','Financials'],['DCF','Valuation'],['RV','Peers'],['EE','Estimates'],['ERN','Earnings'],['N','News'],['OMON','Options'],['OPTION','One option'],['GEX','Gamma'],['FLOW','Flow']];
 const EQ_MORE=[['DIV','Dividends'],['OWN','Fund owners'],['DIFF','10-K changes'],['ETF','ETF holdings'],['VOL','Volatility'],['SEAS','Seasonality'],['INS','Insiders'],['HDS','Holders'],['CF','Filings'],['READ','Filing reader'],['TXT','Annual report'],['NOTE','Notes']];
-const NONEQ=[['GP','Chart'],['PLAN','Game plan'],['REACH','How far'],['HABITS','Day habits'],['N','News'],['OMON','Options'],['GEX','Gamma'],['FLOW','Flow'],['VOL','Volatility'],['SEAS','Seasonality'],['NOTE','Notes']];let moreOpen=false;
+const NONEQ=[['GP','Chart'],['PLAN','Game plan'],['REACH','How far'],['HABITS','Day habits'],['N','News'],['OMON','Options'],['OPTION','One option'],['GEX','Gamma'],['FLOW','Flow'],['VOL','Volatility'],['SEAS','Seasonality'],['NOTE','Notes']];let moreOpen=false;
 const NAV=[['Markets'],['MKT','Market overview'],['MAP','Market map'],['WIRE','News wire'],['CAL','Calendar'],['BREADTH','Market breadth'],
  ['ROT','Sector rotation',1],['UVOL','Unusual volume',1],['IPO','IPO calendar',1],['DIVCAL','Dividend calendar',1],['FOLLOW','Following on X',1],
  ['Research'],['SCR','Find ideas'],['SCREEN','Stock screener'],['IBUY','Insider buying'],['COMP','Compare stocks'],
@@ -766,7 +766,7 @@ const LIBS={lw:['https://cdn.jsdelivr.net/npm/lightweight-charts@5.4.0/dist/ligh
 const LIBP={};
 // Pages with a look of their own live in their own file (static/x/NAME.js), fetched the first time one is opened or about to be.
 // A file adds itself with RTX.name=(el,b,p)=>{draw b into el; return {update(b){new numbers, same page}}}; the server sends {type:'x',x:'name',...}.
-const XF=__XFILES__,XP={},XPAGE={PLAN:'plan',REACH:'reach',HABITS:'habits',PREP:'prep',SETUP:'setup',READ:'ai',JOURNAL:'journal'};
+const XF=__XFILES__,XP={},XPAGE={PLAN:'plan',REACH:'reach',HABITS:'habits',OPTION:'option',PREP:'prep',SETUP:'setup',READ:'ai',JOURNAL:'journal'};
 window.RTX={css(k,t){if(!$('xcss_'+k)){const s=document.createElement('style');s.id='xcss_'+k;s.textContent=t;document.head.appendChild(s);}}};
 function xLib(f){return XP[f]||(XP[f]=new Promise((yes,no)=>{const s=document.createElement('script');s.src='/x/'+f+'.js?h='+(XF[f]||'');s.async=true;s.onload=()=>yes(true);
   s.onerror=()=>{delete XP[f];s.remove();no(new Error('part did not load'));};document.head.appendChild(s);}));}
