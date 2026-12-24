@@ -1322,6 +1322,7 @@ async function savePref(o){Object.assign(PREFS,o);applyStrips();bootKeep();try{a
 function etOpen(){const f=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short',hour:'numeric',minute:'numeric',hour12:false}).formatToParts(new Date());
   const g=k=>(f.find(x=>x.type===k)||{}).value;const wd=g('weekday'),m=(+g('hour')%24)*60+(+g('minute'));return !['Sat','Sun'].includes(wd)&&m>=570&&m<960;}
 let MKT_OPEN=null,SESS='';   // from the server: is the US stock market really open (holidays and early closes included)
+const dayWord=t=>!SESS||SESS==='open'||SESS==='post'||/[=^]|-USD$/.test(t||'')?'today':'last session';   // before the bell and on weekends the move on screen is the last trading day's
 function etParts(){const f=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short',hour:'numeric',minute:'numeric',hour12:false}).formatToParts(new Date());
   const g=k=>(f.find(x=>x.type===k)||{}).value;return {wd:g('weekday'),m:(+g('hour')%24)*60+(+g('minute'))};}
 function futOpen(){const {wd,m}=etParts();if(wd==='Sat')return false;if(wd==='Sun')return m>=1080;if(wd==='Fri')return m<1020;return !(m>=1020&&m<1080);}   // CME: Sun 6pm to Fri 5pm, daily 5 to 6pm break
@@ -2394,7 +2395,7 @@ function sheetOpen(t){t=String(t||'').trim().toUpperCase();if(!t)return;ensureSh
   const had=SHEETS.get(t),k=had?null:known(t);
   if(had)sheetDraw(t,had.d,Date.now()-had.at>20000);
   else if(k&&k.last!=null){if(k.name)sheetEl.querySelector('#sh_nm').textContent=k.name;sheetEl.querySelector('#sh_tk').textContent=t;   // the row you tapped already had the price
-    sheetEl.querySelector('#sh_body').innerHTML=`<div class="shpx wasold"><div class="big">${nf(k.last,2)}</div>${k.chg==null?'':`<div class="chg ${cls(k.chg)}">${sg(k.chg)} today</div>`}</div>${chartBox(t)}<div class="skel" style="padding:18px;animation:none"><div class="row"><div class="sk"></div><div class="sk"></div><div class="sk"></div></div><div class="sk big" style="height:110px"></div></div>`;}
+    sheetEl.querySelector('#sh_body').innerHTML=`<div class="shpx wasold"><div class="big">${nf(k.last,2)}</div>${k.chg==null?'':`<div class="chg ${cls(k.chg)}">${sg(k.chg)} ${dayWord(t)}</div>`}</div>${chartBox(t)}<div class="skel" style="padding:18px;animation:none"><div class="row"><div class="sk"></div><div class="sk"></div><div class="sk"></div></div><div class="sk big" style="height:110px"></div></div>`;}
   else sheetEl.querySelector('#sh_body').innerHTML='<div class="skel" style="padding:18px 18px 0;animation:none"><div class="sk" style="height:44px;width:50%"></div></div>'+chartBox(t)+'<div class="skel" style="padding:18px;animation:none"><div class="row"><div class="sk"></div><div class="sk"></div><div class="sk"></div></div></div>';
   M2.drawn=t;chartLoad();
   sheetEl.querySelector('#sh_body').scrollTop=0;requestAnimationFrame(()=>sheetEl.classList.add('open'));document.documentElement.style.overflow='hidden';document.body.classList.add('sheeton');starPaint();segTo(sheetEl.querySelector('.shrng'),'rng');if(lq())ltMood();
@@ -2403,7 +2404,7 @@ function sheetOpen(t){t=String(t||'').trim().toUpperCase();if(!t)return;ensureSh
 function sheetClose(quiet){if(!sheetEl||!sheetEl.classList.contains('open'))return;sheetEl.classList.remove('open');document.documentElement.style.overflow='';document.body.classList.remove('sheeton');if(lq())ltMood();
   if(M2.q&&M2.t){M2.last={t:M2.t,last:M2.q.last,chg:M2.q.chg};lastPaint();}}
 function lastPaint(){let el=document.querySelector('.m2last');if(!el){el=document.createElement('div');el.className='m2last';el.setAttribute('role','button');document.body.appendChild(el);el.onclick=()=>M2.last&&sheetOpen(M2.last.t);}
-  const L=M2.last;if(!L){el.classList.remove('show');return;}el.innerHTML=`<span class="m2av">${av(L.t)}</span><b>${esc(L.t)} ${L.last==null?'':nf(L.last,2)}</b><span class="${cls(L.chg)}" style="font-size:13px">${sg(L.chg)} today</span>${sv('chev')}`;el.classList.add('show');document.body.classList.add('haslast');}
+  const L=M2.last;if(!L){el.classList.remove('show');return;}el.innerHTML=`<span class="m2av">${av(L.t)}</span><b>${esc(L.t)} ${L.last==null?'':nf(L.last,2)}</b><span class="${cls(L.chg)}" style="font-size:13px">${sg(L.chg)} ${dayWord(L.t)}</span>${sv('chev')}`;el.classList.add('show');document.body.classList.add('haslast');}
 function lastFresh(q){const L=M2.last,x=L&&(q||[]).find(z=>z&&z.t===L.t);if(!x||x.last==null||(x.last===L.last&&x.chg===L.chg))return;M2.last={t:L.t,last:x.last,chg:x.chg};lastPaint();}
 // What the page already knows about a stock from the lists on screen
 function known(t){for(const k of ['wl','tape','mhub']){const d=(MEM[k]||{}).d;if(!d)continue;const x=(d.quotes||d.idx||[]).find(z=>z.t===t);if(x)return x;}return null;}
@@ -2430,7 +2431,7 @@ function sheetDraw(t,d,old){const body=sheetEl.querySelector('#sh_body');
   sheetEl.querySelector('.shcta').style.display=stock?'':'none';starPaint();
   let ext='';if(stock&&typeof SESS!=='undefined'&&SESS!=='open'){const e2=(SESS==='pre'&&q.pre&&q.pre_ts>(q.close_ts||0))?['Pre-market',q.pre]:(q.post&&q.post_ts>(q.close_ts||0))?['After hours',q.post]:null;
     if(e2&&q.last)ext=`<div class="ext">${e2[0]} ${nf(e2[1],2)} <span class="${cls(e2[1]-q.last)}">${sg((e2[1]/q.last-1)*100)}</span></div>`;}
-  let h=`<div class="shpx${old?' wasold':''}"><div class="big">${q.last==null?'':nf(q.last,2)}</div>${q.chg==null?'':`<div class="chg ${cls(q.chg)}">${q.abs==null?'':(q.chg>=0?'+':'\u2212')+nf(Math.abs(q.abs),2)+' '}(${sg(q.chg)}) today</div>`}${ext}</div>
+  let h=`<div class="shpx${old?' wasold':''}"><div class="big">${q.last==null?'':nf(q.last,2)}</div>${q.chg==null?'':`<div class="chg ${cls(q.chg)}">${q.abs==null?'':(q.chg>=0?'+':'\u2212')+nf(Math.abs(q.abs),2)+' '}(${sg(q.chg)}) ${dayWord(t)}</div>`}${ext}</div>
    ${chartBox(t)}`;
   if((d.stats||[]).length)h+=`<div class="shstats${d.stats.length===4?' n4':''}">${d.stats.map(s=>`<div><small>${esc(s.l)}</small><b>${esc(s.v)}</b></div>`).join('')}</div>`;
   h+='<div class="shcards">';
