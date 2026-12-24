@@ -1585,7 +1585,7 @@ def gp(t="", a="", period="", view="CANDLE", add="", vs="", ind="", bars="", iv=
                     "catalog": [{"code": c_[0], "name": c_[1], "group": c_[2], "n": c_[3]} for c_ in GP_IND]},
             "params": {"vs": vs} if vs else {},
             "notes": notes_gp,
-            "blocks": [{**chart(traces, lay, 520), "kind": "price", **extra}], "source": f"{src} · {len(df)} bars · last bar {x[-1]}{hint}"}
+            "blocks": [{**chart(traces, lay, 520), "kind": "price", **extra}], "source": f"{'Yahoo Finance' if 'yfinance' in src else src} · {len(df)} bars · last one {x[-1]} · without dividends{hint}"}
 
 
 # ------------------------------------------------------------------ COMP: relative performance
@@ -7956,7 +7956,7 @@ def paper(t="", a="", view="", raw="", **kw):
     size = paper_size(p)
     blocks.insert(1 if not size["n"] else len(blocks), size)  # on top as long as nothing was traded, at the end after that
     return {"title": "PAPER", "sub": "paper trading", "kpis": k, "notes": notes, "blocks": blocks, "next": ["LEADERS", "PORT", "SCREEN"],
-            "source": "Prices from Yahoo Finance, may be delayed. Pretend money only. Not advice."}
+            "source": "Prices from Yahoo Finance, may be delayed. Dividends are not paid in. Pretend money only. Not advice."}
 
 
 def paper_cmd(ar, raw=""):

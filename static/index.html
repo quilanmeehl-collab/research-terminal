@@ -517,7 +517,7 @@ function fmt(v,f,row){
   if(f==='auto')f=(row&&row._fmt)||'text';
   if(v===null||v===undefined||v==='')return '<span class="dim">-</span>';
   if(f==='text')return esc(v);if(f==='cmd')return `<span class="cmd">${esc(v)}</span>`;
-  if(f==='cmdbtn'){const [l,c]=String(v).split('|');const k_=/^Next lesson/.test(l)?' nextl':/\b(DEL|REMOVE|CANCEL|CLEAR|UNSHARE|RESET|BAN|FDEL|DROP)\b/i.test(c||'')?' danger':/\bBUY\b/i.test(c||'')?' buy':/\bSELL\b/i.test(c||'')?' sell':'';const L_=String(l||'');return `<span class="mini${k_}" data-run="${esc(c)}">${esc(L_.charAt(0).toUpperCase()+L_.slice(1))}</span>`;}
+  if(f==='cmdbtn'){const [l,c]=String(v).split('|');const k_=/^Next lesson/.test(l)?' nextl':/\b(DEL|REMOVE|CANCEL|CLEAR|UNSHARE|RESET|BAN|FDEL|DROP)\b/i.test(c||'')?' danger':/\bBUY\b/i.test(c||'')?' buy':/\bSELL\b/i.test(c||'')?' sell':'';const L_=l==='Open '+c?'Open '+nextLabel(c):String(l||'');return `<span class="mini${k_}" data-run="${esc(c)}">${esc(L_.charAt(0).toUpperCase()+L_.slice(1))}</span>`;}
   if(f==='link'){const i=String(v).indexOf('|');const l=i>0?String(v).slice(0,i):'open',u=i>0?String(v).slice(i+1):String(v);return /^https?:\/\//.test(u)?`<a href="${esc(u)}" target="_blank" rel="noopener">${esc(l)}</a>`:esc(l);}
   if(f==='date')return esc(String(v).slice(0,10));
   if(f==='impact'){const c={High:'imp-h',Medium:'imp-m',Low:'imp-l','Your stock':'imp-s',OK:'imp-ok',Look:'imp-m',Risk:'imp-h','n/a':'imp-l'}[v]||'imp-l';return `<span class="imp ${c}">${esc(v)}</span>`;}
@@ -1126,6 +1126,7 @@ document.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.tar
 // Shortcut chips read as plain words: "IDEAS" -> "Member ideas", "AAPL FA" -> "AAPL Financials"; anything with extra words stays as typed
 function nextLabel(n){const tk=String(n).trim().split(/\s+/);const up=tk.map(x=>x.toUpperCase());
   const FIX={'IDEAS TOP':'Top ideas','IDEAS MINE':'My ideas','IDEAS NEW':'Newest ideas','PAPER ORDERS':'My orders','PAPER HIST':'Trade history','LEARN':'Learning paths'};if(FIX[up.join(' ')])return FIX[up.join(' ')];
+  if(up[0]==='LEARN'&&/^[A-Z]\d+$/.test(up[1]||''))return 'Next lesson';
   if(tk.length===1&&NAME[up[0]])return NAME[up[0]];if(tk.length===2&&NAME[up[1]]&&!NAME[up[0]])return tk[0].toUpperCase()+' '+NAME[up[1]];return n;}
 // ---------- Daily home (0.17.12): greeting, the market's mood, and three cards that change every day.
 function todayShell(){const h=new Date().getHours(),hi=h<5?'Good evening':h<12?'Good morning':h<18?'Good afternoon':'Good evening';
