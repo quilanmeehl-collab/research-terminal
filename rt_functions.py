@@ -11121,7 +11121,7 @@ def alrt_all(t="", a="", **kw):
 # ------------------------------------------------------------------ pages that live in their own file
 # Each file registers its pages with @F.fn like the ones above and may add to FAST_OK, WARM_PAGES and JOBS.
 # They are loaded last, so everything in this file is there for them.
-MORE_FILES = ("rt_push", "rt_plan", "rt_reach", "rt_habits", "rt_prep", "rt_setups", "rt_ai", "rt_journal")
+MORE_FILES = ("rt_push", "rt_plan", "rt_reach", "rt_habits", "rt_prep", "rt_setups", "rt_ai", "rt_journal", "rt_check")
 
 
 def _load_more():
