@@ -1505,6 +1505,12 @@ function settings(){if(V.length===1&&V[0].fn==='SETTINGS')return;window.__prevVi
   $('s_doff').onclick=async()=>{say(m2,await call('alrt',{a:'DIGEST OFF'}));};
   seenDraw();
   acctSection();tabsBar();window.scrollTo({top:0});}
+// which of the account's alert devices this browser is (rt_push.py), or ''
+async function pushHere(){try{const r=await navigator.serviceWorker.getRegistration('/'),s=r&&await r.pushManager.getSubscription();if(!s)return '';
+  return [...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s.endpoint)))].map(x=>x.toString(16).padStart(2,'0')).join('').slice(0,24);}catch(e){return '';}}
+// signing out here also ends the alerts on this device, so the next person at it does not get them
+document.addEventListener('click',e=>{const a=e.target.closest&&e.target.closest('a[href="/auth/logout"]');if(!a||e.defaultPrevented||!('serviceWorker' in navigator))return;e.preventDefault();
+  let went=0;const go=()=>{if(!went){went=1;location.href='/auth/logout';}};setTimeout(go,2000);pushHere().then(id=>id?call('push',{a:'DEL '+id}):0).catch(()=>0).then(go);});
 async function acctSection(){const box=$('s_acct');if(!box||!window.RT_HOSTED)return;let a={};try{a=await (await fetch('/auth/account')).json();}catch(e){return;}
   if(a.mode!=='local'||!a.username){box.innerHTML='';return;}
   box.innerHTML=`<h2>Account</h2>
@@ -1518,7 +1524,7 @@ async function acctSection(){const box=$('s_acct');if(!box||!window.RT_HOSTED)re
   <div class="msg" id="a_m"></div>`;
   const m=$('a_m');
   const post=async(action,extra)=>{const pw=$('a_pw').value;if(!pw){m.textContent='Type your current password first.';$('a_pw').focus();return;}m.textContent='Working...';
-    let d={};try{const r=await fetch('/auth/account/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:pw,...extra})});d=await r.json().catch(()=>({}));}catch(e){d={error:'Could not reach the server.'};}
+    let d={};try{const r=await fetch('/auth/account/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:pw,device:await pushHere(),...extra})});d=await r.json().catch(()=>({}));}catch(e){d={error:'Could not reach the server.'};}
     if(d.error){m.textContent=d.error;return;}
     m.innerHTML=esc(d.msg||'Done.')+(d.code?` <span class="code">${esc(d.code)}</span> <span class="dim">Save it somewhere safe.</span>`:'');
     if(d.deleted)setTimeout(()=>location.href='/login?deleted=1',1500);else if(action==='email')setTimeout(acctSection,1200);};

@@ -164,6 +164,18 @@ def drop(ids):
         F.wjson(_file(), [x for x in devices() if x["id"] not in ids])
 
 
+def forget(u, keep=""):
+    """A new password, signed out everywhere, or the account is gone: its devices get nothing any more, except the one with this id."""
+    if not u:
+        return
+    with F.glock("push_owner"):
+        own = F._gread("push_owner.json", {})
+        F.wjson(F.DATA / "push_owner.json", {k: v for k, v in own.items() if v != u or k == keep})
+        f = _file(u)
+        if f.exists():
+            F.wjson(f, [x for x in _read(f) if x["id"] == keep])
+
+
 # ------------------------------------------------------------------ sending
 def send(title, body, page="", mark="", timeout=8):
     """To every device of this person. Returns how many took it. A device that is gone (alerts turned off, browser removed) is forgotten."""

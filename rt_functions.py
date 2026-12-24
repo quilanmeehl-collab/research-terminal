@@ -8983,6 +8983,11 @@ def forget_user(u):
                 wjson(DATA / name, left())
         except Exception as e:
             loop_log("forget a deleted account", e)
+    try:
+        import rt_push
+        rt_push.forget(u)
+    except Exception as e:
+        loop_log("forget a deleted account's devices", e)
 
 
 # ---------- IDEAS: idea posts with the price when posted
@@ -10884,7 +10889,7 @@ def build_digest():
             lines.append("Reporting earnings today: " + ", ".join(ern_today))
     try:
         if today.isoformat() in fomc_dates():
-            lines.append("Fed decision today at 1:00 PM Central.")
+            lines.append("Fed decision today at 2:00 pm New York time.")
     except Exception:
         pass
     if has_identity():

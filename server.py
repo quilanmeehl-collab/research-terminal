@@ -625,6 +625,7 @@ async def auth_local(action: str, request: Request):
                     return {"error": "That username and recovery code do not match."}, 401
                 code = _set_password(u, pw)
                 _save_accounts(acc)
+                _quiet(u["uid"])
                 return {"ok": True, "uid": u["uid"], "code": code, "v": u["sv"]}, 200
             if action == "resetlink":
                 rt = (u or {}).get("rt") or {}
@@ -634,6 +635,7 @@ async def auth_local(action: str, request: Request):
                 u.pop("rt", None)
                 code = _set_password(u, pw)
                 _save_accounts(acc)
+                _quiet(u["uid"])
                 return {"ok": True, "uid": u["uid"], "code": code, "v": u["sv"]}, 200
             return {"error": "Unknown action."}, 400
     out, status = await run_in_threadpool(work)
@@ -680,6 +682,15 @@ def _set_password(u, pw):
     code, salt = _new_code(), secrets.token_hex(16)
     u.update({"salt": salt, "pw": _hash(pw, salt), "rc": _hash(_norm_code(code), salt), "sv": int(u.get("sv", 0)) + 1})
     return code
+
+
+def _quiet(uid, keep=""):
+    """Whoever was signed in on another device until now gets no more of this account's alerts there. keep: the device that did this."""
+    try:
+        import rt_push
+        rt_push.forget(uid, keep if re.fullmatch(r"[0-9a-f]{24}", str(keep)) else "")
+    except Exception as e:
+        F.loop_log("forget push devices", e)
 
 
 def _find_account(acc, who):
@@ -782,6 +793,7 @@ async def account_action(action: str, request: Request):
                     return {"error": "New password needs at least 8 characters."}, 400
                 code = _set_password(u, new)
                 _save_accounts(acc)
+                _quiet(uid, d.get("device"))
                 return {"ok": True, "code": code, "relogin": (name, u["uid"], u["sv"]), "msg": "Password changed. Other devices are signed out. Here is your new recovery code."}, 200
             if action == "recovery":
                 code = _new_code()
@@ -803,6 +815,7 @@ async def account_action(action: str, request: Request):
             if action == "signout_all":
                 u["sv"] = int(u.get("sv", 0)) + 1
                 _save_accounts(acc)
+                _quiet(uid, d.get("device"))
                 return {"ok": True, "relogin": (name, u["uid"], u["sv"]), "msg": "Signed out everywhere else."}, 200
             if action == "delete":
                 if str(d.get("confirm", "")).strip().upper() != "DELETE":
