@@ -342,11 +342,20 @@ def since_close(clk, now):
 
 
 # ------------------------------------------------------------------ the shared part
+def carry(before, clk):
+    """The saved copy, when its prices still count: it is from the same time of the day, or from the late session and now it is night."""
+    if not before:
+        return None
+    today, phase, day = before["key"].split()
+    late = clk["mode"] == "post" and phase in ("post", "night") and (today, day) == (clk["today"], clk["day"])
+    return before if late or before["key"] == clk["key"] else None
+
+
 def build(deep, now=None, before=None):
     """Everything that is the same for everybody. deep (the background jobs): also look up why the movers move."""
     now = now or _now()
     clk = clock(now)
-    same = before if before and before["key"] == clk["key"] else None
+    same = carry(before, clk)
     names = universe(deep)
     Q, asked, state = {}, [], "closed"
     if clk["mode"]:
@@ -724,7 +733,8 @@ def job():
     if F._trading_day(now.date()) and 4 <= now.hour < 20:  # halts change by the minute; at night the main run is enough
         _start("prep halts", halts_refresh)
     h = F._peek(SHARED)
-    fresh = clk["key"] == _JOB["key"] and time.time() - _JOB["at"] < interval(now) and not (h and not h[1]["deep"])  # a page's quick copy has no reasons yet
+    wait = min(interval(now), 170) if h and h[1]["key"] == clk["key"] and h[1]["state"] in ("down", "old") else interval(now)  # ask again soon, not after half an hour
+    fresh = clk["key"] == _JOB["key"] and time.time() - _JOB["at"] < wait and not (h and not h[1]["deep"])  # a page's quick copy has no reasons yet
     if _JOB["busy"] or fresh:
         return
     _JOB.update(busy=True, at=time.time(), key=clk["key"])
