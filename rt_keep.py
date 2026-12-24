@@ -1,8 +1,9 @@
 """Prices that free sources throw away, kept once a day so that they grow into a history of our own.
 
 Five-minute prices of the main futures and funds: Yahoo only has the last 60 days of them. And what options cost near the close: the move the
-options price in until the end of the week and the volatility for about 30 days. Yahoo has no past option prices at all. Nothing on the site
-needs this yet. With half a year of it the site can say whether options are cheap or dear for this very stock, and count futures nights to the minute.
+options price in until the end of the week and the volatility for about 30 days. Yahoo has no past option prices at all. The page Weekly moves
+(rt_week.py) is made from the newest of them. With half a year of it the site can say whether options are cheap or dear for this very stock, and
+count futures nights to the minute.
 
 Only the background process writes here (data/keep.sqlite), it asks slowly and stops when Yahoo wants a rest. About 40 MB a year."""
 import datetime as dt
@@ -15,13 +16,13 @@ BARS = ("NQ=F", "ES=F", "YM=F", "RTY=F", "GC=F", "CL=F", "SPY", "QQQ", "IWM", "D
 OPTIONS = ("SPY", "QQQ", "IWM", "NVDA", "TSLA", "AAPL", "AMZN", "MSFT", "META", "GOOGL", "AMD", "AVGO", "PLTR", "NFLX", "COIN", "MSTR", "HOOD", "SOFI", "SMCI", "MU", "INTC", "ORCL", "TSM", "BABA", "ASTS",
            "RKLB", "ARM", "CRM", "UBER", "DIS", "BA", "JPM", "XOM", "F", "GME", "SMH", "GLD", "TLT", "XLF", "XLE")
 PAUSE = 4.0                                      # seconds between two requests
-_DONE = {"bars": "", "options": ""}
+_DONE = {"bars": "", "options": "", "first": ""}
 
 
 def con():
     c = sqlite3.connect(F.DATA / "keep.sqlite", timeout=30)
     c.execute("CREATE TABLE IF NOT EXISTS bars5 (t TEXT, ts INTEGER, o REAL, h REAL, l REAL, c REAL, v REAL, PRIMARY KEY (t, ts)) WITHOUT ROWID")
-    c.execute("CREATE TABLE IF NOT EXISTS moves (t TEXT, d TEXT, spot REAL, week TEXT, week_sd REAL, month TEXT, month_iv REAL, PRIMARY KEY (t, d)) WITHOUT ROWID")
+    c.execute("CREATE TABLE IF NOT EXISTS moves (t TEXT, d TEXT, spot REAL, week TEXT, week_sd REAL, month TEXT, month_iv REAL, at TEXT, PRIMARY KEY (t, d)) WITHOUT ROWID")
     c.execute("CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT)")
     return c
 
@@ -88,7 +89,7 @@ def move_of(t, now):
     if not alive:
         raise ValueError("no expirations")
     today = now.date()
-    week = next((e for e in F.opt_weeks(alive) if (dt.date.fromisoformat(e) - today).days >= 1), None)
+    week = next((e for e in F.opt_weeks(alive) if (dt.date.fromisoformat(e) - today).days >= 2), None)  # on Thursday already the week after
     month = min(alive, key=lambda e: abs((dt.date.fromisoformat(e) - today).days - 30))
     spot, out = F.opt_spot(t), []
     for e in (week, month):
@@ -100,10 +101,10 @@ def move_of(t, now):
 
 def keep_moves(names=OPTIONS, now=None):
     now, done = now or F.et_now(), 0
-    day = now.date().isoformat()
+    day, since = now.date().isoformat(), (now - dt.timedelta(minutes=55)).strftime("%H:%M")
     c = con()
     try:
-        have = {r[0] for r in c.execute("SELECT t FROM moves WHERE d=?", (day,))}
+        have = {r[0] for r in c.execute("SELECT t FROM moves WHERE d=? AND at>=?", (day, since))}  # stopped halfway: go on where it stopped
         for t in names:
             if t in have:
                 continue
@@ -112,7 +113,7 @@ def keep_moves(names=OPTIONS, now=None):
             try:
                 spot, week, sd, month, iv = move_of(t, F.et_now())
                 if sd or iv:
-                    c.execute("INSERT OR REPLACE INTO moves VALUES (?,?,?,?,?,?,?)", (t, day, spot, week, sd, month, iv))
+                    c.execute("INSERT OR REPLACE INTO moves VALUES (?,?,?,?,?,?,?,?)", (t, day, spot, week, sd, month, iv, F.et_now().strftime("%H:%M")))
                     c.commit()
                     done += 1
             except Exception as e:
@@ -137,15 +138,31 @@ def moves(t, days=400):
         c.close()
 
 
+def newest():
+    """[(ticker, day, time, price, end of the week, move priced in until then)] of the last day that was kept."""
+    if not (F.DATA / "keep.sqlite").exists():
+        return []
+    c = con()
+    try:
+        return c.execute("SELECT t, d, at, spot, week, week_sd FROM moves WHERE d=(SELECT MAX(d) FROM moves) AND week_sd>0 AND week>''").fetchall()
+    finally:
+        c.close()
+
+
 # ------------------------------------------------------------------ when
 def what_now(now):
-    """'options' in the last 50 minutes before the close (the quotes are best then), 'bars' in the evening after the futures closed."""
+    """'options' in the last 50 minutes before the close (the quotes are best then), 'bars' in the evening after the futures closed. 'first': there
+    is nothing yet, so the first round does not wait for the afternoon."""
     d = now.date()
     if not F._trading_day(d):
         return ""
     end = 13 if d.isoformat() in F.PAPER_EARLY else 16
     left = end * 60 - (now.hour * 60 + now.minute)
-    return "options" if 3 < left <= 50 else "bars" if (now.hour, now.minute) >= (18, 25) and now.hour < 23 else ""
+    if 3 < left <= 50:
+        return "options"
+    if left > 50 and (now.hour, now.minute) >= (9, 50) and not newest():
+        return "first"
+    return "bars" if (now.hour, now.minute) >= (18, 25) and now.hour < 23 else ""
 
 
 def job():
@@ -158,7 +175,12 @@ def job():
         return
 
     def go():
-        (keep_bars if todo == "bars" else keep_moves)()
+        if todo == "bars":
+            keep_bars()
+        else:
+            keep_moves()
+            import rt_week
+            rt_week.make()
         _DONE[todo] = day
     F.bg_job("keep " + todo, go, 900)
 
