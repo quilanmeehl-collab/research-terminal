@@ -262,7 +262,7 @@ def why(t, name, mode, now):
         hit = earn_reason(t, rows, mode, now) or _filing_reason(t, now)
         if hit:
             return hit
-        hit = news_reason(t, name, F.cached(("news", t), 300, lambda: F.yft(t).news or []), now)
+        hit = news_reason(t, name, F.news_raw(t), now)
         return hit or {"k": "none", "text": "No news found"}
     try:
         return F.cached(("prepwhy", t, now.date().isoformat(), mode), 840, look)

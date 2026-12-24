@@ -742,7 +742,7 @@ def facts_for(x):
     except Exception as e:
         _log("facts date", e)
     try:
-        for n in F.parse_news(F.cached(("news", t), 300, lambda: F.yft(t).news or []), t, 3)[:3]:
+        for n in F.parse_news(F.news_raw(t), t, 3)[:3]:
             out.append("Recent headline: " + re.sub(r"\s+", " ", str(n["title"]))[:200])
     except Exception as e:
         _log("facts news", e)

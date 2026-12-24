@@ -2051,6 +2051,26 @@ def news_time(s):
         return None
 
 
+NEWS_OF = {"NQ=F": "QQQ", "MNQ=F": "QQQ", "^NDX": "QQQ", "^IXIC": "QQQ", "ES=F": "SPY", "MES=F": "SPY", "^GSPC": "SPY", "^SPX": "SPY", "YM=F": "DIA", "MYM=F": "DIA", "^DJI": "DIA",
+           "RTY=F": "IWM", "M2K=F": "IWM", "^RUT": "IWM"}
+
+
+def news_raw(t):
+    """Yahoo's headlines, newest first. It files next to nothing under index futures and indexes, so those get the stories on the fund that
+    follows the same index. Stories older than three weeks only when there is hardly anything else."""
+    t = NEWS_OF.get(t, t)
+
+    def when(x):
+        c = x.get("content") if isinstance(x.get("content"), dict) else x
+        return news_time(c.get("pubDate") or c.get("displayTime")) or num(c.get("providerPublishTime")) or 0
+
+    def load():
+        got = sorted(yft(t).news or [], key=when, reverse=True)
+        new = [x for x in got if when(x) > time.time() - 21 * 86400]
+        return new if len(new) >= 4 else got
+    return cached(("news", t), 300, load)
+
+
 def since_moves(t, times):
     """How far the stock has moved since each moment (seconds), in percent: against the 30-minute bar the story came out in for the last
     five days, against the last close before it for older ones. None where there is no price."""
@@ -2093,7 +2113,7 @@ def since_moves(t, times):
 
 def news_top(t, n=3):
     """The newest headlines on a stock, for the Summary page."""
-    raw = parse_news(cached(("news", t), 300, lambda: yft(t).news or []), t, n)
+    raw = parse_news(news_raw(t), t, n)
     ts = [news_time(x["when"]) for x in raw]
     return [{"title": x["title"], "url": x["url"], "pub": x["pub"], "ts": a_, "since": b_} for x, a_, b_ in zip(raw, ts, since_moves(t, ts))]
 
@@ -2102,7 +2122,7 @@ def news_top(t, n=3):
 def news(t="", a="", **kw):
     t = T(t)
     ahead(("quote", t), lambda: quote(t))
-    raw = cached(("news", t), 300, lambda: yft(t).news or [])
+    raw = news_raw(t)
     items = []
     for x in raw[:40]:
         c = x.get("content") if isinstance(x.get("content"), dict) else x
@@ -2120,7 +2140,8 @@ def news(t="", a="", **kw):
         x["since"] = v
     if not items:
         return {"title": f"{t} N", "sub": "news", "ctx": t, "blocks": [{"type": "text", "text": "No headlines returned."}], "source": "Yahoo Finance via yfinance"}
-    return {"title": f"{t} N", "sub": "news", "ctx": t, "blocks": [{"type": "links", "items": items}], "source": "Yahoo Finance via yfinance"}
+    return {"title": f"{t} N", "sub": "news", "ctx": t, "notes": [f"These are the stories about {NEWS_OF[t]}, the fund that follows the same index."] if t in NEWS_OF else [],
+            "blocks": [{"type": "links", "items": items}], "source": "Yahoo Finance via yfinance"}
 
 
 # ------------------------------------------------------------------ RV: peer comparison
@@ -8963,7 +8984,7 @@ def sheet(t="", full="", **kw):
         ahead(("quote", ask), lambda: quote(ask))
         ahead(("sales", ask), lambda: sales_by_year(ask))
         if full:
-            ahead(("news", ask), lambda: cached(("news", ask), 300, lambda: yft(ask).news or []))
+            ahead(("news", ask), lambda: news_raw(ask))
     t = resolve(t) if t else T(t)
     q = quote(t)
     out = {"t": t, "ctx": t, "name": q.get("name") or t, "exch": q.get("exch") or "", "type": q.get("type") or "", "q": q, "stats": []}
