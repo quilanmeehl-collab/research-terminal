@@ -509,7 +509,7 @@ const NAV=[['Markets'],['MKT','Market overview'],['MAP','Market map'],['WIRE','N
  ['FX','Currencies',1],['ENERGY','Energy',1],['COT','Futures positioning',1],['AUC','Treasury auctions',1],['TSY','Treasury and debt',1],
  ['Trade'],['PREP','Before the bell'],['WEEK','Weekly moves'],['SETUP','What happened next'],['PAPER','Paper trading'],['RISK','Position size',1],['OPT','Option calculator',1],
  ['Journal'],['JOURNAL','Trade journal'],   // a group with one page is one line that opens it
- ['Community'],['IDEAS','Ideas'],['LEADERS','Leaderboard'],['LEARN','Learning paths'],['LISTS','Shared watchlists',1],
+ ['Community'],['IDEAS','Ideas'],['LEADERS','Leaderboard'],['UPDOWN','Up or down'],['LEARN','Learning paths'],['LISTS','Shared watchlists',1],
  ['Portfolio'],['WL','Watchlist'],['PORT','My portfolio'],['ALRT','Alerts'],['BOND','Bond calculator',1]];
 // Help pages live behind the Help and gear buttons, not in the sidebar; they still show in search and All pages.
 const NAV_HELP=[['Help'],['HELP','How to use this'],['TOUR','Quick tour'],['PAGES','All pages (Ctrl+K)'],['SETTINGS','Settings'],['WHATSNEW',"What's new"],['SUPPORT','Send feedback']];
@@ -824,7 +824,7 @@ const LIBS={lw:['https://cdn.jsdelivr.net/npm/lightweight-charts@5.4.0/dist/ligh
 const LIBP={};
 // Pages with a look of their own live in their own file (static/x/NAME.js), fetched the first time one is opened or about to be.
 // A file adds itself with RTX.name=(el,b,p)=>{draw b into el; return {update(b){new numbers, same page}}}; the server sends {type:'x',x:'name',...}.
-const XF=__XFILES__,XP={},XPAGE={PLAN:'plan',REACH:'reach',HABITS:'habits',OPTION:'option',PREP:'prep',WEEK:'week',SETUP:'setup',READ:'ai',JOURNAL:'journal'};
+const XF=__XFILES__,XP={},XPAGE={PLAN:'plan',REACH:'reach',HABITS:'habits',OPTION:'option',PREP:'prep',WEEK:'week',SETUP:'setup',READ:'ai',JOURNAL:'journal',UPDOWN:'updown'};
 window.RTX={css(k,t){if(!$('xcss_'+k)){const s=document.createElement('style');s.id='xcss_'+k;s.textContent=t;document.head.appendChild(s);}}};
 function xLib(f){return XP[f]||(XP[f]=new Promise((yes,no)=>{const s=document.createElement('script');s.src='/x/'+f+'.js?h='+(XF[f]||'');s.async=true;s.onload=()=>yes(true);
   s.onerror=()=>{delete XP[f];s.remove();no(new Error('part did not load'));};document.head.appendChild(s);}));}
@@ -1119,7 +1119,7 @@ async function load(p,how){if(window.d2Load&&d2Load(p,how))return;if(XPAGE[p.fn]
   (p.lw||[]).forEach(c=>{try{c.remove();}catch(e){}});p.lw=[];
   charts.forEach(([id,b])=>drawChart(p,id,b,touch));if(window.d2Drawn)d2Drawn(p,d,own);
   if(d.quotes&&!quiet)tick();
-  p.raw='';if(d.set_a!=null)p.a=d.set_a;else if(['NOTE','WL','ALRT','PORT','FOLLOW','SUPPORT','STORE','PAPER','LEADERS','DISCORD','LINK'].includes(p.fn)||/\b(POST|LIKE|DEL|HIDE|SHARE|UNSHARE|COPY|ANSWER|NAME|REPORT|RESTORE|REMOVE|ADD|ALLOW|TEST|MILD|MISSION)\b/.test(p.a||''))p.a='';
+  p.raw='';if(d.set_a!=null)p.a=d.set_a;else if(['NOTE','WL','ALRT','PORT','FOLLOW','SUPPORT','STORE','PAPER','LEADERS','DISCORD','LINK','UPDOWN'].includes(p.fn)||/\b(POST|LIKE|DEL|HIDE|SHARE|UNSHARE|COPY|ANSWER|NAME|REPORT|RESTORE|REMOVE|ADD|ALLOW|TEST|MILD|MISSION)\b/.test(p.a||''))p.a='';
   if(!quiet){const b_=p.el.querySelector('.pbody');b_.classList.remove('in');void b_.offsetWidth;b_.classList.add('in');}requestAnimationFrame(()=>slideAll(p));
   tabsBar();save();}
 // Draw one chart once its library is here. The rest of the page is already on screen by then.
@@ -1373,6 +1373,7 @@ function help(){if(IW<=820)return phoneHelp();const p={fn:'HELP',t:'',a:'',param
   ${row('Weekly moves','How far options think 40 of the most traded stocks and funds can go until Friday, next to how far they usually go in that time.','WEEK')}
   ${row('What happened next','Pick a setup, like a gap up or a 52-week high. See how often stocks were higher afterwards, next to an ordinary day, and which ones show it today.','SETUP')}
   ${row('Paper trading','$100,000 of pretend money to buy and sell real stocks at real prices. Private, unless you put yourself on the leaderboard.','PAPER')}
+  ${row('Up or down','Pick before the bell whether SPY, QQQ and NVDA close higher or lower, and keep a streak going. For fun, no money.','UPDOWN')}
   <tr><th class="l" colspan="3">Journal</th></tr>
   ${row('Trade journal','Write your trades down with why you took them and how you felt, or bring in the file from your broker. It checks them against your own rules and shows what makes and what costs you money. Only you can see it.','JOURNAL')}
   <tr><th class="l" colspan="3">Community</th></tr>
@@ -1630,12 +1631,12 @@ async function acctSection(){const box=$('s_acct');if(!box||!window.RT_HOSTED)re
   $('a_dels').onclick=()=>{if($('a_del').value.trim().toUpperCase()!=='DELETE'){m.textContent='Type DELETE in the box first. This cannot be undone.';return;}post('delete',{confirm:'DELETE'});};}
 // A link only opens pages, it never changes anything. What decides is the page it opens, not how it is written: a page that can change something opens without
 // the words behind it, the ones where a word also only looks something up keep that one word. The server has the same rule (safe_cmd in server.py).
-const WRITE_FNS=['NOTE','SUPPORT','ALRT','PORT','WL','FOLLOW','STORE','PAPER','FILTER','DISCORD','LINK','JOURNAL','AIDESK'],LINK_WORDS={IDEAS:1,LISTS:1,LEADERS:1,LEARN:1,SCREEN:5};
+const WRITE_FNS=['NOTE','SUPPORT','ALRT','PORT','WL','FOLLOW','STORE','PAPER','FILTER','DISCORD','LINK','JOURNAL','AIDESK','UPDOWN'],LINK_WORDS={IDEAS:1,LISTS:1,LEADERS:1,LEARN:1,SCREEN:5};
 function linkCmd(c){let tk=String(c||'').trim().replace(/^[\s\/]+/,'').split(/\s+/).filter(Boolean);const fnOf=x=>(FN[x.toUpperCase()]||{}).name||x.toUpperCase(),i=tk.findIndex(x=>WRITE_FNS.includes(fnOf(x)));if(i>=0)tk=tk.slice(0,i+1);
   const k=tk.findIndex(x=>LINK_WORDS[fnOf(x)]);if(k>=0)tk=tk.slice(0,k+1+LINK_WORDS[fnOf(tk[k])]);const l=tk.join(' ');
   return /\b(ADD|DEL|CLEAR|RESET|DROP|NEW|USE|TEST|DIGEST|FDEL|NAME|RUN|ON|OFF|BUY|SELL|CANCEL|CONFIRM|HIDE|SHOW|POST|LIKE|SHARE|UNSHARE|COPY|ANSWER|REPORT|RESTORE|REMOVE|BAN|UNBAN|ALLOW|MILD|STAR|LB|DAILY|COMMANDS|FILINGS|MISSION)\b/.test(l.toUpperCase())?'':l;}
 const safeCmd=c=>linkCmd(c).toUpperCase();
-const PAL_KW={MKT:'indexes s&p nasdaq dow today',SCR:'gainers losers ideas',SCREEN:'filter growth margin',IBUY:'insiders ceo buying',ROT:'sectors rrg',BREADTH:'advancers decliners 50 day health',UVOL:'volume spike active',SQZ:'short interest fails to deliver',ECO:'gdp inflation cpi jobs unemployment',YCRV:'yield curve treasury bonds',FED:'interest rate cut hike fomc',ODDS:'kalshi polymarket predictions',COT:'futures cftc',WIRE:'press releases sec fed',PORT:'holdings positions report card',WL:'watchlist list',ALRT:'price alert notify phone',CAL:'earnings calendar events',FEED:'sec filings 8-k',COMP:'compare performance',RISK:'position size stop',OPT:'black scholes greeks',BOND:'yield price',GP:'chart price',FA:'income statement balance sheet cash flow',DCF:'valuation fair value',GEX:'gamma dealers',FLOW:'options flow',ERN:'earnings beats eps',SETTINGS:'theme look account password beginner',FOLLOW:'twitter x bluesky kobeissi',FUNDS:'13f hedge funds buffett berkshire burry ackman whales',IPO:'new listings lockup lock-up s-1',DIVCAL:'dividends ex-dividend income yield',TSY:'national debt deficit treasury interest tga',FX:'currencies forex dollar euro yen exchange rate convert',ENERGY:'oil gas gasoline crude inventories eia',SCORE:'scorecard health quality checks',DIV:'dividend safety payout yield',OWN:'who owns hedge funds 13f',DIFF:'10-k risk factors changes',ETF:'fund holdings overlap inside'};
+const PAL_KW={UPDOWN:'game guess predict streak higher lower fun spy qqq nvda',MKT:'indexes s&p nasdaq dow today',SCR:'gainers losers ideas',SCREEN:'filter growth margin',IBUY:'insiders ceo buying',ROT:'sectors rrg',BREADTH:'advancers decliners 50 day health',UVOL:'volume spike active',SQZ:'short interest fails to deliver',ECO:'gdp inflation cpi jobs unemployment',YCRV:'yield curve treasury bonds',FED:'interest rate cut hike fomc',ODDS:'kalshi polymarket predictions',COT:'futures cftc',WIRE:'press releases sec fed',PORT:'holdings positions report card',WL:'watchlist list',ALRT:'price alert notify phone',CAL:'earnings calendar events',FEED:'sec filings 8-k',COMP:'compare performance',RISK:'position size stop',OPT:'black scholes greeks',BOND:'yield price',GP:'chart price',FA:'income statement balance sheet cash flow',DCF:'valuation fair value',GEX:'gamma dealers',FLOW:'options flow',ERN:'earnings beats eps',SETTINGS:'theme look account password beginner',FOLLOW:'twitter x bluesky kobeissi',FUNDS:'13f hedge funds buffett berkshire burry ackman whales',IPO:'new listings lockup lock-up s-1',DIVCAL:'dividends ex-dividend income yield',TSY:'national debt deficit treasury interest tga',FX:'currencies forex dollar euro yen exchange rate convert',ENERGY:'oil gas gasoline crude inventories eia',SCORE:'scorecard health quality checks',DIV:'dividend safety payout yield',OWN:'who owns hedge funds 13f',DIFF:'10-k risk factors changes',ETF:'fund holdings overlap inside'};
 function palItems(){const out=[];let grp='';NAV_ALL.forEach(x=>{if(!x[1]){grp=x[0];return;}if(x[0]==='PAGES')return;out.push({c:x[0],n:x[1],g:grp,run:x[0]});});
   const t=ctx&&/^[A-Z0-9.^=&\/-]{1,20}$/.test(ctx)?ctx:'';EQ.concat(eqMore()).forEach(([c,n])=>out.push({c,n:t?`${n} for ${t}`:n+' (a stock)',g:'Stock pages',run:t?`${t} ${c}`:'',need:!t,fn:c}));return out;}
 function palette(){if(document.querySelector('.pal'))return;const m=document.createElement('div');m.className='pal';m.innerHTML='<div class="pb"><input placeholder="Jump to a page, or type a ticker (chart, insider, calendar...)"><div class="pl"></div></div>';
@@ -1834,7 +1835,7 @@ async function shareAsk(){if(document.querySelector('.shq'))return;let d={error:
   m.innerHTML=`<div class="mbox shq" role="dialog" aria-modal="true" aria-label="Who can see your paper account"><div class="mh">Who can see your paper account<span class="mx" data-close="1" role="button">Close</span></div><div class="mb" style="padding-top:16px">
     ${opt('NOBODY',0,'Only me','Nobody else sees your stocks, your trades or how you are doing.')}${opt('RETURN',1,'My return','You are on the leaderboard with your public name, your return and how many trades you made. Not your stocks.')}${opt('STOCKS',2,'My return and my stocks','People can also open your account there and see which stocks you hold and how big each one is.')}
     ${d.name?`<p class="always sn" hidden>Your public name is <b>${esc(d.name)}</b>.</p>`:'<label class="shn sn" hidden>Public name<input maxlength="20" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="3 to 20 letters or numbers"></label>'}
-    <p class="always">${window.RT_DISCORD?'The top of the leaderboard is also posted in the Discord server. ':''}This is about your practice account only. Your real portfolio and your trade journal are always just for you.</p><div class="msg" aria-live="polite"></div></div><div class="mf"><span></span><button type="button" class="btn go">Save</button></div></div>`;
+    <p class="always">${window.RT_DISCORD?'The top of the leaderboard is also posted in the Discord server. ':''}This is about your practice account only. Your real portfolio and your trade journal are always just for you, unless you post a card of a trade yourself.</p><div class="msg" aria-live="polite"></div></div><div class="mf"><span></span><button type="button" class="btn go">Save</button></div></div>`;
   const q=x=>m.querySelector(x),val=()=>q('input[name=shr]:checked').value,nm=q('.shn input'),say=t=>{q('.msg').textContent=t;},sync=()=>{q('.sn').hidden=val()==='NOBODY';say('');};
   const close=()=>{m.remove();document.removeEventListener('keydown',key,true);},key=e=>{if(e.key==='Escape'){e.stopPropagation();close();}};document.addEventListener('keydown',key,true);
   m.addEventListener('change',e=>{if(e.target.name==='shr'){sync();if(nm&&val()!=='NOBODY'&&IW>820)nm.focus();}});
@@ -2406,7 +2407,7 @@ const cls=v=>Math.abs(v||0)<.005?'m2fl':v>0?'m2up':'m2dn';
 const mon=v=>{const s=nf(Math.abs(v),0);return sgn(v,s)+'$'+s;};
 const bigf=v=>{const a=Math.abs(v);return a>=1e12?nf(v/1e12,2)+'T':a>=1e9?nf(v/1e9,a>=1e11?0:1)+'B':a>=1e6?nf(v/1e6,0)+'M':nf(v,0);};
 const av=t=>esc(String(t).replace(/[^A-Za-z]/g,'').slice(0,2).toUpperCase()||'#');
-const TABMAP={PAPER:'Trade',PREP:'Trade',WEEK:'Trade',SETUP:'Trade',JOURNAL:'Trade',LEADERS:'Community',IDEAS:'Community',LEARN:'Community',LISTS:'Community',MKT:'Markets',MAP:'Markets',WIRE:'Markets',CAL:'Markets',BREADTH:'Markets',ROT:'Markets',UVOL:'Markets',IPO:'Markets',DIVCAL:'Markets',
+const TABMAP={PAPER:'Trade',PREP:'Trade',WEEK:'Trade',SETUP:'Trade',JOURNAL:'Trade',LEADERS:'Community',UPDOWN:'Community',IDEAS:'Community',LEARN:'Community',LISTS:'Community',MKT:'Markets',MAP:'Markets',WIRE:'Markets',CAL:'Markets',BREADTH:'Markets',ROT:'Markets',UVOL:'Markets',IPO:'Markets',DIVCAL:'Markets',
  ECO:'Markets',YCRV:'Markets',FED:'Markets',ODDS:'Markets',FX:'Markets',ENERGY:'Markets',COT:'Markets',AUC:'Markets',TSY:'Markets'};
 /*LQM-JS*/
 // ----- Liquid glass on the phone: slow light behind clear panes
@@ -2739,7 +2740,7 @@ const LIKE='<path d="M7 11v9H4v-9zM7 11l4-8a2.5 2.5 0 0 1 2.5 2.5V9h5a2 2 0 0 1 
 function agoD(ts){const m=Math.round((Date.now()-new Date(ts).getTime())/60000);return isNaN(m)?'':m<60?Math.max(1,m)+'m ago':m<1440?Math.round(m/60)+'h ago':Math.round(m/1440)+'d ago';}
 addEventListener('rt-share',e=>{if(!m2on())return;toast(e.detail.say);const v=views.firstElementChild;if(v&&v.classList.contains('m2trade'))trade(null,true);else if(v&&v.classList.contains('m2comm'))comm();});
 async function comm(seg){seg=seg||M2.cseg||'Ideas';M2.cseg=seg;setTab('Community',false);V.forEach(x=>x.el.remove());V=[];
-  const segs=[['Ideas',''],['Leaderboard',''],['Lessons','LEARN'],['Lists','LISTS']];
+  const segs=[['Ideas',''],['Leaderboard',''],['Up or down','UPDOWN'],['Lessons','LEARN'],['Lists','LISTS']];
   views.innerHTML=`<div class="home m2hub m2comm" style="grid-column:1/-1"><div class="m2head"><h1 class="m2h1">Community</h1></div>
     <div class="m2seg">${segs.map(x=>`<span class="${x[0]===seg?'on':''}" ${x[1]?`data-run="${x[1]}"`:`data-m2cseg="${x[0]}"`} role="button">${x[0]}</span>`).join('')}</div>
     <div id="m2cm"><div class="skel" style="animation:none"><div class="sk big" style="height:130px"></div><div class="sk big" style="height:130px"></div></div></div></div>`;comeIn(views.firstElementChild);segTo(views.querySelector('.m2seg'),'cseg');tabsBar();

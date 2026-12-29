@@ -173,4 +173,5 @@ asked once to confirm they are 18 or older. Without a key none of it exists.
 - Optional Supabase sign-in (email + password with email reset): `RT_LOGIN=supabase`, `SUPABASE_URL`, `SUPABASE_KEY` (the publishable key). In Supabase set Site URL to your address and add `https://YOUR-ADDRESS/login` to Redirect URLs.
 - `RT_LOGIN=` (empty) means no sign-in: an account lives in the browser that made it. Clearing cookies loses access unless the person saved their private link.
 - Optional Discord sign-in: set `RT_LOGIN=discord`, `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` (discord.com/developers > OAuth2, redirect URL `https://YOUR-ADDRESS/auth/callback`). `DISCORD_GUILD_ID` limits it to one server.
+- Optional Up or down in Discord: the bot posts it with buttons at 8:30 am New York time on trading days. Set `DISCORD_UPDOWN_CHANNEL` to the channel ID, and put that server's ID in `DISCORD_COMMAND_GUILD`. It needs `DISCORD_BOT_TOKEN` and `DISCORD_PUBLIC_KEY`, and the bot must be allowed to write in that channel.
 - `RT_DEV_LOGIN=1` adds a test sign-in with no password. Never set it on a public server.

@@ -755,6 +755,43 @@ def find(trades, tid):
     return next((x for x in trades if x["id"] == tid or any(leg["id"] == tid for leg in x.get("legs") or ())), None) or bad("That trade is not there any more.")
 
 
+def card(con, t):
+    """What a picture of this trade says. The server words it, so a paper or typed-in trade cannot be passed off as something else."""
+    if t["open"]:
+        return None
+    ids = [x[0] for x in t["fills"]]
+    fmts = {r["fmt"] for r in con.execute(f"SELECT DISTINCT fmt FROM fills WHERE id IN ({','.join('?' * len(ids))})", ids)}
+    paper = con.execute("SELECT paper FROM accounts WHERE id=?", (t["account_id"],)).fetchone()
+    source = "Paper trade" if fmts == {"paper"} or paper and paper["paper"] else "Typed in by hand" if fmts & {"manual", "mapped", "mapped_trades"} else "From a broker file"
+    long, move = t["dir"] > 0, (t["exit"] - t["entry"]) * t["dir"]
+    name = t["root"] if t["kind"] == "fut" else t["symbol"]
+    if t.get("legs"):
+        good = t["net"]
+        result, what = "Made money" if good > 0 else "Lost money" if good < 0 else "Came out even", name
+    elif t["kind"] == "fut":
+        good = round(move, 4)
+        result, what = f"{good:+,.10g} points", f"{name} {'long' if long else 'short'}"
+    else:
+        good = round(move / t["entry"] * 100, 2) if t["entry"] else 0
+        result, what = f"{good:+,.2f}%", f"{name}{'' if long else ', sold'}" if t["kind"] == "opt" else f"{name} {'long' if long else 'short'}"
+    d = dt.date.fromisoformat(t["day"])
+    px = lambda v: f"{v:,.2f}" if abs(v) >= 1000 or abs(v * 100 - round(v * 100)) < 1e-6 else f"{v:,.4f}"
+    day = f"{d:%b} {d.day}, {d.year}"
+    foot = day if t.get("legs") else f"In {px(t['entry'])}, out {px(t['exit'])}, {day}"
+    return {"from": source, "what": what, "result": result.replace("-", "\u2212", 1) if result[0] == "-" else result, "good": (good > 0) - (good < 0), "foot": foot + (", before fees" if t["fees"] and not t.get("legs") else ""),
+            "name": F.my_name() or ""}
+
+
+def card_title(tid):
+    """The words for Discord. Never the dollars, and nothing the member wrote."""
+    try:
+        with C.reading() as con:
+            c = card(con, find(C.load(con, no_news), ident(tid))) or bad("That trade is still open.")
+        return f"{c['what']}, {c['result']}, {c['from'].lower()}"
+    finally:
+        C.let_go()
+
+
 def trade_delete(a):
     with C.writing() as con:
         t = find(C.load(con, no_news), ident(a.get("id")))
@@ -1151,7 +1188,7 @@ def view(name, a):
         if name == "trade":
             t = find(everything, ident(a.get("id")))
             label = {x[0]: C.leg_label(leg) for leg in t.get("legs") or [] for x in leg["fills"]}
-            return {"trade": C.shown(t), "lists": lists(con), "last_used": C.kv(con, "last_used"), "checks": C.checks(t, everything), "points": points(con),
+            return {"trade": C.shown(t), "lists": lists(con), "last_used": C.kv(con, "last_used"), "checks": C.checks(t, everything), "points": points(con), "card": card(con, t),
                     "fills": [{"time": C.ny(x[5]).strftime("%Y-%m-%d" if x[6] else "%Y-%m-%d %H:%M:%S"), "symbol": label.get(x[0], t["symbol"]),
                                "side": "buy" if x[1] > 0 else "sell", "qty": x[2], "price": x[3], "fee": x[4] if x[7] else None} for x in t["fills"]]}
         if name == "day":
