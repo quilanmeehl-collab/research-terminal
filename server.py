@@ -306,7 +306,7 @@ app.add_middleware(CountBody)
 
 # A shared link must only open pages, never change someone's data. The page it opens decides: one that can change something opens without the words behind it,
 # and where a word also only looks something up, that many words stay. linkCmd in static/index.html is the same rule.
-WRITE_FNS = {"NOTE", "SUPPORT", "ALRT", "PORT", "WL", "FOLLOW", "STORE", "PAPER", "FILTER", "DISCORD", "LINK", "JOURNAL", "AIDESK"}
+WRITE_FNS = {"NOTE", "SUPPORT", "ALRT", "PORT", "WL", "FOLLOW", "STORE", "PAPER", "FILTER", "DISCORD", "LINK", "JOURNAL", "AIDESK", "UPDOWN"}
 LINK_WORDS = {"IDEAS": 1, "LISTS": 1, "LEADERS": 1, "LEARN": 1, "SCREEN": 5}
 WRITE_WORDS = re.compile(r"\b(ADD|DEL|CLEAR|RESET|DROP|NEW|USE|TEST|DIGEST|FDEL|NAME|RUN|ON|OFF|BUY|SELL|CANCEL|CONFIRM|HIDE|SHOW|POST|LIKE|SHARE|UNSHARE|COPY|ANSWER|REPORT|RESTORE|REMOVE|BAN|UNBAN|ALLOW|MILD|STAR|LB|DAILY|COMMANDS|FILINGS|MISSION)\b")
 
@@ -882,7 +882,7 @@ async def discord_interactions(request: Request):
     d = json.loads(body or b"{}")
     if d.get("type") == 1:
         return JSONResponse({"type": 1})
-    if d.get("type") != 2:
+    if d.get("type") not in (2, 3):
         return JSONResponse({"type": 4, "data": {"content": "Not supported.", "flags": 64}})
     gs = F.discord_guilds()
     if not d.get("guild_id") or (gs and str(d["guild_id"]) not in gs):
@@ -892,6 +892,15 @@ async def discord_interactions(request: Request):
     if not allow("d:" + did, 8):
         return JSONResponse({"type": 4, "data": {"content": "Slow down a little and try again in a minute.", "flags": 64}})
     data = d.get("data") or {}
+    if d["type"] == 3:  # a button under one of our messages
+        def pressed():
+            try:
+                import rt_updown
+                return rt_updown.press(data.get("custom_id"), did)
+            except Exception as e:
+                F.loop_log("discord button", e)
+                return {"content": "Something went wrong. Try again in a minute.", "flags": 64, "allowed_mentions": {"parse": []}}
+        return JSONResponse({"type": 4, "data": await run_in_threadpool(pressed)})
     name, opts = data.get("name", ""), {o.get("name"): o.get("value") for o in data.get("options") or []}
 
     def answer():
@@ -945,6 +954,18 @@ async def share_discord(request: Request):
     title = re.sub(r"[`*_~|>@#]", "", str(d.get("title", "")))[:90] or "a page"
     cmd = re.sub(r"[^A-Za-z0-9 .=^&;:/_-]", "", str(d.get("cmd", "")))[:80]
     cmd = safe_cmd(cmd)
+    if d.get("trade") is not None:  # a card of one trade from the journal: what it was is worded here, not by whoever sends it
+        def about():
+            import rt_journal
+            tok = S.USER.set((sess or {}).get("u"))
+            try:
+                return rt_journal.card_title(d["trade"])
+            finally:
+                S.USER.reset(tok)
+        try:
+            title, cmd, d["note"] = await run_in_threadpool(about), "", ""
+        except Exception as e:
+            return JSONResponse({"error": str(e) if type(e) is ValueError else "That did not work. Try again in a minute."}, status_code=400)
     note = re.sub(r"@(everyone|here)|<@[!&]?\d+>", "", str(d.get("note", "")))
     note = re.sub(r"(https?://|www\.)\S*|[\[\]()<>`]|discord\.gg/\S*", "", note, flags=re.I)[:200].strip()
     title = re.sub(r"(https?://|www\.)\S*|[\[\]()<>]", "", title, flags=re.I)[:90] or "a page"

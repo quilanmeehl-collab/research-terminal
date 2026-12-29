@@ -8578,7 +8578,8 @@ def seen(t="", a="", **kw):
     if hosted() and not uid():
         return {"signed": False}
     me, nm = uid() or "local", my_name()
-    return {"signed": True, "name": nm, "share": paper_share(), "words": share_words(), "ideas": sum(1 for x in _ideas() if x.get("u") == me),
+    streak = me in (_gread("updown.json", {}).get("show") or {})
+    return {"signed": True, "name": nm, "share": paper_share(), "words": share_words() + (" Your Up or down streak is on its list." if streak and nm else ""), "ideas": sum(1 for x in _ideas() if x.get("u") == me),
             "lists": [v["list"] for v in _lists().values() if v.get("owner") == me] if nm else []}
 
 
@@ -9378,6 +9379,11 @@ def forget_user(u):
     """Called when an account is deleted: remove its posts, public name, leaderboard setting, Discord link and shared lists."""
     if not u:
         return
+    try:  # first, while it is still known which Discord account was theirs
+        import rt_updown
+        rt_updown.forget(u)
+    except Exception as e:
+        loop_log("forget a deleted account's picks", e)
     for lock, name, left in (("ideas", "ideas.json", lambda: [{**x, "likes": [z for z in x.get("likes", []) if z != u]} for x in _ideas() if x.get("u") != u]),
                              ("paper_names", "paper_names.json", lambda: {n_: v for n_, v in paper_names().items() if v != u}),
                              ("paper_share", "paper_share.json", lambda: {k_: v for k_, v in paper_shares().items() if k_ != u}),
@@ -9438,6 +9444,9 @@ def my_csvs(me):
         p = paper_read(me) if me else paper_read()
         sheet_("my_paper_trades.csv", ["When", "Side", "Ticker", "Shares", "Price", "Value", "Gain on sale"],
                [[x.get("ts", ""), x.get("side", ""), x.get("t", ""), x.get("sh", ""), x.get("px", ""), x.get("value", ""), x.get("realized", "")] for x in (p or {}).get("trades", [])])
+        ud = _gread("updown.json", {}).get("rounds") or {}
+        sheet_("my_up_or_down_picks.csv", ["Day", "Ticker", "Pick"],
+               [[day, t, "Up" if v == "u" else "Down"] for day in sorted(ud) for t, v in ((ud[day].get("p") or {}).get(own) or {}).items()])
         if J.path().exists():
             with J.reading() as con:
                 sheet_("my_journal_trades.csv", ["Opened", "Closed", "Account", "Symbol", "Side", "Quantity", "Entry", "Exit", "Fees", "Net", "Setup", "Why", "Note"],
@@ -10446,6 +10455,8 @@ def filter_page(t="", a="", raw="", **kw):
 
 # ------------------------------------------------------------------ WHATSNEW: release notes shown once after an update
 CHANGELOG = [
+    ["0.23.0", "2026-12-28", [("Up or down", "Before the bell, pick whether SPY, QQQ and NVDA close higher or lower than the day before. Right picks build a streak, one wrong pick starts it over. Nobody sees what you picked, and your streak is only on the list if you put it there.", "UPDOWN"),
+                              ("Play a trade back", "Open a closed trade in your journal and watch it again, candle by candle. Then make a card of it to save or post. The dollars stay off the card unless you switch them on.", "JOURNAL TRADES")]],
     ["0.22.2", "2026-12-24", [("New indicator: Move lines", "Open a chart, tap Indicators and add Move lines. It shows where the move began, the price at which it is over, and the chance to reach the next prices before that. The same count as on the page How far it goes. It says how far, not which way.", "SPY GP 6M MOVE")]],
     ["0.22.1", "2026-12-23", [("Fixed: the More menu on iPhones", "Home at the top of the menu sat under the clock and could not be tapped. With a group open, Settings and Sign out hid behind the bar at the bottom."),
         ("Calmer background", "The light that followed the mouse or your finger is gone.")]],
@@ -12063,14 +12074,19 @@ def discord_page(t="", a="", **kw):
             raise ValueError("Nothing to post yet: nobody is on the leaderboard and no idea has enough likes.")
         n = discord_send(pl)
         msg = f"Posted today's update now to {n} channel{'s' if n != 1 else ''} (the scheduled post still happens)."
+    elif ar[:1] == ["UPDOWN"]:
+        import rt_updown
+        n = rt_updown.post_test()
+        msg = f"Posted Up or down now to {n} channel{'s' if n != 1 else ''} (the morning post still happens)."
     st = _gread("discord_feed.json", {})
     tg = _feed_targets()
     return {"title": "Discord feed", "sub": "Owner only",
             "kpis": [{"l": "Channels", "v": len(tg) or "off"}, {"l": "Command servers", "v": len(discord_guilds()) or "none"}, {"l": "Linked members", "v": len(_dlinks())}, {"l": "Last daily post", "v": st.get("last_sent", "never")},
                      {"l": "Ideas broadcast", "v": len(st.get("ideas", []))}, {"l": "Likes an idea needs", "v": discord_hot_likes()}],
             "notes": ([msg] if msg else []) + ["One post every trading day after 4:20pm New York time: the top 5 on the leaderboard (top 10 on Fridays) and up to 3 ideas that reached the like count. Ideas with fewer likes are never sent.",
-                      "Set it up in settings.txt: DISCORD_BOT_TOKEN and DISCORD_FEED_CHANNEL, or DISCORD_FEED_WEBHOOK. Separate several channels or webhooks with commas. Change the like count with DISCORD_HOT_LIKES. Restart the site after changing it."],
-            "blocks": [], "next": ["DISCORD TEST", "DISCORD DAILY", "DISCORD COMMANDS"], "source": "Discord API"}
+                      "Set it up in settings.txt: DISCORD_BOT_TOKEN and DISCORD_FEED_CHANNEL, or DISCORD_FEED_WEBHOOK. Separate several channels or webhooks with commas. Change the like count with DISCORD_HOT_LIKES. Restart the site after changing it.",
+                      "Up or down: put the channel ID in DISCORD_UPDOWN_CHANNEL and the bot posts it there with buttons at 8:30am New York time on trading days. Empty means it posts nothing. The server has to be in DISCORD_COMMAND_GUILD too, or the buttons do not answer."],
+            "blocks": [], "next": ["DISCORD TEST", "DISCORD DAILY", "DISCORD UPDOWN", "DISCORD COMMANDS"], "source": "Discord API"}
 
 
 # ---------- Discord commands: /leaderboard, /rank, /ideas, /link. Registered to one or more servers only (DISCORD_COMMAND_GUILD),
@@ -12224,6 +12240,11 @@ def link_page(t="", a="", **kw):
             wjson(DATA / "discord_links.json", L)
             wjson(DATA / "discord_codes.json", c)
         msg = f"Linked to Discord account {hit.get('n') or ''}. /rank in Discord now shows you."
+        try:
+            import rt_updown
+            rt_updown.merge(hit["d"], me)
+        except Exception as e:
+            loop_log("up or down after linking", e)
     linked = any(v == me for v in _dlinks().values())
     blocks = [form("LINK {code}", [("code", "Code from /link in Discord", "")], "Link", "")] if not linked else []
     return {"title": "LINK", "sub": "your Discord account",
@@ -12642,7 +12663,7 @@ def alrt_all(t="", a="", **kw):
 # ------------------------------------------------------------------ pages that live in their own file
 # Each file registers its pages with @F.fn like the ones above and may add to FAST_OK, WARM_PAGES and JOBS.
 # They are loaded last, so everything in this file is there for them.
-MORE_FILES = ("rt_push", "rt_plan", "rt_reach", "rt_habits", "rt_option", "rt_prep", "rt_setups", "rt_ai", "rt_journal", "rt_check", "rt_keep", "rt_week")
+MORE_FILES = ("rt_push", "rt_plan", "rt_reach", "rt_habits", "rt_option", "rt_prep", "rt_setups", "rt_ai", "rt_journal", "rt_check", "rt_keep", "rt_week", "rt_updown")
 
 
 def _load_more():
