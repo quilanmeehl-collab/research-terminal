@@ -1,11 +1,12 @@
 """Prices that free sources throw away, kept once a day so that they grow into a history of our own.
 
-Five-minute prices of the main futures and funds: Yahoo only has the last 60 days of them. And what options cost near the close: the move the
+Five-minute prices of the main futures and funds, and of a few stocks (F.FIVE): Yahoo only has the last 60 days of them. The stocks are also
+asked for every ten minutes while the market is open. And what options cost near the close: the move the
 options price in until the end of the week and the volatility for about 30 days. Yahoo has no past option prices at all. The page Weekly moves
 (rt_week.py) is made from the newest of them. With half a year of it the site can say whether options are cheap or dear for this very stock, and
 count futures nights to the minute.
 
-Only the background process writes here (data/keep.sqlite), it asks slowly and stops when Yahoo wants a rest. About 40 MB a year."""
+Only the background process writes here (data/keep.sqlite), it asks slowly and stops when Yahoo wants a rest. About 60 MB a year."""
 import datetime as dt
 import sqlite3
 import time
@@ -35,18 +36,20 @@ def meta(c, k, v=None):
 
 
 # ------------------------------------------------------------------ five-minute prices
-def keep_bars(names=BARS, now=None):
-    """The last 60 days the first time, after that everything since the last visit. A bar that is still being made is left for the next day."""
+def keep_bars(names=None, now=None, live=False):
+    """The last 60 days the first time, after that everything since the last visit. A bar that is still being made is left for the next visit.
+    live: the market is open. Only today is asked for once today was started, and the evening reads the last days again."""
     now, got = now or time.time(), {}
-    c = con()
+    c, wait = con(), 60 if live else 1200
+    today = lambda ts: dt.datetime.fromtimestamp(ts, F.et_now().tzinfo).date()
     try:
-        for t in names:
+        for t in names or dict.fromkeys(BARS + F.FIVE):
             if F.yahoo_resting():
                 break
             last = c.execute("SELECT MAX(ts) FROM bars5 WHERE t=?", (t,)).fetchone()[0] or 0
             days = (now - last) / 86400
             df = None
-            for p in (("5d",) if days < 4 else ("1mo",) if days < 25 else ("60d", "1mo")):
+            for p in (("1d",) if live and today(last) == today(now) else ("5d",) if days < 4 else ("1mo",) if days < 25 else ("60d", "1mo")):
                 try:
                     df = F.yft(t).history(period=p, interval="5m", prepost=True, auto_adjust=False)
                 except Exception as e:
@@ -58,7 +61,7 @@ def keep_bars(names=BARS, now=None):
             if df is not None and len(df):
                 df = df.dropna(subset=["Open", "High", "Low", "Close"])
                 rows = [(t, int(x.timestamp()), float(o), float(h), float(lo), float(cl), float(v or 0)) for x, o, h, lo, cl, v in
-                        zip(df.index, df["Open"], df["High"], df["Low"], df["Close"], df["Volume"]) if lo > 0 and x.timestamp() + 300 < now - 1200]
+                        zip(df.index, df["Open"], df["High"], df["Low"], df["Close"], df["Volume"]) if lo > 0 and x.timestamp() + 300 < now - wait]
                 before = c.total_changes
                 c.executemany("INSERT OR REPLACE INTO bars5 VALUES (?,?,?,?,?,?,?)", rows)
                 c.commit()
@@ -165,11 +168,19 @@ def what_now(now):
     return "bars" if (now.hour, now.minute) >= (18, 25) and now.hour < 23 else ""
 
 
+def is_live(now):
+    """From five minutes after the open until a quarter past the close."""
+    end = 13 if now.date().isoformat() in F.PAPER_EARLY else 16
+    return F._trading_day(now.date()) and 9 * 60 + 35 <= now.hour * 60 + now.minute <= end * 60 + 15
+
+
 def job():
     """Once a minute from the background process."""
     if not F.hosted():
         return
     now = F.et_now()
+    if is_live(now) and not F.yahoo_resting():
+        F.bg_job("keep today", lambda: keep_bars(F.FIVE, live=True), 600)
     todo, day = what_now(now), now.date().isoformat()
     if not todo or _DONE[todo] == day:
         return
