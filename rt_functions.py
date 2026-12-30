@@ -1105,6 +1105,7 @@ STORE_DB = DATA / "prices.sqlite"
 STORE_CORE = ["SPY", "QQQ", "DIA", "IWM", "TLT", "GLD", "SLV", "USO", "UNG", "HYG", "LQD", "EEM", "EFA", "VNQ", "SMH", "XBI", "ARKK", "KRE", "XHB",
               "AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "TSLA", "AVGO", "BRK-B", "JPM", "V", "MA", "UNH", "XOM", "LLY", "COST", "WMT", "HD",
               "NFLX", "AMD", "PLTR", "COIN", "MSTR", "INTC", "BA", "DIS", "NKE", "PYPL", "SOFI", "HOOD", "ASTS", "RKLB", "SMCI", "ORCL", "CRM", "ADBE"]
+FIVE = ("NVDA", "ASTS", "SPCX", "CEG", "HOOD", "RKLB", "ANT")  # stocks whose five-minute prices are kept too, also while the market is open (rt_keep.py)
 STORE_FUNDS = set(STORE_CORE[:STORE_CORE.index("AAPL")])  # the first ones in that list are funds, from AAPL on it is companies
 _STORE = {"busy": False, "last_try": 0.0}
 
@@ -1138,7 +1139,7 @@ def store_daily(t, years=5):
 
 def store_universe():
     """What the nightly job saves: core list, market overview, every user's watchlists and portfolio, and the largest companies from the screener."""
-    names = list(STORE_CORE) + [x for v in MKT_GROUPS.values() for x in v] + list(WL_DEFAULT)
+    names = list(STORE_CORE) + list(FIVE) + [x for v in MKT_GROUPS.values() for x in v] + list(WL_DEFAULT)
     ud = DATA / "users"
     for f in list(ud.glob("*/watchlists.json")) if ud.exists() else []:
         try:
